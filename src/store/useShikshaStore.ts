@@ -1,0 +1,755 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  NOISE_MESSAGE,
+  applyFix,
+  applyPlan,
+  applyUndo,
+  buildPlan,
+  describePlan,
+  runPipeline,
+  type Plan,
+  type PlanFix,
+  type SmsEdit,
+  type StagedState,
+  type TraceStep,
+} from '../agent';
+import { createDefaultWorkbook } from '../data/defaultWorkbook';
+import { toTimestamp, uid } from '../lib/dates';
+import { speak, stopSpeaking } from '../lib/speech';
+import { exportSheetCsv, exportSmsCsv, exportWorkbookXlsx, parseWorkbookFile } from '../lib/xlsxIO';
+import {
+  DEFAULT_GROQ_MODEL,
+  DEFAULT_SETTINGS,
+  SMS_TAB,
+  type Settings,
+  type SmsItem,
+  type SyncRecord,
+  type UndoRecord,
+  type Workbook,
+} from '../types';
+import {
+  KEYS,
+  clearAll,
+  loadSettings,
+  loadSmsQueue,
+  loadSyncLog,
+  loadUndoStack,
+  loadWorkbook,
+  save,
+  type ClassMeta,
+  loadClassList,
+  saveClassList,
+  loadActiveClassLabel,
+  saveActiveClassLabel,
+  loadClassWorkbook,
+  saveClassWorkbook,
+  deleteClassWorkbook,
+} from './storage';
+
+export interface Banner {
+  tone: 'amber' | 'info';
+  title: string;
+  text: string;
+  /** Offers a one-tap "turn off noise simulation" when the rejection came from the demo switch. */
+  offerNoiseOff?: boolean;
+}
+
+export interface Toast {
+  id: number;
+  tone: 'ok' | 'warn' | 'info';
+  text: string;
+}
+
+export interface Highlight {
+  keys: Record<string, true>;
+  tone: 'commit' | 'undo';
+  nonce: number;
+}
+
+export interface RunOptions {
+  noiseDb: number;
+  confidence?: number | null;
+}
+
+/** True when the app is running inside another page's frame (hosted previews), where downloads and the mic are often blocked. */
+function isEmbedded(): boolean {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+const UNDO_LIMIT = 25;
+const SYNC_LOG_LIMIT = 60;
+
+/**
+ * All application state and every action that can change it. The workbook is
+ * only ever replaced by `confirmStaged` (an explicit Confirm), `undoLast`, an
+ * upload, or a demo reset - there is no other write path.
+ */
+export function useShikshaStore() {
+  // ── Multi-class bootstrap ──
+  // On first load, migrate the legacy single-workbook into the class list
+  const [classList, setClassList] = useState<ClassMeta[]>(() => {
+    const list = loadClassList();
+    if (list.length > 0) return list;
+    // Migration: if there's a saved workbook from before multi-class, seed the list from it
+    const legacy = loadWorkbook();
+    if (legacy && !legacy.isDemo && legacy.classLabel) {
+      const meta: ClassMeta = { label: legacy.classLabel, fileName: legacy.fileName, createdAt: new Date().toISOString() };
+      saveClassWorkbook(legacy.classLabel, legacy);
+      saveClassList([meta]);
+      saveActiveClassLabel(legacy.classLabel);
+      return [meta];
+    }
+    return [];
+  });
+
+  const [activeClassLabel, setActiveClassLabel] = useState<string>(() => {
+    return loadActiveClassLabel() ?? classList[0]?.label ?? '';
+  });
+
+  const [workbook, setWorkbook] = useState<Workbook>(() => {
+    // Try to load the active class workbook
+    if (activeClassLabel) {
+      const cw = loadClassWorkbook(activeClassLabel);
+      if (cw) return cw;
+    }
+    // Fallback: legacy single workbook key
+    const saved = loadWorkbook();
+    if (saved && saved.isDemo) return createDefaultWorkbook('');
+    return saved ?? createDefaultWorkbook('');
+  });
+  const [smsQueue, setSmsQueue] = useState<SmsItem[]>(loadSmsQueue);
+  const [undoStack, setUndoStack] = useState<UndoRecord[]>(loadUndoStack);
+  const [syncLog, setSyncLog] = useState<SyncRecord[]>(loadSyncLog);
+  const [settings, setSettings] = useState<Settings>(loadSettings);
+
+  const [staged, setStaged] = useState<StagedState | null>(null);
+  const [stagedAt, setStagedAt] = useState<Date>(() => new Date());
+  const [pipelineTrace, setPipelineTrace] = useState<TraceStep[]>([]);
+  const [banner, setBanner] = useState<Banner | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [highlight, setHighlight] = useState<Highlight | null>(null);
+  const [activeTab, setActiveTab] = useState<string>(() => workbook.sheets[0]?.name ?? SMS_TAB);
+  const [browserOnline, setBrowserOnline] = useState<boolean>(() => navigator.onLine);
+  const [syncing, setSyncing] = useState(false);
+  const [storageOk, setStorageOk] = useState(true);
+
+  const online = settings.online && browserOnline;
+  const offlineBacklog = useRef(false);
+
+  // ── Derived: the staged plan is always rebuilt from (intent + decisions, workbook) ──
+  const plan: Plan | null = useMemo(
+    () => (staged ? buildPlan(staged, workbook, { now: stagedAt, smsLang: settings.smsLang }) : null),
+    [staged, workbook, stagedAt, settings.smsLang],
+  );
+  const trace: TraceStep[] = useMemo(
+    () => (plan ? [...pipelineTrace, ...describePlan(plan)] : pipelineTrace),
+    [plan, pipelineTrace],
+  );
+  const pendingSync = useMemo(() => syncLog.filter((r) => !r.synced).length, [syncLog]);
+
+  // ── Persistence ──
+  useEffect(() => {
+    setStorageOk(save(KEYS.workbook, workbook));
+    // Also persist to per-class key
+    if (workbook.classLabel) saveClassWorkbook(workbook.classLabel, workbook);
+  }, [workbook]);
+  useEffect(() => void save(KEYS.sms, smsQueue), [smsQueue]);
+  useEffect(() => void save(KEYS.undo, undoStack), [undoStack]);
+  useEffect(() => void save(KEYS.sync, syncLog), [syncLog]);
+  useEffect(() => void save(KEYS.settings, settings), [settings]);
+
+  const showToast = useCallback((text: string, tone: Toast['tone'] = 'ok') => {
+    setToast({ id: Date.now() + Math.random(), tone, text });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const id = window.setTimeout(() => setToast(null), 4200);
+    return () => window.clearTimeout(id);
+  }, [toast]);
+
+  useEffect(() => {
+    if (!storageOk) {
+      showToast('Could not save to this browser. Export .xlsx to keep your changes.', 'warn');
+    }
+  }, [storageOk, showToast]);
+
+  useEffect(() => {
+    if (!highlight) return undefined;
+    const id = window.setTimeout(() => setHighlight(null), 2800);
+    return () => window.clearTimeout(id);
+  }, [highlight]);
+
+  // ── Connectivity + offline sync queue ──
+  useEffect(() => {
+    const up = (): void => setBrowserOnline(true);
+    const down = (): void => setBrowserOnline(false);
+    window.addEventListener('online', up);
+    window.addEventListener('offline', down);
+    return () => {
+      window.removeEventListener('online', up);
+      window.removeEventListener('offline', down);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (pendingSync === 0) {
+      setSyncing(false);
+      return undefined;
+    }
+    if (!online) {
+      offlineBacklog.current = true;
+      setSyncing(false);
+      return undefined;
+    }
+    setSyncing(true);
+    const count = pendingSync;
+    const id = window.setTimeout(() => {
+      setSyncLog((log) => log.map((r) => (r.synced ? r : { ...r, synced: true })));
+      setSyncing(false);
+      if (offlineBacklog.current) {
+        offlineBacklog.current = false;
+        showToast(`Back online - ${count} queued change${count === 1 ? '' : 's'} synced.`, 'ok');
+      }
+    }, 1100);
+    return () => window.clearTimeout(id);
+  }, [online, pendingSync, showToast]);
+
+  const flash = useCallback((keys: string[], tone: Highlight['tone']) => {
+    const map: Record<string, true> = {};
+    for (const k of keys) map[k] = true;
+    setHighlight({ keys: map, tone, nonce: Date.now() });
+  }, []);
+
+  const say = useCallback((text: string) => speak(text, settings.muted), [settings.muted]);
+
+  // ── Settings ──
+  const updateSettings = useCallback((patch: Partial<Settings>) => {
+    if (patch.muted) stopSpeaking();
+    setSettings((s) => ({ ...s, ...patch }));
+  }, []);
+
+  // ── Human-in-the-loop commit ──
+  const discardStaged = useCallback(
+    (announce = true) => {
+      setStaged(null);
+      setPipelineTrace([]);
+      setBanner(null);
+      stopSpeaking();
+      if (announce) showToast('Discarded - the sheet was not changed.', 'info');
+    },
+    [showToast],
+  );
+
+  const confirmStaged = (): void => {
+    if (!staged || !plan) {
+      setBanner({ tone: 'info', title: 'Nothing to confirm', text: 'There is no pending change. Speak a command first.' });
+      return;
+    }
+    if (plan.blockers > 0) {
+      setBanner({
+        tone: 'amber',
+        title: 'Not saved yet',
+        text: `Resolve the ${plan.blockers} highlighted item${plan.blockers === 1 ? '' : 's'} in the card first.`,
+      });
+      say('Please resolve the highlighted items first.');
+      return;
+    }
+    if (plan.mutations.length === 0 && plan.smsDrafts.length === 0) {
+      discardStaged(false);
+      return;
+    }
+    const now = new Date();
+    const commitId = uid('commit');
+    const result = applyPlan(workbook, plan, commitId, now);
+    const createdAt = toTimestamp(now);
+    const sms: SmsItem[] = plan.smsDrafts.map((d) => ({
+      id: uid('sms'),
+      commitId,
+      studentName: d.studentName,
+      roll: d.roll,
+      phone: d.phone,
+      lang: d.lang,
+      text: d.text,
+      status: 'Queued',
+      createdAt,
+    }));
+    const undo: UndoRecord = { ...result.undo, smsIds: sms.map((m) => m.id) };
+    const record: SyncRecord = {
+      id: commitId,
+      at: createdAt,
+      kind: 'commit',
+      summary: plan.headline,
+      cellCount: plan.mutations.length,
+      synced: false,
+    };
+
+    setWorkbook(result.workbook);
+    setSmsQueue((q) => [...sms, ...q]);
+    setUndoStack((s) => [...s, undo].slice(-UNDO_LIMIT));
+    setSyncLog((log) => [record, ...log].slice(0, SYNC_LOG_LIMIT));
+    setPipelineTrace([
+      ...trace.filter((t) => t.id !== 'stage'),
+      {
+        id: 'commit',
+        label: 'Committed by teacher',
+        detail: `${plan.headline} · ${online ? 'syncing' : 'queued offline'} · undo available`,
+        status: 'ok',
+      },
+    ]);
+    setStaged(null);
+    setBanner(null);
+    flash(result.changedKeys, 'commit');
+    setActiveTab(plan.mutations[0]?.sheet ?? SMS_TAB);
+
+    const cells = plan.mutations.length;
+    const what = [
+      cells > 0 ? `${cells} cell${cells === 1 ? '' : 's'} updated` : '',
+      sms.length > 0 ? `${sms.length} SMS queued` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    showToast(online ? `Saved: ${what}.` : `Saved on this device: ${what}. Will sync when online.`, online ? 'ok' : 'warn');
+    say(online ? 'Sheet updated.' : 'Saved offline. It will sync when you are back online.');
+  };
+
+  const undoLast = (): void => {
+    const record = undoStack[undoStack.length - 1];
+    if (!record) {
+      showToast('Nothing to undo.', 'info');
+      return;
+    }
+    const result = applyUndo(workbook, record);
+    setWorkbook(result.workbook);
+    setUndoStack((s) => s.slice(0, -1));
+    // Messages already handed to the phone's SMS app cannot be recalled, so only queued ones are removed.
+    setSmsQueue((q) => q.filter((m) => !(record.smsIds.includes(m.id) && m.status === 'Queued')));
+    setSyncLog((log) => {
+      const original = log.find((r) => r.id === record.id);
+      if (original && !original.synced) return log.filter((r) => r.id !== record.id);
+      const entry: SyncRecord = {
+        id: uid('undo'),
+        at: toTimestamp(new Date()),
+        kind: 'undo',
+        summary: `Undo: ${record.summary}`,
+        cellCount: record.cells.length,
+        synced: false,
+      };
+      return [entry, ...log].slice(0, SYNC_LOG_LIMIT);
+    });
+    setPipelineTrace([]);
+    flash(result.changedKeys, 'undo');
+    const sheet = record.cells[0]?.sheet;
+    if (sheet) setActiveTab(sheet);
+    showToast(`Undone: ${record.summary}.`, 'info');
+    say('Last change undone.');
+  };
+
+  // ── Run the agent on a transcript ──
+  const runAgent = async (rawTranscript: string, opts: RunOptions): Promise<void> => {
+    const transcript = rawTranscript.trim();
+    if (!transcript || busy) return;
+    setBusy(true);
+    setBanner(null);
+    try {
+      const result = await runPipeline({
+        transcript,
+        workbook,
+        noiseDb: opts.noiseDb,
+        confidence: opts.confidence ?? null,
+        groqKey: settings.groqKey,
+        groqModel: settings.groqModel || DEFAULT_GROQ_MODEL,
+        online,
+      });
+
+      if (result.kind === 'noise') {
+        if (!staged) setPipelineTrace(result.trace);
+        setBanner({ tone: 'amber', title: 'Audio rejected by the noise gate', text: NOISE_MESSAGE, offerNoiseOff: true });
+        say('Too noisy. Hold the phone closer. Awaaz clear nahi hai, please repeat.');
+        return;
+      }
+      if (result.kind === 'command') {
+        if (result.command === 'confirm') confirmStaged();
+        else if (result.command === 'undo') undoLast();
+        else if (staged) discardStaged();
+        else showToast('Nothing to cancel.', 'info');
+        return;
+      }
+      if (result.kind === 'empty') {
+        if (!staged) setPipelineTrace(result.trace);
+        setBanner({
+          tone: 'info',
+          title: 'Samajh nahi aaya - could not find an update in that',
+          text: 'Try “Ravi Kumar absent, MDM 11”, “Maths marks: Sita 18”, or tap a Simulate Voice chip.',
+        });
+        say('Sorry, I did not understand. Please repeat.');
+        return;
+      }
+
+      const next: StagedState = {
+        id: uid('stage'),
+        transcript,
+        intent: result.intent,
+        source: result.source,
+        notice: result.notice,
+        resolutions: {},
+        smsEdits: {},
+      };
+      const at = new Date();
+      const preview = buildPlan(next, workbook, { now: at, smsLang: settings.smsLang });
+      setPipelineTrace(result.trace);
+      if (preview.mutations.length === 0 && preview.smsDrafts.length === 0 && preview.blockers === 0 && preview.warnings.length === 0) {
+        setStaged(null);
+        setBanner({ tone: 'info', title: 'Already up to date', text: 'The sheet already matches what you said. Nothing to change.' });
+        say('The sheet is already up to date.');
+        return;
+      }
+      setStagedAt(at);
+      setStaged(next);
+      const firstSheet = preview.mutations[0]?.sheet;
+      if (firstSheet) setActiveTab(firstSheet);
+      say(preview.spokenSummary);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applyPlanFix = useCallback((fix: PlanFix) => {
+    setStaged((s) => (s ? applyFix(s, fix) : s));
+  }, []);
+
+  const updateSmsEdit = useCallback((key: string, edit: SmsEdit) => {
+    setStaged((s) => {
+      if (!s) return s;
+      const current = s.smsEdits[key] ?? {};
+      // Switching language regenerates the template, so a hand-edited text is dropped with it.
+      const merged: SmsEdit = edit.lang && edit.lang !== current.lang ? { ...current, ...edit, text: undefined } : { ...current, ...edit };
+      return { ...s, smsEdits: { ...s.smsEdits, [key]: merged } };
+    });
+  }, []);
+
+  // ── Workbook in / out ──
+  const replaceWorkbook = useCallback((next: Workbook) => {
+    setWorkbook(next);
+    setUndoStack([]);
+    setStaged(null);
+    setPipelineTrace([]);
+    setBanner(null);
+    setHighlight(null);
+    setActiveTab(next.sheets[0]?.name ?? SMS_TAB);
+  }, []);
+
+  const readWorkbookFile = useCallback(async (file: File): Promise<Workbook | null> => {
+    try {
+      return await parseWorkbookFile(file);
+    } catch (err) {
+      showToast(`Could not read ${file.name}: ${err instanceof Error ? err.message : 'unknown error'}`, 'warn');
+      return null;
+    }
+  }, [showToast]);
+
+  const loadUploadedWorkbook = useCallback(
+    (next: Workbook) => {
+      replaceWorkbook(next);
+      // Register in class list if new
+      if (next.classLabel) {
+        setClassList((list) => {
+          const exists = list.some((c) => c.label === next.classLabel);
+          if (exists) return list.map((c) => c.label === next.classLabel ? { ...c, fileName: next.fileName } : c);
+          const meta: ClassMeta = { label: next.classLabel, fileName: next.fileName, createdAt: new Date().toISOString() };
+          const updated = [...list, meta];
+          saveClassList(updated);
+          return updated;
+        });
+        setActiveClassLabel(next.classLabel);
+        saveActiveClassLabel(next.classLabel);
+        saveClassWorkbook(next.classLabel, next);
+      }
+      showToast(`Loaded ${next.fileName} - ${next.sheets.length} tab${next.sheets.length === 1 ? '' : 's'} inspected.`, 'ok');
+    },
+    [replaceWorkbook, showToast],
+  );
+
+  const resetDemo = useCallback(() => {
+    clearAll();
+    replaceWorkbook(createDefaultWorkbook(''));
+    setSmsQueue([]);
+    setSyncLog([]);
+    setSettings((s) => ({ ...DEFAULT_SETTINGS, groqKey: s.groqKey, groqModel: s.groqModel, muted: s.muted, micLang: s.micLang }));
+    showToast('Register cleared. Set up your class using the wizard.', 'info');
+  }, [replaceWorkbook, showToast]);
+
+  /** Browsers do not report whether a download was allowed, so embedded previews get an honest hint instead of a success message. */
+  const announceExport = useCallback(
+    (fileName: string) => {
+      if (isEmbedded()) {
+        showToast(`Export requested: ${fileName}. If no file appears, this embedded preview is blocking downloads - run the app locally.`, 'info');
+      } else {
+        showToast(`Exported ${fileName}`, 'ok');
+      }
+    },
+    [showToast],
+  );
+
+  const exportXlsx = useCallback(() => {
+    try {
+      announceExport(exportWorkbookXlsx(workbook, smsQueue));
+    } catch {
+      showToast('Export failed in this browser.', 'warn');
+    }
+  }, [workbook, smsQueue, showToast, announceExport]);
+
+  const exportCsv = useCallback(
+    (sheetName: string) => {
+      try {
+        if (sheetName === SMS_TAB) {
+          announceExport(exportSmsCsv(smsQueue, workbook));
+          return;
+        }
+        const sheet = workbook.sheets.find((s) => s.name === sheetName);
+        if (sheet) announceExport(exportSheetCsv(sheet, workbook));
+      } catch {
+        showToast('Export failed in this browser.', 'warn');
+      }
+    },
+    [workbook, smsQueue, showToast, announceExport],
+  );
+
+  // ── Class management ──
+  const createClass = useCallback((label: string) => {
+    const existing = classList.find((c) => c.label === label);
+    if (existing) {
+      showToast(`Class ${label} already exists. Switching to it.`, 'info');
+      return;
+    }
+    const wb = createDefaultWorkbook(label, `Class_${label.replace(/\s+/g, '_')}_Register.xlsx`);
+    const meta: ClassMeta = { label, fileName: wb.fileName, createdAt: new Date().toISOString() };
+    saveClassWorkbook(label, wb);
+    const updated = [...classList, meta];
+    saveClassList(updated);
+    setClassList(updated);
+    // Switch to the new class
+    replaceWorkbook(wb);
+    setActiveClassLabel(label);
+    saveActiveClassLabel(label);
+    showToast(`Created Class ${label}. Add students in the Manage panel.`, 'ok');
+  }, [classList, replaceWorkbook, showToast]);
+
+  const switchClass = useCallback((label: string) => {
+    const wb = loadClassWorkbook(label);
+    if (!wb) { showToast(`Could not load Class ${label}.`, 'warn'); return; }
+    // Save current class before switching
+    if (workbook.classLabel) saveClassWorkbook(workbook.classLabel, workbook);
+    replaceWorkbook(wb);
+    setActiveClassLabel(label);
+    saveActiveClassLabel(label);
+    setSmsQueue([]);
+    setUndoStack([]);
+    setSyncLog([]);
+    showToast(`Switched to Class ${label}.`, 'ok');
+  }, [workbook, replaceWorkbook, showToast]);
+
+  const renameClass = useCallback((oldLabel: string, newLabel: string) => {
+    const wb = loadClassWorkbook(oldLabel) ?? (oldLabel === workbook.classLabel ? workbook : null);
+    if (!wb) { showToast('Class not found.', 'warn'); return; }
+    const renamed: Workbook = {
+      ...wb,
+      classLabel: newLabel,
+      fileName: `Class_${newLabel.replace(/\s+/g, '_')}_Register.xlsx`,
+    };
+    saveClassWorkbook(newLabel, renamed);
+    deleteClassWorkbook(oldLabel);
+    setClassList((list) => {
+      const updated = list.map((c) =>
+        c.label === oldLabel ? { label: newLabel, fileName: renamed.fileName, createdAt: c.createdAt } : c,
+      );
+      saveClassList(updated);
+      return updated;
+    });
+    if (oldLabel === activeClassLabel) {
+      replaceWorkbook(renamed);
+      setActiveClassLabel(newLabel);
+      saveActiveClassLabel(newLabel);
+    }
+    showToast(`Renamed to Class ${newLabel}.`, 'ok');
+  }, [workbook, activeClassLabel, replaceWorkbook, showToast]);
+
+  const deleteClass = useCallback((label: string) => {
+    deleteClassWorkbook(label);
+    setClassList((list) => {
+      const updated = list.filter((c) => c.label !== label);
+      saveClassList(updated);
+      return updated;
+    });
+    if (label === activeClassLabel) {
+      const remaining = classList.filter((c) => c.label !== label);
+      if (remaining.length > 0) {
+        const next = loadClassWorkbook(remaining[0].label) ?? createDefaultWorkbook(remaining[0].label);
+        replaceWorkbook(next);
+        setActiveClassLabel(remaining[0].label);
+        saveActiveClassLabel(remaining[0].label);
+        showToast(`Class ${label} deleted. Switched to Class ${remaining[0].label}.`, 'info');
+      } else {
+        replaceWorkbook(createDefaultWorkbook(''));
+        setActiveClassLabel('');
+        saveActiveClassLabel('');
+        showToast(`Class ${label} deleted. Create a new class to get started.`, 'info');
+      }
+    } else {
+      showToast(`Class ${label} deleted.`, 'info');
+    }
+  }, [classList, activeClassLabel, replaceWorkbook, showToast]);
+
+  // ── Direct manual sheet editing ──
+  const updateCell = useCallback(
+    (sheetName: string, rowIndex: number, column: string, rawValue: string) => {
+      const trimmed = rawValue.trim();
+      const newValue =
+        trimmed === ''
+          ? null
+          : /^-?\d+(\.\d+)?$/.test(trimmed) && !/^0\d+$/.test(trimmed)
+            ? Number(trimmed)
+            : trimmed;
+      setWorkbook((wb) => ({
+        ...wb,
+        sheets: wb.sheets.map((s) => {
+          if (s.name !== sheetName) return s;
+          return {
+            ...s,
+            rows: s.rows.map((r, idx) => (idx === rowIndex ? { ...r, [column]: newValue } : r)),
+          };
+        }),
+      }));
+      flash([`${sheetName}|${rowIndex}|${column}`], 'commit');
+    },
+    [flash],
+  );
+
+  const addSheetRow = useCallback(
+    (sheetName: string) => {
+      const today = toTimestamp(new Date()).slice(0, 10);
+      setWorkbook((wb) => ({
+        ...wb,
+        sheets: wb.sheets.map((s) => {
+          if (s.name !== sheetName) return s;
+          const emptyRow: Record<string, string | number | null> = {};
+          for (const col of s.columns) {
+            if (col === 'Date') emptyRow[col] = today;
+            else if (col === 'Class' && wb.classLabel) emptyRow[col] = wb.classLabel;
+            else if (col === 'Roll_No') emptyRow[col] = String(s.rows.length + 1).padStart(2, '0');
+            else if (col === 'Max_Marks') emptyRow[col] = 20;
+            else emptyRow[col] = null;
+          }
+          return { ...s, rows: [...s.rows, emptyRow] };
+        }),
+      }));
+      showToast(`Added new row to ${sheetName}.`, 'info');
+    },
+    [showToast],
+  );
+
+  const deleteSheetRow = useCallback(
+    (sheetName: string, rowIndex: number) => {
+      setWorkbook((wb) => ({
+        ...wb,
+        sheets: wb.sheets.map((s) =>
+          s.name === sheetName ? { ...s, rows: s.rows.filter((_, idx) => idx !== rowIndex) } : s,
+        ),
+      }));
+      showToast(`Removed row from ${sheetName}.`, 'info');
+    },
+    [showToast],
+  );
+
+  const updateMarksSchema = useCallback(
+    (subjects: string[], maxMarks: number) => {
+      setWorkbook((wb) => ({
+        ...wb,
+        sheets: wb.sheets.map((s) => {
+          if (s.name !== 'Marks_PMR') return s;
+          const newCols = ['Roll_No', 'Student_Name', ...subjects, 'Max_Marks'];
+          const newRows = s.rows.map((r) => {
+            const next: Record<string, string | number | null> = {
+              Roll_No: r.Roll_No ?? null,
+              Student_Name: r.Student_Name ?? null,
+            };
+            for (const sub of subjects) {
+              next[sub] = r[sub] ?? null;
+            }
+            next.Max_Marks = maxMarks;
+            return next;
+          });
+          return { ...s, columns: newCols, rows: newRows };
+        }),
+      }));
+      showToast('Subjects and max marks updated.', 'ok');
+    },
+    [showToast],
+  );
+
+  // ── SMS queue ──
+  const markSmsSent = useCallback((id: string) => {
+    setSmsQueue((q) => q.map((m) => (m.id === id ? { ...m, status: 'Sent' } : m)));
+  }, []);
+  const deleteSms = useCallback((id: string) => {
+    setSmsQueue((q) => q.filter((m) => m.id !== id));
+  }, []);
+
+  return {
+    // state
+    workbook,
+    classList,
+    activeClassLabel,
+    smsQueue,
+    undoStack,
+    syncLog,
+    settings,
+    staged,
+    plan,
+    trace,
+    banner,
+    busy,
+    toast,
+    highlight,
+    activeTab,
+    online,
+    browserOnline,
+    syncing,
+    pendingSync,
+    storageOk,
+    // actions
+    runAgent,
+    confirmStaged,
+    discardStaged,
+    undoLast,
+    applyPlanFix,
+    updateSmsEdit,
+    updateSettings,
+    setActiveTab,
+    setBanner,
+    setToast,
+    showToast,
+    readWorkbookFile,
+    loadUploadedWorkbook,
+    resetDemo,
+    exportXlsx,
+    exportCsv,
+    markSmsSent,
+    deleteSms,
+    createClass,
+    switchClass,
+    renameClass,
+    deleteClass,
+    updateCell,
+    addSheetRow,
+    deleteSheetRow,
+    updateMarksSchema,
+  };
+}
+
+export type ShikshaStore = ReturnType<typeof useShikshaStore>;

@@ -1,0 +1,85 @@
+# ShikshaFlow
+
+Voice-first school paperwork agent for Indian government school teachers. It sits on top of the
+Excel workbook a school already uses. The teacher speaks in Hinglish, Tenglish or English; the agent
+inspects the workbook, routes the update to the right tab, validates it, shows a cell-by-cell diff,
+and writes **only after the teacher confirms**.
+
+## Run it
+
+```bash
+npm install
+npm run dev            # http://localhost:5173
+npm run build          # strict type-check + production build in dist/
+npm run build:single   # one self-contained dist-single/index.html (works from a pen drive, no server)
+npm test               # 33 unit tests covering the five demo flows and every guardrail
+```
+
+No API key is needed. The default parser is deterministic TypeScript and works fully offline.
+
+## Try it in 60 seconds
+
+Tap the five **Simulate voice** chips in order:
+
+1. **Hinglish Admin** - marks two students absent, adds today's MDM row, drafts a Hindi parent SMS.
+2. **Tenglish Marks** - "Seeta" is matched to Sita Devi; Meena's 25/20 is blocked in amber until fixed.
+3. **Ambiguous Name** - "Ravi" matches two students, so the agent asks instead of guessing.
+4. **Daily Diary** - appends a diary row and cross-checks the head-count against Attendance.
+5. **Noisy Classroom** - garbled audio is rejected before it can be misread.
+
+Then press **Undo Last Commit**, flip the **Online** toggle to see commits queue, or upload your own `.xlsx`.
+
+## How a command flows
+
+| Step | Module | What it does |
+| --- | --- | --- |
+| 1. Noise gate | `src/agent/noise.ts` | Rejects input above 70 dB, garbled transcripts, and low-confidence speech |
+| 2. Inspect workbook | `src/agent/schema.ts` | Works out which tab is attendance / MDM / marks / diary from its columns - no hard-coded names |
+| 3. Parse | `src/agent/localParser.ts` or `groqParser.ts` | Turns speech into a structured intent |
+| 4. Route + validate | `src/agent/planner.ts`, `fuzzy.ts` | Levenshtein + phonetic name matching, ambiguity detection, range and head-count checks |
+| 5. Stage | `src/components/DiffCard.tsx` | `[Tab] Row -> Column: Old -> New`, parent SMS drafts, spoken summary |
+| 6. Commit / undo | `src/agent/commit.ts` | The only code that writes to the workbook; every commit is reversible |
+
+The planner is a pure function of *(intent + the teacher's decisions, workbook)*. Tapping a
+resolution chip or an auto-fix rebuilds the whole plan, so totals, warnings and SMS drafts stay consistent.
+
+## Project layout
+
+```
+src/
+  agent/        pipeline, parsers, fuzzy matching, guardrails, planner, commit/undo, SMS templates, tests
+  components/   Header, VoiceHub, DiffCard, SheetViewer, SmsExportsPanel, SettingsModal, ...
+  data/         default Class 6A workbook, demo chips
+  store/        application state, localStorage persistence, undo stack, SMS queue, offline sync queue
+  hooks/        Web Speech recognition, simulated noise meter
+  lib/          xlsx import/export (SheetJS), dates, speech synthesis
+```
+
+## Optional Groq mode
+
+Settings -> paste a Groq API key. Transcripts are then parsed by `llama-3.3-70b-versatile` using the
+active workbook's tab/column schema. Groq's token-level `json_schema` mode is not offered for this
+model, so the app uses JSON Object Mode and re-validates the reply strictly on the client; any
+network error or off-schema reply falls back to the local parser. The model only extracts meaning -
+name matching, guardrails and the diff are always deterministic. Only the transcript and tab/column
+names are sent; phone numbers and marks never leave the browser. The key is kept in this browser's
+`localStorage`, which is fine for a demo but not for a shared computer.
+
+## What is simulated
+
+- **Ambient noise meter** - a simulation with a toggle, as specified; it does not read the real microphone level.
+- **Sync** - offline commits are genuinely persisted and queued in `localStorage`; "syncing" marks them as
+  sent after a short delay because there is no school server yet. Flush the queue to your endpoint in
+  `useShikshaStore.ts` (search for `offlineBacklog`).
+- **SMS** - messages are drafted and queued; "Open in SMS app" hands the text to the phone's own
+  messaging app. Nothing is sent automatically.
+
+## Notes for production
+
+- `xlsx` on npm is pinned at 0.18.5, which has known advisories for parsing untrusted files. SheetJS
+  publishes patched builds on its own CDN (`https://cdn.sheetjs.com`); switch the dependency before
+  accepting workbooks from outside the school.
+- Browser speech recognition (Chrome/Edge) needs internet. Offline, dictate into the transcript box with
+  Wispr Flow or type; the agent itself needs no connection.
+- The local parser reads Roman-script Hinglish/Tenglish. Native-script (Devanagari/Telugu) transcripts
+  need Groq mode.

@@ -1,0 +1,13 @@
+export * from './types';
+export { runPipeline, describePlan, buildParserContext } from './pipeline';
+export type { PipelineInput, PipelineResult } from './pipeline';
+export { buildPlan, applyFix, buildRoster } from './planner';
+export type { PlanOptions } from './planner';
+export { applyPlan, applyUndo } from './commit';
+export { parseLocal, detectCommand, detectLanguage } from './localParser';
+export { parseWithGroq, coerceIntent, INTENT_JSON_SCHEMA } from './groqParser';
+export { inspectWorkbook, detectClassLabel, ROLE_LABEL } from './schema';
+export type { SheetRole, SheetSchema, WorkbookSchema } from './schema';
+export { assessSignal, NOISE_MESSAGE, NOISE_REJECT_DB } from './noise';
+export { composeSms } from './sms';
+export { levenshtein, similarity, matchName, phoneticKey } from './fuzzy';
