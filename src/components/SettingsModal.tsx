@@ -1,0 +1,184 @@
+import { useEffect, useState } from 'react';
+import { Cpu, Eye, EyeOff, KeyRound, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { DEFAULT_GROQ_MODEL, LANG_LABEL, type Settings, type SmsLangSetting } from '../types';
+
+interface SettingsModalProps {
+  open: boolean;
+  settings: Settings;
+  onSave: (patch: Partial<Settings>) => void;
+  onClose: () => void;
+}
+
+const MIC_LANGS: { value: string; label: string }[] = [
+  { value: 'en-IN', label: 'English (India) - best for Hinglish / Tenglish in Roman script' },
+  { value: 'hi-IN', label: 'Hindi (India)' },
+  { value: 'te-IN', label: 'Telugu (India)' },
+];
+
+const SMS_LANGS: { value: SmsLangSetting; label: string }[] = [
+  { value: 'auto', label: 'Auto - match the language I speak' },
+  { value: 'hi', label: LANG_LABEL.hi },
+  { value: 'te', label: LANG_LABEL.te },
+  { value: 'en', label: LANG_LABEL.en },
+];
+
+export function SettingsModal({ open, settings, onSave, onClose }: SettingsModalProps) {
+  const [groqKey, setGroqKey] = useState(settings.groqKey);
+  const [groqModel, setGroqModel] = useState(settings.groqModel);
+  const [micLang, setMicLang] = useState(settings.micLang);
+  const [smsLang, setSmsLang] = useState<SmsLangSetting>(settings.smsLang);
+  const [reveal, setReveal] = useState(false);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    setGroqKey(settings.groqKey);
+    setGroqModel(settings.groqModel);
+    setMicLang(settings.micLang);
+    setSmsLang(settings.smsLang);
+    setReveal(false);
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, settings, onClose]);
+
+  if (!open) return null;
+  const usingGroq = groqKey.trim() !== '';
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 sm:items-center sm:p-4" onClick={onClose}>
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-title"
+        className="max-h-[92dvh] w-full max-w-lg animate-slideUp overflow-y-auto rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSave({ groqKey: groqKey.trim(), groqModel: groqModel.trim() || DEFAULT_GROQ_MODEL, micLang, smsLang });
+          onClose();
+        }}
+      >
+        <header className="sticky top-0 flex items-center justify-between bg-ink px-4 py-2 text-white">
+          <h2 id="settings-title" className="text-lg font-bold">
+            Settings
+          </h2>
+          <button type="button" onClick={onClose} className="inline-flex h-12 w-12 items-center justify-center rounded-lg hover:bg-white/20">
+            <X size={20} aria-hidden />
+            <span className="sr-only">Close settings</span>
+          </button>
+        </header>
+
+        <div className="space-y-5 p-4">
+          <div
+            className={`flex items-start gap-3 rounded-lg border-2 p-3 ${
+              usingGroq ? 'border-indigo-300 bg-ink-soft/50' : 'border-confirm bg-confirm-soft/60'
+            }`}
+          >
+            {usingGroq ? <Sparkles size={20} className="mt-0.5 shrink-0 text-ink" aria-hidden /> : <Cpu size={20} className="mt-0.5 shrink-0 text-confirm-dark" aria-hidden />}
+            <div className="text-sm">
+              <p className="font-bold text-slate-900">{usingGroq ? 'LLM mode: Groq' : 'Zero-key local mode (default)'}</p>
+              <p className="text-slate-700">
+                {usingGroq
+                  ? 'Transcripts are parsed by Groq. If Groq is unreachable or returns anything off-schema, the on-device parser takes over automatically.'
+                  : 'Commands are parsed on this device by a deterministic parser. No API key, no internet, nothing leaves the browser.'}
+              </p>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="groq-key" className="flex items-center gap-2 text-sm font-bold text-slate-800">
+              <KeyRound size={16} aria-hidden />
+              Groq API key <span className="font-normal text-slate-500">(optional)</span>
+            </label>
+            <div className="mt-1 flex gap-2">
+              <input
+                id="groq-key"
+                type={reveal ? 'text' : 'password'}
+                value={groqKey}
+                onChange={(e) => setGroqKey(e.target.value)}
+                placeholder="gsk_…"
+                autoComplete="off"
+                spellCheck={false}
+                className="h-12 min-w-0 flex-1 rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"
+              />
+              <button type="button" className="btn-ghost" onClick={() => setReveal((r) => !r)} aria-pressed={reveal}>
+                {reveal ? <EyeOff size={18} aria-hidden /> : <Eye size={18} aria-hidden />}
+                <span className="sr-only">{reveal ? 'Hide key' : 'Show key'}</span>
+              </button>
+            </div>
+            <p className="mt-1 flex items-start gap-1.5 text-xs text-slate-500">
+              <ShieldCheck size={14} className="mt-0.5 shrink-0" aria-hidden />
+              Stored only in this browser's localStorage and sent only to api.groq.com. Only the transcript and the
+              tab/column names are sent - never phone numbers or marks. Leave blank to stay fully offline.
+            </p>
+          </div>
+
+          <div>
+            <label htmlFor="groq-model" className="text-sm font-bold text-slate-800">
+              Groq model
+            </label>
+            <input
+              id="groq-model"
+              type="text"
+              value={groqModel}
+              onChange={(e) => setGroqModel(e.target.value)}
+              placeholder={DEFAULT_GROQ_MODEL}
+              spellCheck={false}
+              className="mt-1 h-12 w-full rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="mic-lang" className="text-sm font-bold text-slate-800">
+              Microphone language
+            </label>
+            <select
+              id="mic-lang"
+              value={micLang}
+              onChange={(e) => setMicLang(e.target.value)}
+              className="mt-1 h-12 w-full rounded-lg border-2 border-slate-300 bg-white px-3 text-sm focus:border-ink"
+            >
+              {MIC_LANGS.map((l) => (
+                <option key={l.value} value={l.value}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1 text-xs text-slate-500">
+              The local parser reads Roman script. Hindi and Telugu recognition return native script, which needs Groq mode.
+            </p>
+          </div>
+
+          <div>
+            <label htmlFor="sms-lang" className="text-sm font-bold text-slate-800">
+              Parent SMS language
+            </label>
+            <select
+              id="sms-lang"
+              value={smsLang}
+              onChange={(e) => setSmsLang(e.target.value as SmsLangSetting)}
+              className="mt-1 h-12 w-full rounded-lg border-2 border-slate-300 bg-white px-3 text-sm focus:border-ink"
+            >
+              {SMS_LANGS.map((l) => (
+                <option key={l.value} value={l.value}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <footer className="sticky bottom-0 flex flex-col-reverse gap-2 border-t border-slate-200 bg-slate-50 p-4 sm:flex-row sm:justify-end">
+          <button type="button" className="btn-ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn-primary">
+            Save settings
+          </button>
+        </footer>
+      </form>
+    </div>
+  );
+}

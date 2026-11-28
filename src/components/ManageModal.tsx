@@ -1,0 +1,647 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  BookMarked,
+  BookOpen,
+  CheckCircle2,
+  Pencil,
+  Plus,
+  Trash2,
+  Users,
+  X,
+  GraduationCap,
+  Save,
+  AlertTriangle,
+} from 'lucide-react';
+import type { ShikshaStore } from '../store/useShikshaStore';
+import type { ClassMeta } from '../store/storage';
+import type { Row } from '../types';
+import {
+  sanitizePhoneInput,
+  validateClassLabel,
+  validateMaxMarks,
+  validatePhone,
+  validateStudentName,
+  validateSubjectName,
+} from '../lib/validation';
+
+type Tab = 'classes' | 'students' | 'subjects';
+
+interface Props {
+  open: boolean;
+  store: ShikshaStore;
+  classList: ClassMeta[];
+  activeClassLabel: string;
+  onClose: () => void;
+}
+
+/* ─── Students tab ──────────────────────────────────────────────── */
+
+interface StudentRow {
+  roll: string;
+  name: string;
+  phone: string;
+  _id: string; // internal key for react
+}
+
+function studentsFromWorkbook(store: ShikshaStore): StudentRow[] {
+  const attendance = store.workbook.sheets.find((s) => s.name === 'Attendance');
+  if (!attendance) return [];
+  return attendance.rows.map((r, i) => ({
+    roll: String(r.Roll_No ?? i + 1),
+    name: String(r.Student_Name ?? ''),
+    phone: String(r.Parent_Phone ?? ''),
+    _id: `${i}-${String(r.Roll_No)}`,
+  }));
+}
+
+function StudentsTab({ store, onClose }: { store: ShikshaStore; onClose: () => void }) {
+  const [rows, setRows] = useState<StudentRow[]>(() => studentsFromWorkbook(store));
+  const [dirty, setDirty] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [confirmDeleteIdx, setConfirmDeleteIdx] = useState<number | null>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  const update = (i: number, field: keyof Omit<StudentRow, '_id'>, value: string) => {
+    const clean = field === 'phone' ? sanitizePhoneInput(value) : value;
+    setRows((r) => r.map((s, idx) => (idx === i ? { ...s, [field]: clean } : s)));
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next[`${i}-${field}`];
+      return next;
+    });
+    setDirty(true);
+  };
+
+  const addStudent = () => {
+    const nextRoll = String(rows.length + 1).padStart(2, '0');
+    setRows((r) => [...r, { roll: nextRoll, name: '', phone: '', _id: `new-${Date.now()}` }]);
+    setDirty(true);
+    setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 50);
+  };
+
+  const removeStudent = (i: number) => {
+    setRows((r) => r.filter((_, idx) => idx !== i).map((s, idx) => ({ ...s, roll: String(idx + 1).padStart(2, '0') })));
+    setErrors({});
+    setDirty(true);
+    setConfirmDeleteIdx(null);
+  };
+
+  const handleSave = () => {
+    const nextErrors: Record<string, string> = {};
+    const seenNames = new Set<string>();
+
+    rows.forEach((s, i) => {
+      // Skip completely empty trailing rows
+      if (!s.name.trim() && !s.phone.trim()) return;
+      const nameErr = validateStudentName(s.name);
+      if (nameErr) nextErrors[`${i}-name`] = nameErr;
+      else {
+        const key = s.name.trim().toLowerCase();
+        if (seenNames.has(key)) nextErrors[`${i}-name`] = 'Duplicate student name in this class.';
+        seenNames.add(key);
+      }
+      const phoneErr = validatePhone(s.phone, false);
+      if (phoneErr) nextErrors[`${i}-phone`] = phoneErr;
+    });
+
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      return;
+    }
+
+    const validRows = rows.filter((s) => s.name.trim());
+    // Re-sequence roll numbers
+    const resequenced = validRows.map((s, i) => ({ ...s, roll: String(i + 1).padStart(2, '0') }));
+
+    const attendanceRows: Row[] = resequenced.map((s) => {
+      // Preserve existing Status / Last_Updated for existing students
+      const existing = store.workbook.sheets
+        .find((sh) => sh.name === 'Attendance')
+        ?.rows.find((r) => String(r.Student_Name) === s.name.trim());
+      return {
+        Roll_No: s.roll,
+        Student_Name: s.name.trim(),
+        Parent_Phone: s.phone.trim(),
+        Status: existing?.Status ?? '',
+        Last_Updated: existing?.Last_Updated ?? '',
+      };
+    });
+
+    const marksSheet = store.workbook.sheets.find((sh) => sh.name === 'Marks_PMR');
+    const subjectCols = marksSheet
+      ? marksSheet.columns.filter((c) => c !== 'Roll_No' && c !== 'Student_Name' && c !== 'Max_Marks')
+      : ['Maths_UT2', 'Science_UT2', 'English_UT2'];
+    const defaultMax = Number(marksSheet?.rows[0]?.Max_Marks) || 20;
+
+    const marksRows: Row[] = resequenced.map((s) => {
+      const existing = marksSheet?.rows.find((r) => String(r.Student_Name) === s.name.trim());
+      const row: Row = {
+        Roll_No: s.roll,
+        Student_Name: s.name.trim(),
+      };
+      for (const col of subjectCols) row[col] = existing?.[col] ?? null;
+      row.Max_Marks = existing?.Max_Marks ?? defaultMax;
+      return row;
+    });
+
+    const updated = {
+      ...store.workbook,
+      sheets: store.workbook.sheets.map((sh) => {
+        if (sh.name === 'Attendance') return { ...sh, rows: attendanceRows };
+        if (sh.name === 'Marks_PMR') return { ...sh, rows: marksRows };
+        return sh;
+      }),
+    };
+    store.loadUploadedWorkbook(updated);
+    setDirty(false);
+    store.showToast(`${resequenced.length} student${resequenced.length === 1 ? '' : 's'} saved.`, 'ok');
+    onClose();
+  };
+
+  return (
+    <div className="flex flex-col gap-4 p-4">
+      <div className="flex items-center justify-between">
+        <p className="text-sm text-slate-600">
+          <span className="font-semibold text-slate-800">{rows.filter((r) => r.name.trim()).length}</span> students in Class{' '}
+          <span className="font-semibold text-slate-800">{store.workbook.classLabel || '—'}</span>
+        </p>
+        <span className="text-xs text-slate-500">Roll numbers auto-assigned on save</span>
+      </div>
+
+      <div className="max-h-[46vh] overflow-y-auto space-y-2 pr-1">
+        <div className="grid grid-cols-[2.5rem_1fr_9rem_2.5rem] gap-x-2 px-1 text-xs font-bold uppercase tracking-wide text-slate-500">
+          <span>#</span><span>Name</span><span>10-digit Phone</span><span />
+        </div>
+        {rows.map((s, i) => {
+          const nameErr = errors[`${i}-name`];
+          const phoneErr = errors[`${i}-phone`];
+          return (
+            <div key={s._id} className="space-y-1">
+              <div className="grid grid-cols-[2.5rem_1fr_9rem_2.5rem] items-center gap-x-2">
+                <span className="text-center text-xs font-bold text-slate-400">{String(i + 1).padStart(2, '0')}</span>
+                <input
+                  type="text"
+                  value={s.name}
+                  maxLength={60}
+                  onChange={(e) => update(i, 'name', e.target.value)}
+                  placeholder="Student name"
+                  aria-invalid={!!nameErr}
+                  className={`rounded-lg border-2 px-3 py-2 text-sm focus:outline-none ${
+                    nameErr ? 'border-danger bg-danger-soft/30' : 'border-slate-200 focus:border-ink'
+                  }`}
+                />
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  value={s.phone}
+                  onChange={(e) => update(i, 'phone', e.target.value)}
+                  placeholder="9876543210"
+                  aria-invalid={!!phoneErr}
+                  className={`rounded-lg border-2 px-3 py-2 text-sm focus:outline-none ${
+                    phoneErr ? 'border-danger bg-danger-soft/30' : 'border-slate-200 focus:border-ink'
+                  }`}
+                />
+                {confirmDeleteIdx === i ? (
+                  <div className="flex gap-1">
+                    <button type="button" onClick={() => removeStudent(i)}
+                      className="h-9 w-9 flex items-center justify-center rounded-lg bg-danger text-white hover:bg-danger-dark text-xs font-bold"
+                      title="Confirm delete">✓</button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteIdx(i)}
+                    className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-danger-soft hover:text-danger"
+                    title="Remove student"
+                  >
+                    <Trash2 size={15} aria-hidden />
+                  </button>
+                )}
+              </div>
+              {(nameErr || phoneErr) && (
+                <p className="pl-12 text-xs font-medium text-danger">{nameErr || phoneErr}</p>
+              )}
+            </div>
+          );
+        })}
+        <div ref={bottomRef} />
+      </div>
+
+      {confirmDeleteIdx !== null && (
+        <p className="text-xs text-danger font-medium flex items-center gap-1.5">
+          <AlertTriangle size={13} /> Click ✓ to confirm removal of that student, or click elsewhere to cancel.
+        </p>
+      )}
+
+      <button
+        type="button"
+        onClick={addStudent}
+        className="btn-ghost w-full border border-dashed border-slate-300"
+      >
+        <Plus size={16} aria-hidden /> Add student
+      </button>
+
+      <div className="flex gap-2 border-t border-slate-200 pt-3">
+        <button type="button" onClick={onClose} className="btn-ghost flex-1">Cancel</button>
+        <button
+          type="button"
+          onClick={handleSave}
+          disabled={!dirty}
+          className="btn-primary flex-1"
+        >
+          <Save size={16} aria-hidden /> Save changes
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ─── Classes tab ───────────────────────────────────────────────── */
+
+function ClassesTab({
+  store,
+  classList,
+  activeClassLabel,
+  onClose,
+}: {
+  store: ShikshaStore;
+  classList: ClassMeta[];
+  activeClassLabel: string;
+  onClose: () => void;
+}) {
+  const [newLabel, setNewLabel] = useState('');
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [editingLabel, setEditingLabel] = useState<string | null>(null);
+  const [editValue, setEditValue] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+
+  const handleSwitch = (label: string) => {
+    store.switchClass(label);
+    onClose();
+  };
+
+  const handleCreate = () => {
+    const err = validateClassLabel(
+      newLabel,
+      classList.map((c) => c.label),
+    );
+    if (err) {
+      setCreateError(err);
+      return;
+    }
+    store.createClass(newLabel.trim());
+    setNewLabel('');
+    setCreateError(null);
+    onClose();
+  };
+
+  const handleRename = (oldLabel: string) => {
+    const label = editValue.trim();
+    if (label === oldLabel) { setEditingLabel(null); setRenameError(null); return; }
+    const err = validateClassLabel(
+      label,
+      classList.filter((c) => c.label !== oldLabel).map((c) => c.label),
+    );
+    if (err) {
+      setRenameError(err);
+      return;
+    }
+    store.renameClass(oldLabel, label);
+    setEditingLabel(null);
+    setRenameError(null);
+  };
+
+  const handleDelete = (label: string) => {
+    store.deleteClass(label);
+    setConfirmDelete(null);
+    if (label === activeClassLabel) onClose();
+  };
+
+  return (
+    <div className="flex flex-col gap-4 p-4">
+      <p className="text-sm text-slate-600">
+        <span className="font-semibold text-slate-800">{classList.length}</span> class{classList.length === 1 ? '' : 'es'} saved on this device
+      </p>
+
+      <div className="max-h-[40vh] space-y-2 overflow-y-auto pr-1">
+        {classList.length === 0 && (
+          <p className="rounded-lg bg-slate-50 p-4 text-center text-sm text-slate-500">No classes yet. Create one below.</p>
+        )}
+        {classList.map((cls) => {
+          const isActive = cls.label === activeClassLabel;
+          const isEditing = editingLabel === cls.label;
+          const isConfirmingDelete = confirmDelete === cls.label;
+          return (
+            <div
+              key={cls.label}
+              className={`flex items-center gap-3 rounded-xl border-2 p-3 ${
+                isActive ? 'border-ink bg-ink-soft/40' : 'border-slate-200 bg-white hover:border-slate-300'
+              }`}
+            >
+              <GraduationCap size={18} className={isActive ? 'text-ink' : 'text-slate-400'} aria-hidden />
+              <div className="min-w-0 flex-1">
+                {isEditing ? (
+                  <div className="space-y-1">
+                    <div className="flex gap-2">
+                      <input
+                        autoFocus
+                        type="text"
+                        maxLength={20}
+                        value={editValue}
+                        onChange={(e) => { setEditValue(e.target.value); setRenameError(null); }}
+                        onKeyDown={(e) => { if (e.key === 'Enter') handleRename(cls.label); if (e.key === 'Escape') { setEditingLabel(null); setRenameError(null); } }}
+                        className="h-9 flex-1 rounded-lg border-2 border-ink px-2 text-sm focus:outline-none"
+                      />
+                      <button type="button" onClick={() => handleRename(cls.label)} className="btn-primary h-9 px-3 text-xs">Save</button>
+                      <button type="button" onClick={() => { setEditingLabel(null); setRenameError(null); }} className="btn-ghost h-9 px-2"><X size={14} /></button>
+                    </div>
+                    {renameError && <p className="text-xs font-medium text-danger">{renameError}</p>}
+                  </div>
+                ) : (
+                  <>
+                    <p className="font-bold text-slate-900">
+                      Class {cls.label}
+                      {isActive && <span className="ml-2 rounded-full bg-ink px-2 py-0.5 text-[10px] font-bold text-white">Active</span>}
+                    </p>
+                    <p className="text-xs text-slate-500">Created {new Date(cls.createdAt).toLocaleDateString('en-IN')}</p>
+                  </>
+                )}
+              </div>
+              {!isEditing && (
+                <div className="flex shrink-0 items-center gap-1">
+                  {!isActive && (
+                    <button
+                      type="button"
+                      onClick={() => handleSwitch(cls.label)}
+                      className="inline-flex h-9 items-center gap-1 rounded-lg bg-ink-soft px-3 text-xs font-bold text-ink hover:bg-ink hover:text-white"
+                    >
+                      <CheckCircle2 size={13} /> Switch
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => { setEditingLabel(cls.label); setEditValue(cls.label); }}
+                    className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    title="Rename class"
+                  >
+                    <Pencil size={14} />
+                  </button>
+                  {isConfirmingDelete ? (
+                    <div className="flex gap-1">
+                      <button type="button" onClick={() => handleDelete(cls.label)}
+                        className="h-9 rounded-lg bg-danger px-2 text-xs font-bold text-white hover:bg-danger-dark">
+                        Delete
+                      </button>
+                      <button type="button" onClick={() => setConfirmDelete(null)} className="btn-ghost h-9 px-2 text-xs">No</button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(cls.label)}
+                      className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-danger-soft hover:text-danger"
+                      title="Delete class"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="border-t border-slate-200 pt-3">
+        <p className="mb-2 text-sm font-bold text-slate-800">Create new class</p>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            maxLength={20}
+            value={newLabel}
+            onChange={(e) => { setNewLabel(e.target.value); setCreateError(null); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') handleCreate(); }}
+            placeholder="e.g. 7B, Class 9"
+            aria-invalid={!!createError}
+            className={`h-12 flex-1 rounded-lg border-2 px-3 text-sm focus:outline-none ${
+              createError ? 'border-danger bg-danger-soft/30' : 'border-slate-300 focus:border-ink'
+            }`}
+          />
+          <button
+            type="button"
+            onClick={handleCreate}
+            disabled={!newLabel.trim()}
+            className="btn-primary h-12 px-4"
+          >
+            <Plus size={16} /> Create
+          </button>
+        </div>
+        {createError && <p className="mt-1 text-xs font-medium text-danger">{createError}</p>}
+      </div>
+
+      <button type="button" onClick={onClose} className="btn-ghost w-full">Close</button>
+    </div>
+  );
+}
+
+/* ─── Subjects tab ──────────────────────────────────────────────── */
+
+function SubjectsTab({ store, onClose }: { store: ShikshaStore; onClose: () => void }) {
+  const marksSheet = store.workbook.sheets.find((s) => s.name === 'Marks_PMR');
+  const initialSubjects = marksSheet
+    ? marksSheet.columns.filter((c) => c !== 'Roll_No' && c !== 'Student_Name' && c !== 'Max_Marks')
+    : ['Maths_UT2', 'Science_UT2', 'English_UT2'];
+  const initialMax = Number(marksSheet?.rows[0]?.Max_Marks) || 20;
+
+  const [subjects, setSubjects] = useState<string[]>(initialSubjects);
+  const [maxMarks, setMaxMarks] = useState<string>(String(initialMax));
+  const [newSubject, setNewSubject] = useState('');
+  const [subjectError, setSubjectError] = useState<string | null>(null);
+  const [maxError, setMaxError] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+
+  const addSubject = () => {
+    const err = validateSubjectName(newSubject, subjects);
+    if (err) {
+      setSubjectError(err);
+      return;
+    }
+    const clean = newSubject.trim().replace(/\s+/g, '_');
+    setSubjects((s) => [...s, clean]);
+    setNewSubject('');
+    setSubjectError(null);
+    setDirty(true);
+  };
+
+  const removeSubject = (sub: string) => {
+    setSubjects((s) => s.filter((x) => x !== sub));
+    setDirty(true);
+  };
+
+  const handleSave = () => {
+    const err = validateMaxMarks(maxMarks);
+    if (err) {
+      setMaxError(err);
+      return;
+    }
+    store.updateMarksSchema(subjects, Number(maxMarks));
+    setMaxError(null);
+    setDirty(false);
+    onClose();
+  };
+
+  return (
+    <div className="flex flex-col gap-4 p-4">
+      <p className="text-sm text-slate-600">
+        Customize the subject columns and maximum marks for <span className="font-semibold text-slate-800">Marks_PMR</span>.
+      </p>
+
+      <div>
+        <label htmlFor="max-marks" className="label">Maximum marks per test (1–1000)</label>
+        <input
+          id="max-marks"
+          type="number"
+          min={1}
+          max={1000}
+          value={maxMarks}
+          onChange={(e) => { setMaxMarks(e.target.value); setMaxError(null); setDirty(true); }}
+          aria-invalid={!!maxError}
+          className={`mt-1 h-11 w-32 rounded-lg border-2 px-3 text-sm font-bold focus:outline-none ${
+            maxError ? 'border-danger bg-danger-soft/30' : 'border-slate-300 focus:border-ink'
+          }`}
+        />
+        {maxError && <p className="mt-1 text-xs font-medium text-danger">{maxError}</p>}
+      </div>
+
+      <div>
+        <p className="label mb-1.5">Subjects ({subjects.length})</p>
+        <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
+          {subjects.map((sub) => (
+            <div key={sub} className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+              <span className="text-sm font-semibold text-slate-800">{sub}</span>
+              <button
+                type="button"
+                onClick={() => removeSubject(sub)}
+                disabled={subjects.length <= 1}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-danger-soft hover:text-danger disabled:opacity-30"
+                title="Remove subject"
+              >
+                <Trash2 size={14} aria-hidden />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            maxLength={30}
+            value={newSubject}
+            onChange={(e) => { setNewSubject(e.target.value); setSubjectError(null); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') addSubject(); }}
+            placeholder="e.g. Hindi_UT2, Social_UT2"
+            aria-invalid={!!subjectError}
+            className={`h-11 flex-1 rounded-lg border-2 px-3 text-sm focus:outline-none ${
+              subjectError ? 'border-danger bg-danger-soft/30' : 'border-slate-300 focus:border-ink'
+            }`}
+          />
+          <button type="button" onClick={addSubject} disabled={!newSubject.trim()} className="btn-ghost h-11 border border-slate-300 px-4">
+            <Plus size={16} aria-hidden /> Add
+          </button>
+        </div>
+        {subjectError && <p className="mt-1 text-xs font-medium text-danger">{subjectError}</p>}
+      </div>
+
+      <div className="flex gap-2 border-t border-slate-200 pt-3">
+        <button type="button" onClick={onClose} className="btn-ghost flex-1">Cancel</button>
+        <button type="button" onClick={handleSave} disabled={!dirty} className="btn-primary flex-1">
+          <Save size={16} aria-hidden /> Save subjects
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ─── ManageModal shell ─────────────────────────────────────────── */
+
+export function ManageModal({ open, store, classList, activeClassLabel, onClose }: Props) {
+  const [tab, setTab] = useState<Tab>('students');
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
+    { id: 'students', label: 'Students', icon: <Users size={16} aria-hidden /> },
+    { id: 'subjects', label: 'Subjects', icon: <BookMarked size={16} aria-hidden /> },
+    { id: 'classes', label: 'Classes', icon: <BookOpen size={16} aria-hidden /> },
+  ];
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 sm:items-center sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Manage classes and students"
+        className="max-h-[94dvh] w-full max-w-xl animate-slideUp overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <header className="sticky top-0 flex shrink-0 items-center justify-between bg-ink px-4 py-2 text-white">
+          <h2 className="text-lg font-bold">Manage</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex h-12 w-12 items-center justify-center rounded-lg hover:bg-white/20"
+          >
+            <X size={20} aria-hidden />
+            <span className="sr-only">Close</span>
+          </button>
+        </header>
+
+        {/* Tabs */}
+        <div className="flex shrink-0 border-b border-slate-200 bg-slate-50 px-4 pt-2">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`inline-flex min-h-11 items-center gap-2 rounded-t-lg border border-b-0 px-4 text-sm font-bold mr-1 ${
+                tab === t.id
+                  ? 'border-slate-300 bg-white text-ink'
+                  : 'border-transparent text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              {t.icon} {t.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto">
+          {tab === 'students' && <StudentsTab store={store} onClose={onClose} />}
+          {tab === 'subjects' && <SubjectsTab store={store} onClose={onClose} />}
+          {tab === 'classes' && (
+            <ClassesTab
+              store={store}
+              classList={classList}
+              activeClassLabel={activeClassLabel}
+              onClose={onClose}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
