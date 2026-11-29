@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Info, LoaderCircle, Mic, Pencil, Play, Sparkles, Square, TriangleAlert, Undo2, Volume2, VolumeX, X, Zap } from 'lucide-react';
+import { BookOpen, ClipboardList, Info, LoaderCircle, Mic, Pencil, Play, Sparkles, Square, TriangleAlert, Undo2, Volume2, VolumeX, X, Zap } from 'lucide-react';
+import { matchName, rosterKey } from '../agent';
 import { DEMO_SCENARIOS, type DemoScenario } from '../data/demoScenarios';
 import { useNoiseMeter } from '../hooks/useNoiseMeter';
 import { shortTime } from '../lib/dates';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { useVoice, type HeardMeta } from '../voice/useVoice';
+import { ClassPlanCard } from './ClassPlanCard';
 import { DiffCard } from './DiffCard';
+import { ReadingCheck, type ReadingPreset } from './ReadingCheck';
+import { RiskCard } from './RiskCard';
 import { NoiseMeter } from './NoiseMeter';
 import { SetupWizard } from './SetupWizard';
 
@@ -16,9 +20,44 @@ const AUTO_RUN_DELAY_MS = 1200;
 
 const wait = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 
+const READING_RE = /\b(?:reading|padhai|padhna|chaduvu|chadavadam)\b.*\b(?:check|test|start|shuru|karo|cheyyi)\b|\b(?:start|shuru)\b.*\breading\b/i;
+const READING_FILLER = /\b(?:start|shuru|reading|padhai|padhna|chaduvu|chadavadam|check|test|for|of|level|ka|ki|ke|ko|karo|kijiye|cheyyi|please|student|the|a)\b|\d/gi;
+
+/** "Start reading check for Arjun, level 2" -> { student: 'Arjun Reddy', level: 2 }, or null. */
+function parseReadingCommand(text: string, names: string[]): ReadingPreset | null {
+  if (!READING_RE.test(text)) return null;
+  const level = Number(/\blevel\s*(\d)/i.exec(text)?.[1] ?? 2);
+  const spoken = text.replace(READING_FILLER, ' ').replace(/[^a-z\s]/gi, ' ').trim();
+  const roster = names.map((name, rowIndex) => ({ rowIndex, name, roll: '', key: rosterKey(name, '') }));
+  const m = spoken ? matchName(spoken, roster) : null;
+  return {
+    student: m?.kind === 'resolved' ? m.entry.name : (names[0] ?? ''),
+    level: level === 1 || level === 3 ? level : 2,
+  };
+}
+
 /** The one screen: tap the mic, speak, check the card, confirm. */
-export function VoiceHub({ store, onOpenManage }: { store: ShikshaStore; onOpenManage: () => void }) {
+export function VoiceHub({
+  store,
+  onOpenManage,
+  onOpenProfile,
+  readingRequest,
+}: {
+  store: ShikshaStore;
+  onOpenManage: () => void;
+  onOpenProfile: (name: string) => void;
+  /** Set by "New reading check" in a profile; the nonce re-triggers for the same student. */
+  readingRequest: (ReadingPreset & { nonce: number }) | null;
+}) {
   const { settings, staged, plan, banner, busy, undoStack, workbook } = store;
+  const [mode, setMode] = useState<'admin' | 'reading'>('admin');
+  const [readingPreset, setReadingPreset] = useState<ReadingPreset | null>(null);
+  useEffect(() => {
+    if (readingRequest) {
+      setMode('reading');
+      setReadingPreset({ student: readingRequest.student, level: readingRequest.level });
+    }
+  }, [readingRequest]);
   const [transcript, setTranscript] = useState('');
   const confidence = useRef<number | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -45,6 +84,12 @@ export function VoiceHub({ store, onOpenManage }: { store: ShikshaStore; onOpenM
     confidence.current = null;
     setTranscript('');
     setHeard({ text: said, meta });
+    const reading = parseReadingCommand(said, store.workbook.sheets[0]?.rows.map((r) => String(r.Student_Name ?? '').trim()).filter(Boolean) ?? []);
+    if (reading) {
+      setReadingPreset(reading);
+      setMode('reading');
+      return;
+    }
     if (store.answerByVoice(said)) return;
     void store.runAgent(said, { noiseDb: db, confidence: conf });
   };
@@ -125,8 +170,44 @@ export function VoiceHub({ store, onOpenManage }: { store: ShikshaStore; onOpenM
     return 'Browser speech (mock mode)';
   })();
 
+  const extraBlockers = store.extraPlans.reduce((n, e) => n + e.plan.blockers, 0);
+  const extraChanges = store.extraPlans.some((e) => e.plan.mutations.length + e.plan.smsDrafts.length > 0);
+
+  const modeTabs = (
+    <div className="grid grid-cols-2 gap-1 rounded-xl bg-white p-1 shadow-sm" role="tablist" aria-label="Mode">
+      {(
+        [
+          ['admin', 'Daily admin', <ClipboardList key="a" size={16} aria-hidden />],
+          ['reading', 'Reading check', <BookOpen key="r" size={16} aria-hidden />],
+        ] as const
+      ).map(([id, label, icon]) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          aria-selected={mode === id}
+          onClick={() => setMode(id)}
+          className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg text-sm font-bold ${mode === id ? 'bg-ink text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+        >
+          {icon}
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+
+  if (mode === 'reading') {
+    return (
+      <div className="mx-auto w-full max-w-[480px] space-y-3 p-3 sm:p-4">
+        {modeTabs}
+        <ReadingCheck store={store} preset={readingPreset} onOpenProfile={onOpenProfile} />
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto w-full max-w-[480px] space-y-3 p-3 sm:p-4">
+      {modeTabs}
       {/* ── Mic ─────────────────────────────────────────────── */}
       <section className="card flex flex-col items-center p-5" aria-label="Voice input">
         <div className="mb-3 flex w-full items-center justify-between gap-2">
@@ -245,9 +326,19 @@ export function VoiceHub({ store, onOpenManage }: { store: ShikshaStore; onOpenM
             onSmsEdit={store.updateSmsEdit}
             onConfirm={store.confirmStaged}
             onDiscard={() => store.discardStaged()}
+            extraBlockers={extraBlockers}
+            extraChanges={extraChanges}
           />
         )}
+        {staged &&
+          store.extraPlans.map((e) => (
+            <div key={e.label} className="mt-3">
+              <ClassPlanCard label={e.label} staged={e.staged} plan={e.plan} onFix={(fix) => store.applyExtraFix(e.label, fix)} />
+            </div>
+          ))}
       </div>
+
+      {!staged && <RiskCard store={store} onOpenProfile={onOpenProfile} />}
 
       {/* ── One-tap demos ───────────────────────────────────── */}
       <section className="card p-4" aria-label="Demo scenarios">

@@ -6,19 +6,25 @@ import {
   applyUndo,
   buildPlan,
   describePlan,
+  detectCommand,
+  splitByClass,
+  detectLanguage,
   inspectWorkbook,
   resolveSpokenReply,
   runPipeline,
   type Plan,
   type PlanFix,
+  type SmsDraft,
   type SmsEdit,
   type StagedState,
   type TraceStep,
 } from '../agent';
 import { createDefaultWorkbook } from '../data/defaultWorkbook';
-import { DEMO_CLASSES, buildDemoHistory, buildDemoWorkbook } from '../data/demoClasses';
+import { DEMO_CLASSES, buildDemoHistory, buildDemoReading, buildDemoWorkbook } from '../data/demoClasses';
+import type { ReadingCheck } from '../lib/reading';
 import { estimateSavedSeconds } from '../lib/timeSaved';
 import { normalizeDateCell, toISODate, toTimestamp, uid } from '../lib/dates';
+import { phrase, spokenPlan, type Spoken } from '../lib/phrases';
 import { speak, stopSpeaking } from '../lib/speech';
 import { exportSheetCsv, exportSmsCsv, exportWorkbookXlsx, parseWorkbookFile } from '../lib/xlsxIO';
 import {
@@ -26,6 +32,7 @@ import {
   DEFAULT_SETTINGS,
   SMS_TAB,
   type AttendanceHistory,
+  type Lang,
   type Settings,
   type SmsItem,
   type SyncRecord,
@@ -51,6 +58,8 @@ import {
   deleteClassWorkbook,
   loadAttendanceHistory,
   saveAttendanceHistory,
+  loadReadingChecks,
+  saveReadingChecks,
 } from './storage';
 
 export interface Banner {
@@ -106,6 +115,26 @@ function loadTimeSaved(): TimeSaved {
   return { date: today, seconds: 0 };
 }
 
+/** Saves today's attendance snapshot for a class that isn't on screen (multi-grade commits and undos). */
+function recordTodayFor(label: string, wb: Workbook): void {
+  const att = wb.sheets.find((s) => s.name === 'Attendance');
+  if (!att) return;
+  const day: Record<string, 'Present' | 'Absent' | ''> = {};
+  let any = false;
+  for (const r of att.rows) {
+    const name = String(r.Student_Name ?? '').trim();
+    if (!name) continue;
+    const st = String(r.Status ?? '').trim();
+    day[name] = /^(present|p)$/i.test(st) ? 'Present' : /^(absent|a)$/i.test(st) ? 'Absent' : '';
+    if (day[name]) any = true;
+  }
+  const history = loadAttendanceHistory(label);
+  const today = toISODate(new Date());
+  if (any) history[today] = day;
+  else delete history[today];
+  saveAttendanceHistory(label, history);
+}
+
 /** Writes the ready-made demo classes (6A, 3B) to storage and makes 6A active. */
 function seedDemoClasses(): ClassMeta[] {
   const now = new Date();
@@ -113,6 +142,7 @@ function seedDemoClasses(): ClassMeta[] {
     const wb = buildDemoWorkbook(label, names, now);
     saveClassWorkbook(label, wb);
     saveAttendanceHistory(label, buildDemoHistory(label, names, now));
+    saveReadingChecks(label, buildDemoReading(label, now));
     return { label, fileName: wb.fileName, createdAt: now.toISOString() };
   });
   saveClassList(metas);
@@ -167,6 +197,8 @@ export function useShikshaStore() {
   const [settings, setSettings] = useState<Settings>(loadSettings);
 
   const [staged, setStaged] = useState<StagedState | null>(null);
+  /** Multi-grade: the same command's changes for the teacher's other classes, confirmed together. */
+  const [extraStages, setExtraStages] = useState<{ label: string; staged: StagedState; workbook: Workbook }[]>([]);
   const [stagedAt, setStagedAt] = useState<Date>(() => new Date());
   const [pipelineTrace, setPipelineTrace] = useState<TraceStep[]>([]);
   const [banner, setBanner] = useState<Banner | null>(null);
@@ -182,6 +214,20 @@ export function useShikshaStore() {
   const [syncing, setSyncing] = useState(false);
   const [storageOk, setStorageOk] = useState(true);
   const [timeSaved, setTimeSaved] = useState<TimeSaved>(loadTimeSaved);
+  // Reading checks belong to a class; tagging the state with its label means a class switch
+  // can never save one class's checks under another's key.
+  const [reading, setReading] = useState<{ label: string; checks: ReadingCheck[] }>(() => ({
+    label: activeClassLabel,
+    checks: loadReadingChecks(activeClassLabel),
+  }));
+  useEffect(() => {
+    if (reading.label !== activeClassLabel) setReading({ label: activeClassLabel, checks: loadReadingChecks(activeClassLabel) });
+  }, [activeClassLabel, reading.label]);
+  useEffect(() => saveReadingChecks(reading.label, reading.checks), [reading]);
+  const addReadingCheck = useCallback(
+    (check: ReadingCheck) => setReading((r) => (r.label === activeClassLabel ? { ...r, checks: [...r.checks, check] } : r)),
+    [activeClassLabel],
+  );
   useEffect(() => void save(TIME_SAVED_KEY, timeSaved), [timeSaved]);
   const addSaved = useCallback((delta: number) => {
     const today = toISODate(new Date());
@@ -195,6 +241,15 @@ export function useShikshaStore() {
   const plan: Plan | null = useMemo(
     () => (staged ? buildPlan(staged, workbook, { now: stagedAt, smsLang: settings.smsLang }) : null),
     [staged, workbook, stagedAt, settings.smsLang],
+  );
+  const extraPlans = useMemo(
+    () =>
+      extraStages.map((e) => ({
+        label: e.label,
+        staged: e.staged,
+        plan: buildPlan(e.staged, e.workbook, { now: stagedAt, smsLang: settings.smsLang }),
+      })),
+    [extraStages, stagedAt, settings.smsLang],
   );
   const trace: TraceStep[] = useMemo(
     () => (plan ? [...pipelineTrace, ...describePlan(plan)] : pipelineTrace),
@@ -304,7 +359,9 @@ export function useShikshaStore() {
     setHighlight({ keys: map, tone, nonce: Date.now() });
   }, []);
 
-  const say = useCallback((text: string) => speak(text, settings.muted), [settings.muted]);
+  const say = useCallback((text: string | Spoken) => speak(text, settings.muted), [settings.muted]);
+  /** The language of the teacher's last real command; control words ("confirm") don't change it. */
+  const voiceLang = useRef<Lang>('en');
 
   // ── Settings ──
   const updateSettings = useCallback((patch: Partial<Settings>) => {
@@ -316,6 +373,7 @@ export function useShikshaStore() {
   const discardStaged = useCallback(
     (announce = true) => {
       setStaged(null);
+      setExtraStages([]);
       setPipelineTrace([]);
       setBanner(null);
       stopSpeaking();
@@ -329,17 +387,19 @@ export function useShikshaStore() {
       setBanner({ tone: 'info', title: 'Nothing to confirm', text: 'There is no pending change. Speak a command first.' });
       return;
     }
-    if (plan.blockers > 0) {
+    const blockers = plan.blockers + extraPlans.reduce((n, e) => n + e.plan.blockers, 0);
+    if (blockers > 0) {
       setBanner({
         tone: 'amber',
         title: 'Not saved yet',
-        text: `Resolve the ${plan.blockers} highlighted item${plan.blockers === 1 ? '' : 's'} in the card first.`,
+        text: `Resolve the ${blockers} highlighted item${blockers === 1 ? '' : 's'} in the card first.`,
       });
-      say('Please resolve the highlighted items first.');
+      say(phrase('resolveFirst', voiceLang.current));
       return;
     }
     const removals = plan.studentRemovals ?? [];
-    if (plan.mutations.length === 0 && plan.smsDrafts.length === 0 && removals.length === 0) {
+    const extrasChange = extraPlans.some((e) => e.plan.mutations.length + e.plan.smsDrafts.length + (e.plan.studentRemovals?.length ?? 0) > 0);
+    if (plan.mutations.length === 0 && plan.smsDrafts.length === 0 && removals.length === 0 && !extrasChange) {
       discardStaged(false);
       return;
     }
@@ -347,7 +407,23 @@ export function useShikshaStore() {
     const commitId = uid('commit');
     const result = applyPlan(workbook, plan, commitId, now);
     const createdAt = toTimestamp(now);
-    const sms: SmsItem[] = plan.smsDrafts.map((d) => ({
+    // Multi-grade: write the other classes' registers straight to storage, keeping their undo records.
+    const otherClasses: { label: string; undo: UndoRecord }[] = [];
+    const extraDrafts: SmsDraft[] = [];
+    let extraSeconds = 0;
+    let extraCells = 0;
+    for (const e of extraPlans) {
+      const base = loadClassWorkbook(e.label) ?? extraStages.find((x) => x.label === e.label)!.workbook;
+      const res = applyPlan(base, e.plan, commitId, now);
+      saveClassWorkbook(e.label, res.workbook);
+      recordTodayFor(e.label, res.workbook);
+      otherClasses.push({ label: e.label, undo: res.undo });
+      extraDrafts.push(...e.plan.smsDrafts);
+      extraCells += e.plan.mutations.length;
+      const r = inspectWorkbook(base);
+      extraSeconds += estimateSavedSeconds(e.plan, r.attendance?.name ?? null, r.mdm?.name ?? null, r.marks?.name ?? null, r.diary?.name ?? null);
+    }
+    const sms: SmsItem[] = [...plan.smsDrafts, ...extraDrafts].map((d) => ({
       id: uid('sms'),
       commitId,
       studentName: d.studentName,
@@ -359,25 +435,27 @@ export function useShikshaStore() {
       createdAt,
     }));
     const roles = inspectWorkbook(workbook);
-    const savedSeconds = estimateSavedSeconds(
-      plan,
-      roles.attendance?.name ?? null,
-      roles.mdm?.name ?? null,
-      roles.marks?.name ?? null,
-      roles.diary?.name ?? null,
-    );
+    const savedSeconds =
+      estimateSavedSeconds(plan, roles.attendance?.name ?? null, roles.mdm?.name ?? null, roles.marks?.name ?? null, roles.diary?.name ?? null) +
+      extraSeconds;
     addSaved(savedSeconds);
-    const undo: UndoRecord = { ...result.undo, smsIds: sms.map((m) => m.id), savedSeconds };
+    const undo: UndoRecord = {
+      ...result.undo,
+      smsIds: sms.map((m) => m.id),
+      savedSeconds,
+      otherClasses: otherClasses.length > 0 ? otherClasses : undefined,
+    };
     const record: SyncRecord = {
       id: commitId,
       at: createdAt,
       kind: 'commit',
       summary: plan.headline,
-      cellCount: plan.mutations.length,
+      cellCount: plan.mutations.length + extraCells,
       synced: false,
     };
 
     setWorkbook(result.workbook);
+    setExtraStages([]);
     setSmsQueue((q) => [...sms, ...q]);
     setUndoStack((s) => [...s, undo].slice(-UNDO_LIMIT));
     setSyncLog((log) => [record, ...log].slice(0, SYNC_LOG_LIMIT));
@@ -395,8 +473,9 @@ export function useShikshaStore() {
     flash(result.changedKeys, 'commit');
     setActiveTab(plan.mutations[0]?.sheet ?? removals[0]?.attendanceSheet ?? SMS_TAB);
 
-    const cells = plan.mutations.length;
+    const cells = plan.mutations.length + extraCells;
     const what = [
+      otherClasses.length > 0 ? `${otherClasses.length + 1} classes` : '',
       removals.length > 0 ? `${removals.length} student${removals.length === 1 ? '' : 's'} removed` : '',
       cells > 0 ? `${cells} cell${cells === 1 ? '' : 's'} updated` : '',
       sms.length > 0 ? `${sms.length} SMS queued` : '',
@@ -404,7 +483,7 @@ export function useShikshaStore() {
       .filter(Boolean)
       .join(' · ');
     showToast(online ? `Saved: ${what}.` : `Saved on this device: ${what}. Will sync when online.`, online ? 'ok' : 'warn');
-    say(online ? 'Sheet updated.' : 'Saved offline. It will sync when you are back online.');
+    say(phrase(online ? 'saved' : 'savedOffline', voiceLang.current));
   };
 
   const undoLast = (): void => {
@@ -415,6 +494,13 @@ export function useShikshaStore() {
     }
     const result = applyUndo(workbook, record);
     setWorkbook(result.workbook);
+    for (const other of record.otherClasses ?? []) {
+      const wb = loadClassWorkbook(other.label);
+      if (!wb) continue;
+      const reverted = applyUndo(wb, other.undo).workbook;
+      saveClassWorkbook(other.label, reverted);
+      recordTodayFor(other.label, reverted);
+    }
     if (record.savedSeconds) addSaved(-record.savedSeconds);
     setUndoStack((s) => s.slice(0, -1));
     // Messages already handed to the phone's SMS app cannot be recalled, so only queued ones are removed.
@@ -437,7 +523,7 @@ export function useShikshaStore() {
     const sheet = record.cells[0]?.sheet;
     if (sheet) setActiveTab(sheet);
     showToast(`Undone: ${record.summary}.`, 'info');
-    say('Last change undone.');
+    say(phrase('undone', voiceLang.current));
   };
 
   // ── Run the agent on a transcript ──
@@ -446,7 +532,13 @@ export function useShikshaStore() {
     if (!transcript || busy) return;
     setBusy(true);
     setBanner(null);
+    if (!detectCommand(transcript)) voiceLang.current = detectLanguage(transcript);
     try {
+      const segments = detectCommand(transcript) ? [] : splitByClass(transcript, classList.map((c) => c.label));
+      if (segments.length >= 2) {
+        await stageMultiClass(segments, opts);
+        return;
+      }
       const result = await runPipeline({
         transcript,
         workbook,
@@ -460,7 +552,7 @@ export function useShikshaStore() {
       if (result.kind === 'noise') {
         if (!staged) setPipelineTrace(result.trace);
         setBanner({ tone: 'amber', title: 'Audio rejected by the noise gate', text: NOISE_MESSAGE, offerNoiseOff: true });
-        say('Too noisy. Hold the phone closer. Awaaz clear nahi hai, please repeat.');
+        say(phrase('noisy', voiceLang.current));
         return;
       }
       if (result.kind === 'command') {
@@ -477,7 +569,7 @@ export function useShikshaStore() {
           title: 'Samajh nahi aaya - could not find an update in that',
           text: 'Try “Ravi Kumar absent, MDM 11”, “Maths marks: Sita 18”, or tap a Simulate Voice chip.',
         });
-        say('Sorry, I did not understand. Please repeat.');
+        say(phrase('notUnderstood', voiceLang.current));
         return;
       }
 
@@ -502,18 +594,74 @@ export function useShikshaStore() {
       ) {
         setStaged(null);
         setBanner({ tone: 'info', title: 'Already up to date', text: 'The sheet already matches what you said. Nothing to change.' });
-        say('The sheet is already up to date.');
+        say(phrase('upToDate', voiceLang.current));
         return;
       }
       setStagedAt(at);
       setStaged(next);
       const firstSheet = preview.mutations[0]?.sheet;
       if (firstSheet) setActiveTab(firstSheet);
-      say(preview.spokenSummary);
+      voiceLang.current = result.intent.language;
+      say(spokenPlan(preview, result.intent.language));
     } finally {
       setBusy(false);
     }
   };
+
+  /** Multi-grade: plans each class's part of the command against that class's own register. */
+  const stageMultiClass = async (segments: { label: string; text: string }[], opts: RunOptions): Promise<void> => {
+    const staged: { label: string; staged: StagedState; workbook: Workbook }[] = [];
+    for (const seg of segments) {
+      const wb = seg.label === activeClassLabel ? workbook : loadClassWorkbook(seg.label);
+      if (!wb) continue;
+      const result = await runPipeline({
+        transcript: seg.text,
+        workbook: wb,
+        noiseDb: opts.noiseDb,
+        confidence: opts.confidence ?? null,
+        groqKey: settings.groqKey,
+        groqModel: settings.groqModel || DEFAULT_GROQ_MODEL,
+        online,
+      });
+      if (result.kind === 'noise') {
+        setBanner({ tone: 'amber', title: 'Audio rejected by the noise gate', text: NOISE_MESSAGE, offerNoiseOff: true });
+        say(phrase('noisy', voiceLang.current));
+        return;
+      }
+      if (result.kind !== 'staged') continue;
+      staged.push({
+        label: seg.label,
+        workbook: wb,
+        staged: { id: uid('stage'), transcript: seg.text, intent: result.intent, source: result.source, notice: result.notice, resolutions: {}, smsEdits: {} },
+      });
+    }
+    if (staged.length === 0) {
+      setBanner({ tone: 'info', title: 'Samajh nahi aaya - could not find an update in that', text: 'Try “6A mein Ravi absent, 3B mein Aarav absent”.' });
+      say(phrase('notUnderstood', voiceLang.current));
+      return;
+    }
+    const primary = staged.find((s) => s.label === activeClassLabel) ?? staged[0];
+    if (primary.label !== activeClassLabel) switchClass(primary.label);
+    const at = new Date();
+    setStagedAt(at);
+    setStaged(primary.staged);
+    setExtraStages(staged.filter((s) => s !== primary));
+    setPipelineTrace([]);
+    const lang = primary.staged.intent.language;
+    voiceLang.current = lang;
+    const parts = staged.map((s) => {
+      const p = buildPlan(s.staged, s.workbook, { now: at, smsLang: settings.smsLang });
+      const spoken = spokenPlan(p, lang);
+      const cls = lang === 'hi' ? 'कक्षा' : lang === 'te' ? 'తరగతి' : 'Class';
+      return { text: `${cls} ${s.label}. ${spoken.text}`, fallback: `Class ${s.label}. ${spoken.fallback}` };
+    });
+    say({ text: parts.map((p) => p.text).join(' '), lang, fallback: parts.map((p) => p.fallback).join(' ') });
+  };
+
+  /** Teacher decisions (name choice, auto-fix) for one of the multi-grade extra classes. */
+  const applyExtraFix = useCallback((label: string, fix: PlanFix) => {
+    setExtraStages((list) => list.map((e) => (e.label === label ? { ...e, staged: applyFix(e.staged, fix) } : e)));
+  }, []);
 
   const applyPlanFix = useCallback((fix: PlanFix) => {
     setStaged((s) => (s ? applyFix(s, fix) : s));
@@ -525,12 +673,19 @@ export function useShikshaStore() {
    */
   const answerByVoice = (text: string): boolean => {
     if (!staged || !plan) return false;
+    if (plan.ambiguities.length === 0) {
+      const extra = extraPlans.find((e) => e.plan.ambiguities.length > 0);
+      const extraFix = extra ? resolveSpokenReply(text, extra.plan) : null;
+      if (!extra || !extraFix) return false;
+      applyExtraFix(extra.label, extraFix);
+      return true;
+    }
     const fix = resolveSpokenReply(text, plan);
     if (!fix) return false;
     const next = applyFix(staged, fix);
     setStaged(next);
     const after = buildPlan(next, workbook, { now: stagedAt, smsLang: settings.smsLang });
-    say(after.spokenSummary);
+    say(spokenPlan(after, staged.intent.language));
     return true;
   };
 
@@ -549,6 +704,7 @@ export function useShikshaStore() {
     setWorkbook(next);
     setUndoStack([]);
     setStaged(null);
+    setExtraStages([]);
     setPipelineTrace([]);
     setBanner(null);
     setHighlight(null);
@@ -596,6 +752,7 @@ export function useShikshaStore() {
     setActiveClassLabel(first);
     replaceWorkbook(loadClassWorkbook(first) ?? createDefaultWorkbook(first));
     setAttendanceHistory(loadAttendanceHistory(first));
+    setReading({ label: first, checks: loadReadingChecks(first) });
     showToast(`Demo classes loaded: ${metas.map((m) => m.label).join(', ')}.`, 'ok');
   }, [replaceWorkbook, showToast]);
 
@@ -605,6 +762,7 @@ export function useShikshaStore() {
     setClassList([]);
     setActiveClassLabel('');
     setAttendanceHistory({});
+    setReading({ label: '', checks: [] });
     setSmsQueue([]);
     setSyncLog([]);
     setSettings((s) => ({ ...DEFAULT_SETTINGS, groqKey: s.groqKey, groqModel: s.groqModel, muted: s.muted, micLang: s.micLang }));
@@ -693,6 +851,7 @@ export function useShikshaStore() {
     saveClassWorkbook(newLabel, renamed);
     // deleteClassWorkbook also drops the old label's attendance history, so move it first.
     saveAttendanceHistory(newLabel, loadAttendanceHistory(oldLabel));
+    saveReadingChecks(newLabel, loadReadingChecks(oldLabel));
     deleteClassWorkbook(oldLabel);
     setClassList((list) => {
       const updated = list.map((c) =>
@@ -1087,6 +1246,11 @@ export function useShikshaStore() {
     syncing,
     pendingSync,
     storageOk,
+    readingChecks: reading.label === activeClassLabel ? reading.checks : [],
+    /** Speak a reply (respects mute), and the language the teacher last spoke in. */
+    say,
+    getTeacherLang: () => voiceLang.current,
+    addReadingCheck,
     timeSavedSeconds: timeSaved.date === toISODate(new Date()) ? timeSaved.seconds : 0,
     // actions
     loadDemoClasses,
@@ -1095,6 +1259,8 @@ export function useShikshaStore() {
     discardStaged,
     undoLast,
     applyPlanFix,
+    applyExtraFix,
+    extraPlans,
     answerByVoice,
     updateSmsEdit,
     updateSettings,

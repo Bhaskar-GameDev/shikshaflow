@@ -48,6 +48,20 @@ First launch opens straight into **Class 6A** (40 students) and **3B** (32) with
 no mic: Hinglish, Tenglish, *Which Ravi?* and *Noisy class*. The header's **min saved** counter is a
 conservative estimate per commit (`src/lib/timeSaved.ts`).
 
+## Beyond the register
+
+- **Reading check** (home -> *Reading check*, or say "start reading check for Arjun level 2"): the child
+  reads a graded passage aloud, words light up green / yellow / red, and words-per-minute and accuracy
+  are saved to the child's profile with a spoken "बहुत अच्छा Arjun!" (`src/lib/reading.ts`).
+- **Replies in the teacher's language**: Hinglish gets Hindi, Tenglish gets Telugu, with an English
+  fallback when the device has no such voice (`src/lib/phrases.ts`).
+- **Student profiles** (menu -> *Students & profiles*): attendance %, a 14-day strip, marks, reading
+  history, and one-tap call / WhatsApp to the parent.
+- **Needs attention**: flags 3+ days absent in a row, attendance under 75%, weak or slipping reading,
+  and below-pass marks (`src/lib/insights.ts`).
+- **Multi-grade**: "6A mein Ravi absent, 3B mein Aarav absent" plans each class against its own register,
+  saves both with one Confirm, and Undo reverts both (`src/agent/multiClass.ts`).
+
 ## Hands-free with Wispr Flow
 
 ShikshaFlow does not do its own speech recognition for this: [Wispr Flow](https://wisprflow.ai) types what the

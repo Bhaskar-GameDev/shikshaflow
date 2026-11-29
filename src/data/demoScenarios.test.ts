@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assessSignal, buildParserContext, buildPlan, inspectWorkbook, parseLocal } from '../agent';
+import { assessSignal, buildParserContext, buildPlan, inspectWorkbook, parseLocal, splitByClass } from '../agent';
 import { DEMO_CLASSES, buildDemoWorkbook } from './demoClasses';
 import { DEMO_SCENARIOS } from './demoScenarios';
 
@@ -40,5 +40,21 @@ describe('demo scenarios against demo class 6A', () => {
   it('Noisy class: rejected by the noise gate', () => {
     const s = DEMO_SCENARIOS.find((x) => x.id === 'noisy')!;
     expect(assessSignal(s.transcript, 84, null).ok).toBe(false);
+  });
+
+  it('Multi-grade: splits into 6A and 3B, each planned against its own register', () => {
+    const s = DEMO_SCENARIOS.find((x) => x.id === 'multi-grade')!;
+    const segs = splitByClass(s.transcript, ['6A', '3B']);
+    expect(segs.map((x) => x.label)).toEqual(['6A', '3B']);
+    const wb3 = buildDemoWorkbook('3B', DEMO_CLASSES[1].names, NOW);
+    const [p6, p3] = segs.map((seg) => {
+      const book = seg.label === '6A' ? wb : wb3;
+      const intent = parseLocal(seg.text, buildParserContext(book, inspectWorkbook(book)));
+      return buildPlan({ intent, resolutions: {}, smsEdits: {} }, book, { now: NOW, smsLang: 'auto' });
+    });
+    expect(p6.stats).toMatchObject({ present: 38, absent: 2, mdm: 38 });
+    expect(p3.blockers).toBe(0);
+    expect(p3.stats).toMatchObject({ roster: 32, present: 30, absent: 2, mdm: 30 });
+    expect(p3.stats.absentNames.sort()).toEqual(['Aarav Gupta', 'Diya Verma']);
   });
 });
