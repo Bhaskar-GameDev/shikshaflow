@@ -766,7 +766,17 @@ export function buildPlan(
     headline = `${smsDrafts.length} parent SMS`;
   }
 
+  const stats = {
+    attendance: wantsAttendance && rosterSize > 0,
+    roster: rosterSize,
+    present: presentNow,
+    absent: absentNow,
+    absentNames: attRoster.filter((e) => presence.get(e.rowIndex) === 'A').map((e) => e.name),
+    mdm: isAdmin ? intent.mdmCount : null,
+  };
+
   return {
+    stats,
     mutations: list,
     studentRemovals: studentRemovals.length > 0 ? studentRemovals : undefined,
     ambiguities,

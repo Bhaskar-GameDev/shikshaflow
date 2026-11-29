@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Cpu, Eye, EyeOff, KeyRound, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { envWisprKey } from '../voice/useVoice';
 import { DEFAULT_GROQ_MODEL, LANG_LABEL, type Settings, type SmsLangSetting } from '../types';
 
 interface SettingsModalProps {
@@ -23,6 +24,7 @@ const SMS_LANGS: { value: SmsLangSetting; label: string }[] = [
 ];
 
 export function SettingsModal({ open, settings, onSave, onClose }: SettingsModalProps) {
+  const [wisprKey, setWisprKey] = useState(settings.wisprKey);
   const [groqKey, setGroqKey] = useState(settings.groqKey);
   const [groqModel, setGroqModel] = useState(settings.groqModel);
   const [micLang, setMicLang] = useState(settings.micLang);
@@ -31,6 +33,7 @@ export function SettingsModal({ open, settings, onSave, onClose }: SettingsModal
 
   useEffect(() => {
     if (!open) return undefined;
+    setWisprKey(settings.wisprKey);
     setGroqKey(settings.groqKey);
     setGroqModel(settings.groqModel);
     setMicLang(settings.micLang);
@@ -56,7 +59,7 @@ export function SettingsModal({ open, settings, onSave, onClose }: SettingsModal
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
-          onSave({ groqKey: groqKey.trim(), groqModel: groqModel.trim() || DEFAULT_GROQ_MODEL, micLang, smsLang });
+          onSave({ wisprKey: wisprKey.trim(), groqKey: groqKey.trim(), groqModel: groqModel.trim() || DEFAULT_GROQ_MODEL, micLang, smsLang });
           onClose();
         }}
       >
@@ -71,6 +74,29 @@ export function SettingsModal({ open, settings, onSave, onClose }: SettingsModal
         </header>
 
         <div className="space-y-5 p-4">
+          <div>
+            <label htmlFor="wispr-key" className="flex items-center gap-2 text-sm font-bold text-slate-800">
+              <KeyRound size={16} aria-hidden />
+              Wispr Flow API key
+            </label>
+            <input
+              id="wispr-key"
+              type={reveal ? 'text' : 'password'}
+              value={wisprKey}
+              onChange={(e) => setWisprKey(e.target.value)}
+              placeholder={envWisprKey() ? 'Using the key from VITE_WISPR_API_KEY' : 'From platform.wisprflow.ai → API Keys'}
+              autoComplete="off"
+              spellCheck={false}
+              className="mt-1 h-12 w-full rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              {wisprKey.trim() || envWisprKey()
+                ? 'The mic records and sends audio to the Wispr Flow API (WebSocket, REST fallback).'
+                : 'Empty = mock mode: the mic uses the browser\'s speech recognition until a Wispr key is added.'}{' '}
+              Stored only in this browser.
+            </p>
+          </div>
+
           <div
             className={`flex items-start gap-3 rounded-lg border-2 p-3 ${
               usingGroq ? 'border-indigo-300 bg-ink-soft/50' : 'border-confirm bg-confirm-soft/60'

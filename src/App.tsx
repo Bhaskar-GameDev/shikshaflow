@@ -1,29 +1,26 @@
 import { useCallback, useEffect, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { Header } from './components/Header';
 import { ManageModal } from './components/ManageModal';
-import { MobileTabBar, type MobileTab } from './components/MobileTabBar';
+import { MenuDrawer, type Panel } from './components/MenuDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import { SheetViewer } from './components/SheetViewer';
-import { SmsExportsPanel } from './components/SmsExportsPanel';
 import { ToastView } from './components/Toast';
 import { VoiceHub } from './components/VoiceHub';
 import { useShikshaStore } from './store/useShikshaStore';
-import type { Workbook } from './types';
+import { REPORTS_TAB, SMS_TAB, type Workbook } from './types';
+
+const PANEL_TITLE: Record<Panel, string> = { sheet: 'Live register', sms: 'Parent messages', reports: 'Reports' };
 
 export default function App() {
   const store = useShikshaStore();
-  const [mobileTab, setMobileTab] = useState<MobileTab>('voice');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [panel, setPanel] = useState<Panel | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [manageTab, setManageTab] = useState<'students' | 'classes' | null>(null);
   const [pendingUpload, setPendingUpload] = useState<Workbook | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
-
-  // On phones, jump to the Live Sheet after a commit or undo so the pulsing cells are seen.
-  const pulse = store.highlight?.nonce;
-  useEffect(() => {
-    if (pulse) setMobileTab('sheet');
-  }, [pulse]);
 
   // Global keyboard shortcuts: Ctrl/Cmd+M opens Manage, Ctrl/Cmd+Z (outside text inputs) undoes last commit.
   const { undoLast } = store;
@@ -43,61 +40,83 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [undoLast]);
 
-  const { readWorkbookFile } = store;
+  const { readWorkbookFile, setActiveTab, workbook } = store;
   const handleUpload = useCallback(
     async (file: File) => {
-      const workbook = await readWorkbookFile(file);
-      if (workbook) setPendingUpload(workbook);
+      const wb = await readWorkbookFile(file);
+      if (wb) setPendingUpload(wb);
     },
     [readWorkbookFile],
   );
 
+  const openPanel = useCallback(
+    (p: Panel) => {
+      setActiveTab(p === 'sms' ? SMS_TAB : p === 'reports' ? REPORTS_TAB : (workbook.sheets[0]?.name ?? SMS_TAB));
+      setPanel(p);
+    },
+    [setActiveTab, workbook.sheets],
+  );
+
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
   const closeManage = useCallback(() => setManageTab(null), []);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
   const cancelUpload = useCallback(() => setPendingUpload(null), []);
   const cancelReset = useCallback(() => setConfirmReset(false), []);
   const requestReset = useCallback(() => setConfirmReset(true), []);
+  const queuedSms = store.smsQueue.filter((m) => m.status === 'Queued').length;
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col bg-canvas">
       <Header
         classLabel={store.workbook.classLabel}
+        classLabels={store.classList.map((c) => c.label)}
         online={store.online}
         browserOnline={store.browserOnline}
         onlineSetting={store.settings.online}
         pendingSync={store.pendingSync}
         syncing={store.syncing}
-        usingGroq={store.settings.groqKey.trim() !== ''}
+        timeSavedSeconds={store.timeSavedSeconds}
+        onSwitchClass={store.switchClass}
         onToggleOnline={() => store.updateSettings({ online: !store.settings.online })}
-        onUpload={(file) => void handleUpload(file)}
-        onExport={store.exportXlsx}
-        onOpenSettings={() => setSettingsOpen(true)}
-        onOpenManage={(tab = 'students') => setManageTab(tab)}
+        onOpenMenu={() => setMenuOpen(true)}
       />
 
-      <main className="min-h-0 flex-1 lg:grid lg:grid-cols-[42%_58%]">
-        <section
-          aria-label="Voice Hub"
-          className={`${mobileTab === 'voice' ? 'block' : 'hidden'} scrollbar-thin h-full overflow-y-auto lg:block lg:border-r lg:border-slate-200`}
-        >
+      {/* Phone: one column. Laptop/projector: the live register sits beside it so cells visibly update. */}
+      <main className="min-h-0 flex-1 lg:grid lg:grid-cols-[minmax(420px,520px)_1fr]">
+        <section aria-label="Voice" className="scrollbar-thin h-full overflow-y-auto lg:border-r lg:border-slate-200">
           <VoiceHub store={store} onOpenManage={() => setManageTab('students')} />
         </section>
-        <section aria-label="Live Sheet" className={`${mobileTab === 'sheet' ? 'block' : 'hidden'} h-full min-h-0 lg:block`}>
+        <section aria-label="Live register" className="hidden h-full min-h-0 lg:block">
           <SheetViewer store={store} onRequestReset={requestReset} />
-        </section>
-        <section
-          aria-label="SMS and Exports"
-          className={`${mobileTab === 'sms' ? 'block' : 'hidden'} scrollbar-thin h-full overflow-y-auto lg:hidden`}
-        >
-          <SmsExportsPanel store={store} onRequestReset={requestReset} />
         </section>
       </main>
 
-      <MobileTabBar
-        active={mobileTab}
-        onChange={setMobileTab}
-        pendingDiff={store.staged !== null}
-        queuedSms={store.smsQueue.filter((m) => m.status === 'Queued').length}
+      {panel && (
+        <div className="fixed inset-0 z-30 flex flex-col bg-canvas lg:hidden" role="dialog" aria-label={PANEL_TITLE[panel]}>
+          <div className="flex shrink-0 items-center gap-2 bg-ink px-2 py-2 text-white">
+            <button type="button" onClick={() => setPanel(null)} className="inline-flex h-10 w-10 items-center justify-center rounded-lg hover:bg-white/15">
+              <ArrowLeft size={20} aria-hidden />
+              <span className="sr-only">Back</span>
+            </button>
+            <span className="text-base font-bold">{PANEL_TITLE[panel]}</span>
+          </div>
+          <div className="min-h-0 flex-1">
+            <SheetViewer store={store} onRequestReset={requestReset} />
+          </div>
+        </div>
+      )}
+
+      <MenuDrawer
+        open={menuOpen}
+        queuedSms={queuedSms}
+        onClose={closeMenu}
+        onOpenPanel={openPanel}
+        onManage={() => setManageTab('students')}
+        onSettings={() => setSettingsOpen(true)}
+        onUpload={(file) => void handleUpload(file)}
+        onExport={store.exportXlsx}
+        onLoadDemo={store.loadDemoClasses}
+        onClear={requestReset}
       />
 
       <SettingsModal open={settingsOpen} settings={store.settings} onSave={store.updateSettings} onClose={closeSettings} />
@@ -126,7 +145,7 @@ export default function App() {
       <ConfirmDialog
         open={confirmReset}
         title="Clear register?"
-        body="This clears all data, students, SMS queue, undo stack and sync log on this device. It cannot be undone. You will be taken back to the setup wizard."
+        body="This clears all classes, students, SMS queue, undo stack and sync log on this device. It cannot be undone. Use 'Load demo classes' in the menu to start over with sample data."
         confirmLabel="Clear Register"
         tone="danger"
         onCancel={cancelReset}
