@@ -59,6 +59,8 @@ conservative estimate per commit (`src/lib/timeSaved.ts`).
   history, and one-tap call / WhatsApp to the parent.
 - **Needs attention**: flags 3+ days absent in a row, attendance under 75%, weak or slipping reading,
   and below-pass marks (`src/lib/insights.ts`).
+- **Headteacher view** (menu): every class on one screen - today's attendance, meals logged, classes whose
+  roll call is missing, and the children who need follow-up - with a spoken school summary (`src/lib/school.ts`).
 - **Multi-grade**: "6A mein Ravi absent, 3B mein Aarav absent" plans each class against its own register,
   saves both with one Confirm, and Undo reverts both (`src/agent/multiClass.ts`).
 
