@@ -29,6 +29,25 @@ Tap the five **Simulate voice** chips in order:
 
 Then press **Undo Last Commit**, flip the **Online** toggle to see commits queue, or upload your own `.xlsx`.
 
+## Voice: Wispr Flow API
+
+The big mic records the teacher, converts the audio to base64 16 kHz 16-bit mono WAV
+(`src/voice/wav.ts`) and sends it to the **Wispr Flow API**: WebSocket first, REST if the socket
+fails (`src/voice/wisprFlow.ts`). The card shows "Transcribed by Wispr Flow · 0.42s".
+
+- **Key:** Settings -> Wispr Flow API key, or at build time `VITE_WISPR_API_KEY`
+  (`.env`, or `VITE_WISPR_API_KEY=... docker compose up -d --build`).
+- **No key = mock mode:** the mic falls back to the browser's speech recognition and the badge says so.
+- **Verify the protocol** once the developer account is approved: every endpoint and message field
+  is in the `WISPR` block at the top of `src/voice/wisprFlow.ts`.
+
+## Demo
+
+First launch opens straight into **Class 6A** (40 students) and **3B** (32) with two weeks of history
+(menu -> *Load demo classes* restores them). The four **Try it** buttons play a full voice flow with
+no mic: Hinglish, Tenglish, *Which Ravi?* and *Noisy class*. The header's **min saved** counter is a
+conservative estimate per commit (`src/lib/timeSaved.ts`).
+
 ## Hands-free with Wispr Flow
 
 ShikshaFlow does not do its own speech recognition for this: [Wispr Flow](https://wisprflow.ai) types what the
