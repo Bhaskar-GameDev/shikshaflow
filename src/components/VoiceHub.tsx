@@ -145,7 +145,9 @@ export function VoiceHub({ store, onOpenManage }: { store: ShikshaStore; onOpenM
           <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {[
               { tag: 'Attendance', text: 'Ravi absent, 11 present, MDM 10' },
+              { tag: '+ Add Student', text: 'Add student Rahul roll 15 phone 9876543210' },
               { tag: 'Marks', text: 'UT2 Maths: Ravi 18, Priya 20, Arjun 15' },
+              { tag: '- Remove Student', text: 'Remove student Arjun Reddy' },
               { tag: 'Diary', text: 'Period 3: Fractions chapter, 12 present' },
               { tag: 'SMS', text: 'Ravi ke parents ko SMS bhejo' },
             ].map((ex) => (

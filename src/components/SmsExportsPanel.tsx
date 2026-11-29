@@ -5,10 +5,22 @@ import { sanitizePhoneInput, validatePhone, validateStudentName } from '../lib/v
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { LANG_LABEL, SMS_TAB, type Lang, type SmsItem } from '../types';
 
+function formatPhone(raw: string): string {
+  const digits = raw.replace(/[^\d+]/g, '');
+  return digits.startsWith('+') ? digits : digits.length === 10 ? `+91${digits}` : digits;
+}
+
 function smsHref(item: SmsItem): string {
-  const digits = item.phone.replace(/[^\d+]/g, '');
-  const number = digits.startsWith('+') ? digits : digits.length === 10 ? `+91${digits}` : digits;
-  return `sms:${number}?body=${encodeURIComponent(item.text)}`;
+  return `sms:${formatPhone(item.phone)}?body=${encodeURIComponent(item.text)}`;
+}
+
+function bulkSmsHref(items: SmsItem[]): string {
+  const phones = [...new Set(items.map((i) => formatPhone(i.phone)).filter(Boolean))].join(',');
+  const body =
+    items.length === 1
+      ? items[0].text
+      : items.map((i) => `${i.studentName}: ${i.text}`).join('\n\n');
+  return `sms:${phones}?body=${encodeURIComponent(body)}`;
 }
 
 function SmsCard({ item, store }: { item: SmsItem; store: ShikshaStore }) {
@@ -119,22 +131,37 @@ export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore
     setComposing(false);
   };
 
+  const queuedItems = smsQueue.filter((m) => m.status === 'Queued');
+
   return (
     <div className="space-y-3 p-3 sm:p-4">
       <section className="card p-4" aria-label="SMS queue">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-base font-bold text-ink">
             <MessageSquareText size={18} aria-hidden />
             SMS Queue · {smsQueue.length}
           </h2>
-          <button
-            type="button"
-            onClick={() => { setComposing((c) => !c); setFormError(null); }}
-            className="btn-ghost text-xs"
-          >
-            {composing ? <X size={15} aria-hidden /> : <Plus size={15} aria-hidden />}
-            {composing ? 'Cancel' : 'Compose SMS'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {queuedItems.length > 0 && (
+              <a
+                href={bulkSmsHref(queuedItems)}
+                onClick={() => store.markAllSmsSent()}
+                className="btn-confirm min-h-10 px-3.5 text-xs"
+                title="Open SMS app with all queued recipients and mark all as Sent"
+              >
+                <Send size={15} aria-hidden />
+                Send All Queued ({queuedItems.length})
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => { setComposing((c) => !c); setFormError(null); }}
+              className="btn-ghost min-h-10 px-3 text-xs"
+            >
+              {composing ? <X size={15} aria-hidden /> : <Plus size={15} aria-hidden />}
+              {composing ? 'Cancel' : 'Compose SMS'}
+            </button>
+          </div>
         </div>
         <p className="mt-1 text-xs text-slate-500">
           ShikshaFlow drafts parent messages; it does not send them itself. “Open in SMS app” hands the text to this phone's

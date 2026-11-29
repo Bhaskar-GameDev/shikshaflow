@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, CalendarDays, CheckCheck, Download, Eye, MessageSquareText, Plus, Search, Table2, Trash2, Utensils, X } from 'lucide-react';
+import { BarChart3, CalendarDays, CheckCheck, Download, Eye, MessageSquareText, Pencil, Plus, Search, Table2, Trash2, Utensils, X } from 'lucide-react';
 import { ROLE_LABEL, inspectWorkbook, type Mutation } from '../agent';
 import { sanitizePhoneInput, validateCellEdit } from '../lib/validation';
 import type { ShikshaStore } from '../store/useShikshaStore';
@@ -30,12 +30,30 @@ interface GridProps {
   onUpdateCell: (rowIndex: number, column: string, value: string) => void;
   onToggleAttendance: (rowIndex: number, status: 'Present' | 'Absent') => void;
   onDeleteRow: (rowIndex: number) => void;
+  onAddColumn: (name: string) => void;
+  onRenameColumn: (oldCol: string, newCol: string) => void;
+  onRemoveColumn: (col: string) => void;
   onValidationError: (msg: string) => void;
 }
 
-function SheetGrid({ sheet, staged, highlight, visibleIndices, onUpdateCell, onToggleAttendance, onDeleteRow, onValidationError }: GridProps) {
+function SheetGrid({
+  sheet,
+  staged,
+  highlight,
+  visibleIndices,
+  onUpdateCell,
+  onToggleAttendance,
+  onDeleteRow,
+  onAddColumn,
+  onRenameColumn,
+  onRemoveColumn,
+  onValidationError,
+}: GridProps) {
   const firstChange = useRef<HTMLTableCellElement | null>(null);
   const [editing, setEditing] = useState<{ row: number; col: string; val: string } | null>(null);
+  const [renamingCol, setRenamingCol] = useState<{ col: string; val: string } | null>(null);
+  const [addingCol, setAddingCol] = useState(false);
+  const [newColVal, setNewColVal] = useState('');
   const stagedByCell = useMemo(() => {
     const map = new Map<string, Mutation>();
     for (const m of staged) map.set(`${m.rowIndex}|${m.column}`, m);
@@ -197,11 +215,102 @@ function SheetGrid({ sheet, staged, highlight, visibleIndices, onUpdateCell, onT
               <th
                 key={c}
                 scope="col"
-                className="sticky top-0 z-[2] whitespace-nowrap border-b border-slate-300 bg-slate-200 px-3 py-2 text-left text-xs font-bold uppercase tracking-wide text-slate-700"
+                className="group sticky top-0 z-[2] whitespace-nowrap border-b border-slate-300 bg-slate-200 px-3 py-2 text-left text-xs font-bold uppercase tracking-wide text-slate-700"
               >
-                {c}
+                {renamingCol?.col === c ? (
+                  <input
+                    autoFocus
+                    type="text"
+                    maxLength={30}
+                    value={renamingCol.val}
+                    onChange={(e) => setRenamingCol({ col: c, val: e.target.value })}
+                    onBlur={() => {
+                      if (renamingCol.val.trim() && renamingCol.val.trim() !== c) {
+                        onRenameColumn(c, renamingCol.val);
+                      }
+                      setRenamingCol(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        if (renamingCol.val.trim() && renamingCol.val.trim() !== c) {
+                          onRenameColumn(c, renamingCol.val);
+                        }
+                        setRenamingCol(null);
+                      }
+                      if (e.key === 'Escape') setRenamingCol(null);
+                    }}
+                    className="w-28 rounded border-2 border-ink bg-white px-1.5 py-0.5 text-xs font-bold normal-case text-slate-900 focus:outline-none"
+                  />
+                ) : (
+                  <div className="inline-flex items-center gap-1.5">
+                    <span>{c}</span>
+                    <span className="inline-flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                      <button
+                        type="button"
+                        onClick={() => setRenamingCol({ col: c, val: c })}
+                        className="rounded p-0.5 text-slate-500 hover:bg-slate-300/70 hover:text-ink"
+                        title={`Rename column ${c}`}
+                      >
+                        <Pencil size={11} aria-hidden />
+                        <span className="sr-only">Rename {c}</span>
+                      </button>
+                      {sheet.columns.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => onRemoveColumn(c)}
+                          className="rounded p-0.5 text-slate-500 hover:bg-danger-soft hover:text-danger"
+                          title={`Remove column ${c}`}
+                        >
+                          <X size={12} aria-hidden />
+                          <span className="sr-only">Remove {c}</span>
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                )}
               </th>
             ))}
+            <th
+              scope="col"
+              className="sticky top-0 z-[2] whitespace-nowrap border-b border-slate-300 bg-slate-200 px-2 py-1.5 text-left text-xs font-bold text-slate-600"
+            >
+              {addingCol ? (
+                <input
+                  autoFocus
+                  type="text"
+                  maxLength={30}
+                  value={newColVal}
+                  onChange={(e) => setNewColVal(e.target.value)}
+                  placeholder="Col name…"
+                  onBlur={() => {
+                    if (newColVal.trim()) onAddColumn(newColVal);
+                    setNewColVal('');
+                    setAddingCol(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      if (newColVal.trim()) onAddColumn(newColVal);
+                      setNewColVal('');
+                      setAddingCol(false);
+                    }
+                    if (e.key === 'Escape') {
+                      setNewColVal('');
+                      setAddingCol(false);
+                    }
+                  }}
+                  className="w-28 rounded border-2 border-ink bg-white px-2 py-0.5 text-xs font-semibold text-slate-900 focus:outline-none"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setAddingCol(true)}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold text-ink hover:bg-slate-300/70"
+                  title="Add a new column to this table"
+                >
+                  <Plus size={12} aria-hidden /> Col
+                </button>
+              )}
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -421,6 +530,9 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
             onUpdateCell={(row, col, val) => store.updateCell(sheet.name, row, col, val)}
             onToggleAttendance={(row, status) => store.toggleAttendanceStatus(row, status)}
             onDeleteRow={(row) => store.deleteSheetRow(sheet.name, row)}
+            onAddColumn={(name) => store.addColumnToSheet(sheet.name, name)}
+            onRenameColumn={(oldCol, newCol) => store.renameColumnInSheet(sheet.name, oldCol, newCol)}
+            onRemoveColumn={(col) => store.removeColumnFromSheet(sheet.name, col)}
             onValidationError={(msg) => store.showToast(msg, 'warn')}
           />
         </div>

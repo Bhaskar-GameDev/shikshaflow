@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, Check, CircleHelp, Info, MessageSquareText, Phone, TriangleAlert, X } from 'lucide-react';
+import { ArrowRight, Check, CircleHelp, Info, MessageSquareText, Phone, TriangleAlert, UserMinus, X } from 'lucide-react';
 import { SKIP, type Ambiguity, type Mutation, type Plan, type PlanFix, type PlanWarning, type SmsDraft, type SmsEdit, type StagedState } from '../agent';
 import { LANG_LABEL, type CellValue, type Lang } from '../types';
 
@@ -202,7 +202,8 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard 
   const groups = new Map<string, Mutation[]>();
   for (const m of plan.mutations) groups.set(m.sheet, [...(groups.get(m.sheet) ?? []), m]);
   const cells = plan.mutations.length;
-  const nothing = cells === 0 && plan.smsDrafts.length === 0;
+  const removals = plan.studentRemovals ?? [];
+  const nothing = cells === 0 && plan.smsDrafts.length === 0 && removals.length === 0;
   const blocked = plan.blockers > 0;
   const attention = plan.warnings.filter((w) => w.tone !== 'info');
   const infos = plan.warnings.filter((w) => w.tone === 'info');
@@ -231,6 +232,31 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard 
         {attention.map((w) => (
           <WarningBlock key={w.id} warning={w} onFix={onFix} />
         ))}
+
+        {removals.length > 0 && (
+          <div className="rounded-lg border-2 border-danger bg-danger-soft p-3">
+            <p className="flex items-center gap-2 text-sm font-bold text-red-900">
+              <UserMinus size={18} className="shrink-0" aria-hidden />
+              Student Removal{removals.length === 1 ? '' : 's'} · {removals.length} student{removals.length === 1 ? '' : 's'}
+            </p>
+            <ul className="mt-2 space-y-1.5 text-xs text-red-950 font-medium">
+              {removals.map((rem, idx) => (
+                <li
+                  key={idx}
+                  className="flex items-center justify-between rounded border border-red-200 bg-white/80 px-2.5 py-1.5"
+                >
+                  <span>
+                    <strong className="font-bold text-red-900">{rem.name}</strong> {rem.roll ? `· Roll ${rem.roll}` : ''}
+                  </span>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-red-700">Will be removed</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-[11px] text-red-800">
+              Will remove rows from Attendance and Marks registers upon confirmation. Can be restored anytime with Undo.
+            </p>
+          </div>
+        )}
 
         {cells > 0 && (
           <div>

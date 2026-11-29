@@ -10,7 +10,16 @@ import {
   NUMBER_WORD_PATTERN,
   type Token,
 } from './normalize';
-import { emptyIntent, type AgentCommand, type DiaryIntent, type MarkValue, type ParsedIntent } from './types';
+import {
+  emptyIntent,
+  type AgentCommand,
+  type DiaryIntent,
+  type MarkValue,
+  type ParsedIntent,
+  type StudentAddIntent,
+  type StudentRemoveIntent,
+  type StudentUpdateIntent,
+} from './types';
 
 /**
  * Zero-key local parser. Deterministic TypeScript, no network, no API key:
@@ -418,6 +427,131 @@ function parseDiary(original: string): DiaryIntent {
   };
 }
 
+function titleCaseWord(w: string): string {
+  return w.length > 0 ? w[0].toUpperCase() + w.slice(1).toLowerCase() : '';
+}
+
+function titleCaseText(s: string): string {
+  return s.split(/\s+/).map(titleCaseWord).join(' ');
+}
+
+function extractAddStudent(segment: string): StudentAddIntent | null {
+  let text = segment;
+
+  // Extract phone (10 digits starting with 6-9, allowing internal spaces)
+  let phone: string | undefined = undefined;
+  const phoneMatch = /(?:(?:\+?91|0)\s*)?([6-9](?:\s*\d){9})\b/.exec(text);
+  if (phoneMatch) {
+    phone = phoneMatch[1].replace(/\s+/g, '');
+    text = text.replace(phoneMatch[0], ' ');
+  }
+
+  // Extract roll
+  let roll: string | undefined = undefined;
+  const rollMatch = /\b(?:roll|roll\s*no|roll\s*number)\s*(\d{1,4})\b/i.exec(text);
+  if (rollMatch) {
+    roll = rollMatch[1];
+    text = text.replace(rollMatch[0], ' ');
+  }
+
+  // Strip add triggers and filler words
+  const clean = text
+    .replace(
+      /\b(add|insert|naya|kotha|new|student|vidyarthi|baccha|bacha|pilladu|bacche|karo|kijiye|cheyyi|cheyandi|chey|kar|do|kardo|ek|please|ko|ka|ki|ke|haazir|aaya|nam|naam|name|phone|mobile|cell|contact|number|no|parents?|parent)\b/gi,
+      ' ',
+    )
+    .replace(/[^a-zA-Z\s]/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+
+  if (!clean && !roll) return null;
+  return {
+    name: titleCaseText(clean || (roll ? `Student ${roll}` : 'New Student')),
+    roll,
+    phone,
+  };
+}
+
+function extractUpdateStudent(segment: string): StudentUpdateIntent | null {
+  let text = segment;
+
+  // Extract phone (10 digits starting with 6-9, allowing internal spaces)
+  let phone: string | undefined = undefined;
+  const phoneMatch = /(?:(?:\+?91|0)\s*)?([6-9](?:\s*\d){9})\b/.exec(text);
+  if (phoneMatch) {
+    phone = phoneMatch[1].replace(/\s+/g, '');
+    text = text.replace(phoneMatch[0], ' ');
+  }
+
+  // Extract roll
+  let roll: string | undefined = undefined;
+  const rollMatch = /\b(?:roll|roll\s*no|roll\s*number)\s*(\d{1,4})\b/i.exec(text);
+  if (rollMatch) {
+    roll = rollMatch[1];
+    text = text.replace(rollMatch[0], ' ');
+  }
+
+  // Strip phone / update keywords and filler words
+  const clean = text
+    .replace(
+      /\b(phone|mobile|cell|contact|number|no|parents?|parent|father|mother|ka|ki|ke|ko|se|update|change|set|badlo|karo|kijiye|cheyyi|cheyandi|hai|tha|the|student|students|please)\b/gi,
+      ' ',
+    )
+    .replace(/[^a-zA-Z\s]/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+
+  const name = clean ? titleCaseText(clean) : undefined;
+  if (!phone && !roll && !name) return null;
+  return {
+    name,
+    roll,
+    phone,
+  };
+}
+
+function extractRemoveStudent(segment: string, rosterNames: string[]): StudentRemoveIntent | null {
+  let text = segment;
+
+  // Extract roll
+  let roll: string | undefined = undefined;
+  const rollMatch = /\b(?:roll|roll\s*no|roll\s*number)\s*(\d{1,4})\b/i.exec(text);
+  if (rollMatch) {
+    roll = rollMatch[1];
+    text = text.replace(rollMatch[0], ' ');
+  }
+
+  // Check if a known roster name is explicitly inside the text
+  let matchedName: string | undefined = undefined;
+  for (const rn of rosterNames) {
+    const re = new RegExp(`\\b${rn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+    if (re.test(text)) {
+      matchedName = rn;
+      text = text.replace(re, ' ');
+      break;
+    }
+  }
+
+  if (!matchedName) {
+    // Strip remove triggers and filler words
+    const clean = text
+      .replace(
+        /\b(remove|delete|hatao|nikaalo|nikalo|theeseyyi|tiseyyi|theeyandi|drop|student|students|vidyarthi|baccha|bacha|pilladu|bacche|karo|kijiye|cheyyi|cheyandi|chey|kar|do|kardo|ko|se|ni|nu|unko|isko|please|from|class)\b/gi,
+        ' ',
+      )
+      .replace(/[^a-zA-Z\s]/g, ' ')
+      .trim()
+      .replace(/\s+/g, ' ');
+    if (clean) matchedName = titleCaseText(clean);
+  }
+
+  if (!matchedName && !roll) return null;
+  return {
+    name: matchedName,
+    roll,
+  };
+}
+
 /** Parses one spoken command into a structured intent. Pure and synchronous. */
 export function parseLocal(transcript: string, ctx: ParserContext = EMPTY_CONTEXT): ParsedIntent {
   const intent = emptyIntent(detectLanguage(transcript));
@@ -426,6 +560,55 @@ export function parseLocal(transcript: string, ctx: ParserContext = EMPTY_CONTEX
   const cls = extractClass(text);
   intent.classLabel = cls.value;
   text = cls.rest;
+
+  const isStudentAdd =
+    (/\b(?:add|insert|naya|kotha)\b/i.test(text) && /\b(?:student|vidyarthi|baccha|bacha|pilladu)\b/i.test(text)) ||
+    /\badd\s+student\b/i.test(transcript);
+
+  const isStudentRemove =
+    /\b(?:remove|delete|hatao|nikaalo|nikalo|theeseyyi|tiseyyi|theeyandi)\b/i.test(text) &&
+    (/\b(?:student|vidyarthi|baccha|bacha|pilladu|roll)\b/i.test(text) ||
+      ctx.rosterNames.some((rn) => new RegExp(`\\b${rn}\\b`, 'i').test(text)));
+
+  if (isStudentAdd) {
+    const segments = text.split(/\b(?:and|aur|mariyu)\s+(?=(?:add|insert|naya|kotha|student))/i);
+    const added: StudentAddIntent[] = [];
+    for (const seg of segments) {
+      const res = extractAddStudent(seg);
+      if (res) added.push(res);
+    }
+    if (added.length > 0) {
+      intent.addStudents = added;
+      return intent;
+    }
+  }
+
+  if (isStudentRemove) {
+    const segments = text.split(/\b(?:and|aur|mariyu)\s+(?=(?:remove|delete|hatao|nikaalo|student|roll))/i);
+    const removed: StudentRemoveIntent[] = [];
+    for (const seg of segments) {
+      const res = extractRemoveStudent(seg, ctx.rosterNames);
+      if (res) removed.push(res);
+    }
+    if (removed.length > 0) {
+      intent.removeStudents = removed;
+      return intent;
+    }
+  }
+
+  const hasPhone = /(?:(?:\+?91|0)\s*)?([6-9](?:\s*\d){9})\b/.test(text);
+  const isStudentUpdate =
+    hasPhone &&
+    !isStudentAdd &&
+    /\b(?:phone|mobile|cell|contact|parents?|number|update|change|badlo|set)\b/i.test(text);
+
+  if (isStudentUpdate) {
+    const res = extractUpdateStudent(text);
+    if (res && (res.name || res.roll)) {
+      intent.updateStudents = [res];
+      return intent;
+    }
+  }
 
   const period = extractPeriod(text);
   const test = extractTest(period.rest);

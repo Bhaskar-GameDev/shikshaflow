@@ -22,6 +22,32 @@ export interface DiaryIntent {
   presentCount: number | null;
 }
 
+export interface StudentAddIntent {
+  name: string;
+  roll?: string;
+  phone?: string;
+}
+
+export interface StudentRemoveIntent {
+  name?: string;
+  roll?: string;
+}
+
+export interface StudentUpdateIntent {
+  name?: string;
+  roll?: string;
+  phone?: string;
+}
+
+export interface StudentRemoval {
+  name: string;
+  roll: string;
+  attendanceSheet?: string;
+  attendanceRowIndex: number;
+  marksSheet?: string;
+  marksRowIndex?: number;
+}
+
 /**
  * The structured meaning of one spoken command. Both parsers (local and Groq)
  * produce exactly this shape; everything downstream is deterministic.
@@ -39,6 +65,9 @@ export interface ParsedIntent {
   diary: DiaryIntent | null;
   smsTargets: string[];
   smsAllAbsent: boolean;
+  addStudents?: StudentAddIntent[];
+  removeStudents?: StudentRemoveIntent[];
+  updateStudents?: StudentUpdateIntent[];
   unparsed: string[];
 }
 
@@ -56,6 +85,9 @@ export function emptyIntent(language: Lang = 'en'): ParsedIntent {
     diary: null,
     smsTargets: [],
     smsAllAbsent: false,
+    addStudents: [],
+    removeStudents: [],
+    updateStudents: [],
     unparsed: [],
   };
 }
@@ -71,7 +103,10 @@ export function isEmptyIntent(i: ParsedIntent): boolean {
     (i.marks === null || i.marks.entries.length === 0) &&
     i.diary === null &&
     i.smsTargets.length === 0 &&
-    !i.smsAllAbsent
+    !i.smsAllAbsent &&
+    (!i.addStudents || i.addStudents.length === 0) &&
+    (!i.removeStudents || i.removeStudents.length === 0) &&
+    (!i.updateStudents || i.updateStudents.length === 0)
   );
 }
 
@@ -161,6 +196,7 @@ export interface StagedState {
 
 export interface Plan {
   mutations: Mutation[];
+  studentRemovals?: StudentRemoval[];
   ambiguities: Ambiguity[];
   warnings: PlanWarning[];
   smsDrafts: SmsDraft[];
