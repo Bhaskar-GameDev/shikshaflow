@@ -391,6 +391,29 @@ describe('Voice Student Management', () => {
     expect(i3.removeStudents![0].name).toBe('Sita Devi');
   });
 
+  it('keeps number-word surnames when adding a student', () => {
+    const ctx = buildParserContext(wb, inspectWorkbook(wb));
+    const i = parseLocal('Add student Ravi Das roll fifteen', ctx);
+    expect(i.addStudents![0]).toMatchObject({ name: 'Ravi Das', roll: '15' });
+  });
+
+  it('does not crash on roster names with regex characters', () => {
+    const odd = structuredClone(wb);
+    odd.sheets[0].rows[0].Student_Name = 'Ravi (Jr';
+    const ctx = buildParserContext(odd, inspectWorkbook(odd));
+    expect(() => parseLocal('Remove Ravi (Jr', ctx)).not.toThrow();
+  });
+
+  it('stages removing a student as a real change and can commit and undo', () => {
+    const staged = stageFor('Remove student Arjun Reddy', wb);
+    const plan = buildPlan(staged, wb, OPTS);
+    expect(plan.studentRemovals).toHaveLength(1);
+    const { workbook: after, undo } = applyPlan(wb, plan, 'c1', NOW);
+    expect(after.sheets[0].rows.some((r) => r.Student_Name === 'Arjun Reddy')).toBe(false);
+    const restored = applyUndo(after, undo).workbook;
+    expect(restored.sheets[0].rows).toEqual(wb.sheets[0].rows);
+  });
+
   it('stages adding a student and can commit and undo', () => {
     const staged = stageFor('Add student Rahul roll 15 phone 9876543210', wb);
     const plan = buildPlan(staged, wb, OPTS);
