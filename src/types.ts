@@ -81,6 +81,8 @@ export interface Settings {
   smsLang: SmsLangSetting;
   online: boolean;
   noisy: boolean;
+  /** Run the agent as soon as a dictation app (Wispr Flow) finishes typing into the command box. */
+  autoRun: boolean;
 }
 
 export const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
@@ -93,6 +95,7 @@ export const DEFAULT_SETTINGS: Settings = {
   smsLang: 'auto',
   online: true,
   noisy: false,
+  autoRun: true,
 };
 
 export const SMS_TAB = 'SMS Queue';

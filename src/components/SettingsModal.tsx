@@ -147,7 +147,8 @@ export function SettingsModal({ open, settings, onSave, onClose }: SettingsModal
               ))}
             </select>
             <p className="mt-1 text-xs text-slate-500">
-              The local parser reads Roman script. Hindi and Telugu recognition return native script, which needs Groq mode.
+              Only for the built-in mic button. With Wispr Flow, set Wispr to type in English / Roman script - the local parser reads
+              Roman script; Hindi or Telugu script needs Groq mode.
             </p>
           </div>
 

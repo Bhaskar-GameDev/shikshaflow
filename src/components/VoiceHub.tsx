@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Eraser, Info, LoaderCircle, Mic, Play, Square, TriangleAlert, Undo2, Volume2, VolumeX, X } from 'lucide-react';
+import { Eraser, Info, LoaderCircle, Mic, Pencil, Play, Square, TriangleAlert, Undo2, Volume2, VolumeX, X, Zap } from 'lucide-react';
 import { detectCommand } from '../agent';
 import { useNoiseMeter } from '../hooks/useNoiseMeter';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
@@ -10,6 +10,11 @@ import { DiffCard } from './DiffCard';
 import { NoiseMeter } from './NoiseMeter';
 import { SetupWizard } from './SetupWizard';
 
+/** One input event that adds this many characters is a dictation app (Wispr Flow) or a paste, not typing. */
+const DICTATION_BURST_CHARS = 8;
+/** Quiet time after a burst before the agent runs, so a multi-part dictation can finish landing. */
+const AUTO_RUN_DELAY_MS = 1200;
+
 /** Left column: speak or dictate, run the agent, review the staged diff, confirm or undo. */
 export function VoiceHub({ store, onOpenManage }: { store: ShikshaStore; onOpenManage: () => void }) {
   const { settings, staged, plan, banner, busy, undoStack, workbook } = store;
@@ -19,27 +24,67 @@ export function VoiceHub({ store, onOpenManage }: { store: ShikshaStore; onOpenM
   const cardRef = useRef<HTMLDivElement>(null);
   const transcriptRef = useRef(transcript);
   transcriptRef.current = transcript;
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+  const autoTimer = useRef<number | null>(null);
+  /** The last auto-run text, so the teacher can pull it back into the box to edit it. */
+  const [lastHeard, setLastHeard] = useState('');
 
   // Show setup wizard when there are no students yet (empty register)
   const hasStudents = workbook.sheets[0]?.rows.length > 0;
 
+  const cancelAutoRun = (): void => {
+    if (autoTimer.current !== null) window.clearTimeout(autoTimer.current);
+    autoTimer.current = null;
+  };
+
+  /**
+   * Hands-free submit: an answer to the card's open question ("pehla wala", "skip"),
+   * a control word ("confirm", "undo"), or a new command. Clears the box for the next dictation.
+   */
+  const submitHandsFree = (text: string, conf: number | null): void => {
+    cancelAutoRun();
+    const said = text.trim();
+    if (!said || store.busy) return;
+    confidence.current = null;
+    setTranscript('');
+    setLastHeard(said);
+    if (store.answerByVoice(said)) return;
+    void store.runAgent(said, { noiseDb: db, confidence: conf });
+  };
+
+  const submitRef = useRef(submitHandsFree);
+  submitRef.current = submitHandsFree;
+
   const mic = useSpeechRecognition(settings.micLang, (text, conf) => {
     if (!text) return;
-    // Spoken control words act immediately: "Confirm", "Undo", "Cancel".
-    if (detectCommand(text)) {
-      void store.runAgent(text, { noiseDb: db, confidence: conf });
+    // Control words and answers to the card act immediately; full commands follow the auto-run setting.
+    if (settings.autoRun || detectCommand(text)) {
+      submitHandsFree(text, conf > 0 ? conf : null);
       return;
     }
+    if (store.answerByVoice(text)) return;
     confidence.current = conf > 0 ? conf : null;
     setTranscript(`${transcriptRef.current} ${text}`.trim());
   });
   const db = useNoiseMeter(settings.noisy, mic.listening);
+
+  // Keep the command box focused so a Wispr Flow hotkey always types into it.
+  useEffect(() => {
+    if (!busy && !mic.listening) boxRef.current?.focus({ preventScroll: true });
+  }, [busy, mic.listening, staged?.id]);
+
+  useEffect(() => cancelAutoRun, []);
 
   useEffect(() => {
     if (staged) cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [staged?.id]);
 
   const run = (): void => {
+    cancelAutoRun();
+    if (store.answerByVoice(transcript)) {
+      setTranscript('');
+      return;
+    }
     void store.runAgent(transcript, { noiseDb: db, confidence: confidence.current });
   };
 
@@ -98,15 +143,35 @@ export function VoiceHub({ store, onOpenManage }: { store: ShikshaStore; onOpenM
         )}
 
         <div className="mt-3">
-          <label htmlFor="transcript" className="label">
-            Live transcript · editable · Wispr Flow ready
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="transcript" className="label">
+              Command box · speak with Wispr Flow or type
+            </label>
+            <button
+              type="button"
+              onClick={() => store.updateSettings({ autoRun: !settings.autoRun })}
+              aria-pressed={settings.autoRun}
+              className={`chip ${settings.autoRun ? 'border-ink bg-ink-soft text-ink' : 'border-slate-300 bg-white text-slate-600'}`}
+              title="Run the agent automatically when Wispr Flow finishes typing"
+            >
+              <Zap size={14} aria-hidden />
+              {settings.autoRun ? 'Auto-run on' : 'Auto-run off'}
+            </button>
+          </div>
           <textarea
             id="transcript"
             value={mic.interim ? `${transcript} ${mic.interim}`.trim() : transcript}
+            ref={boxRef}
             onChange={(e) => {
+              const next = e.target.value;
+              const added = next.length - transcriptRef.current.length;
               confidence.current = null;
-              setTranscript(e.target.value);
+              setTranscript(next);
+              cancelAutoRun();
+              // Wispr Flow (or a paste) lands a whole phrase in one event; typing adds one character at a time.
+              if (settings.autoRun && added >= DICTATION_BURST_CHARS) {
+                autoTimer.current = window.setTimeout(() => submitRef.current(transcriptRef.current, null), AUTO_RUN_DELAY_MS);
+              }
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -120,6 +185,31 @@ export function VoiceHub({ store, onOpenManage }: { store: ShikshaStore; onOpenM
             className="mt-1 w-full rounded-lg border-2 border-slate-300 p-3 text-base leading-relaxed focus:border-ink"
           />
         </div>
+        {settings.autoRun && (
+          <p className="mt-1 text-xs text-slate-500">
+            Hold your Wispr Flow hotkey and speak. The agent runs by itself; then say “confirm”, “cancel”, “undo”, or answer its
+            question (“pehla wala”, “Ravi Kumar”, “skip”).
+          </p>
+        )}
+        {lastHeard && transcript === '' && (
+          <p className="mt-1 flex items-center gap-2 text-xs text-slate-600">
+            <span className="min-w-0 truncate">
+              Heard: <span className="italic">“{lastHeard}”</span>
+            </span>
+            <button
+              type="button"
+              className="inline-flex shrink-0 items-center gap-1 font-bold text-ink hover:underline"
+              onClick={() => {
+                setTranscript(lastHeard);
+                setLastHeard('');
+                boxRef.current?.focus();
+              }}
+            >
+              <Pencil size={12} aria-hidden />
+              Edit
+            </button>
+          </p>
+        )}
         <div className="mt-2 flex gap-2">
           <button type="button" onClick={run} disabled={busy || transcript.trim() === ''} className="btn-primary min-h-14 flex-1 text-base">
             {busy ? <LoaderCircle size={20} className="animate-spin" aria-hidden /> : <Play size={20} aria-hidden />}
