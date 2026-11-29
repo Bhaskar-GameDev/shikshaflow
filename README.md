@@ -83,3 +83,14 @@ names are sent; phone numbers and marks never leave the browser. The key is kept
   Wispr Flow or type; the agent itself needs no connection.
 - The local parser reads Roman-script Hinglish/Tenglish. Native-script (Devanagari/Telugu) transcripts
   need Groq mode.
+
+## Docker
+
+Build and run the production build served by nginx:
+
+```bash
+docker build -t shikshaflow .
+docker run -p 8080:80 shikshaflow
+```
+
+Then open http://localhost:8080.
