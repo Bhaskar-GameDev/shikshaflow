@@ -141,12 +141,27 @@ export function VoiceHub({ store, onOpenManage }: { store: ShikshaStore; onOpenM
         </div>
 
         <div className="mt-4">
-          <p className="label mb-1.5">Quick voice examples</p>
-          <div className="space-y-1.5 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
-            <p><span className="font-semibold text-slate-800">Attendance:</span> "Ravi absent, 11 present, MDM 10"</p>
-            <p><span className="font-semibold text-slate-800">Marks:</span> "UT2 Maths: Ravi 18, Priya 20, Arjun 15"</p>
-            <p><span className="font-semibold text-slate-800">Diary:</span> "Period 3: Fractions chapter, 12 present"</p>
-            <p><span className="font-semibold text-slate-800">SMS:</span> "Ravi ke parents ko SMS bhejo"</p>
+          <p className="label mb-1.5">Tap to fill an example command</p>
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            {[
+              { tag: 'Attendance', text: 'Ravi absent, 11 present, MDM 10' },
+              { tag: 'Marks', text: 'UT2 Maths: Ravi 18, Priya 20, Arjun 15' },
+              { tag: 'Diary', text: 'Period 3: Fractions chapter, 12 present' },
+              { tag: 'SMS', text: 'Ravi ke parents ko SMS bhejo' },
+            ].map((ex) => (
+              <button
+                key={ex.tag}
+                type="button"
+                onClick={() => {
+                  confidence.current = null;
+                  setTranscript(ex.text);
+                }}
+                className="rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2 text-left text-xs text-slate-600 transition-colors hover:border-ink/40 hover:bg-ink-soft/40"
+              >
+                <span className="block font-bold text-ink">{ex.tag}</span>
+                <span className="block truncate">{ex.text}</span>
+              </button>
+            ))}
           </div>
         </div>
       </section>

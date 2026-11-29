@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, type Settings, type SmsItem, type SyncRecord, type UndoRecord, type Workbook } from '../types';
+import { DEFAULT_SETTINGS, type AttendanceHistory, type Settings, type SmsItem, type SyncRecord, type UndoRecord, type Workbook } from '../types';
 
 /** localStorage persistence. Every read is validated; every write tolerates a full or blocked store. */
 
@@ -57,7 +57,31 @@ export function saveClassWorkbook(label: string, wb: Workbook): void {
 export function deleteClassWorkbook(label: string): void {
   try {
     window.localStorage.removeItem(classWorkbookKey(label));
+    window.localStorage.removeItem(attHistoryKey(label));
   } catch { /* ignore */ }
+}
+
+export function attHistoryKey(label: string): string {
+  return `shikshaflow.attHistory.${label || '_default'}.v1`;
+}
+
+export function loadAttendanceHistory(label: string): AttendanceHistory {
+  const v = read(attHistoryKey(label));
+  if (!isRecord(v)) return {};
+  const out: AttendanceHistory = {};
+  for (const [date, day] of Object.entries(v)) {
+    if (!isRecord(day)) continue;
+    const cleanDay: Record<string, 'Present' | 'Absent' | ''> = {};
+    for (const [name, st] of Object.entries(day)) {
+      if (st === 'Present' || st === 'Absent' || st === '') cleanDay[name] = st;
+    }
+    out[date] = cleanDay;
+  }
+  return out;
+}
+
+export function saveAttendanceHistory(label: string, history: AttendanceHistory): void {
+  save(attHistoryKey(label), history);
 }
 
 function read(key: string): unknown {

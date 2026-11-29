@@ -1,7 +1,9 @@
-import { Check, CloudOff, CloudUpload, Copy, Download, FileSpreadsheet, MessageSquareText, RotateCcw, Send, Trash2, Undo2 } from 'lucide-react';
+import { useState } from 'react';
+import { Check, CloudOff, CloudUpload, Copy, Download, FileSpreadsheet, MessageSquareText, Plus, RotateCcw, Send, Trash2, Undo2, X } from 'lucide-react';
 import { shortTime } from '../lib/dates';
+import { sanitizePhoneInput, validatePhone, validateStudentName } from '../lib/validation';
 import type { ShikshaStore } from '../store/useShikshaStore';
-import { LANG_LABEL, SMS_TAB, type SmsItem } from '../types';
+import { LANG_LABEL, SMS_TAB, type Lang, type SmsItem } from '../types';
 
 function smsHref(item: SmsItem): string {
   const digits = item.phone.replace(/[^\d+]/g, '');
@@ -68,20 +70,159 @@ function SmsCard({ item, store }: { item: SmsItem; store: ShikshaStore }) {
 /** SMS queue, portal exports, and the commit / sync history. */
 export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore; onRequestReset: () => void }) {
   const { smsQueue, workbook, syncLog, online, pendingSync } = store;
+  const [composing, setComposing] = useState(false);
+  const [studentName, setStudentName] = useState('');
+  const [roll, setRoll] = useState('');
+  const [phone, setPhone] = useState('');
+  const [lang, setLang] = useState<Lang>('en');
+  const [text, setText] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const students = (workbook.sheets.find((s) => s.name === 'Attendance')?.rows ?? [])
+    .map((r) => ({
+      roll: String(r.Roll_No ?? ''),
+      name: String(r.Student_Name ?? '').trim(),
+      phone: String(r.Parent_Phone ?? '').trim(),
+    }))
+    .filter((s) => s.name);
+
+  const handleSelectStudent = (name: string) => {
+    setStudentName(name);
+    const match = students.find((s) => s.name === name);
+    if (match) {
+      setRoll(match.roll);
+      setPhone(sanitizePhoneInput(match.phone));
+    }
+    setFormError(null);
+  };
+
+  const handleComposeSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const nameErr = validateStudentName(studentName);
+    if (nameErr) { setFormError(nameErr); return; }
+    const phoneErr = validatePhone(phone, true);
+    if (phoneErr) { setFormError(phoneErr); return; }
+    if (!text.trim()) { setFormError('Message text is required.'); return; }
+
+    store.addManualSms({
+      studentName: studentName.trim(),
+      roll: roll.trim() || '-',
+      phone: phone.trim(),
+      lang,
+      text: text.trim(),
+    });
+    setStudentName('');
+    setRoll('');
+    setPhone('');
+    setText('');
+    setFormError(null);
+    setComposing(false);
+  };
+
   return (
     <div className="space-y-3 p-3 sm:p-4">
       <section className="card p-4" aria-label="SMS queue">
-        <h2 className="flex items-center gap-2 text-base font-bold text-ink">
-          <MessageSquareText size={18} aria-hidden />
-          SMS Queue · {smsQueue.length}
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-base font-bold text-ink">
+            <MessageSquareText size={18} aria-hidden />
+            SMS Queue · {smsQueue.length}
+          </h2>
+          <button
+            type="button"
+            onClick={() => { setComposing((c) => !c); setFormError(null); }}
+            className="btn-ghost text-xs"
+          >
+            {composing ? <X size={15} aria-hidden /> : <Plus size={15} aria-hidden />}
+            {composing ? 'Cancel' : 'Compose SMS'}
+          </button>
+        </div>
         <p className="mt-1 text-xs text-slate-500">
           ShikshaFlow drafts parent messages; it does not send them itself. “Open in SMS app” hands the text to this phone's
           messaging app, where you press send.
         </p>
+
+        {composing && (
+          <form onSubmit={handleComposeSubmit} className="mt-3 space-y-2.5 rounded-xl border-2 border-indigo-200 bg-ink-soft/30 p-3">
+            {students.length > 0 && (
+              <div>
+                <label htmlFor="sms-student-pick" className="label">Pick student (optional)</label>
+                <select
+                  id="sms-student-pick"
+                  value={students.some((s) => s.name === studentName) ? studentName : ''}
+                  onChange={(e) => handleSelectStudent(e.target.value)}
+                  className="mt-1 h-10 w-full rounded-lg border-2 border-slate-300 bg-white px-2.5 text-sm focus:border-ink"
+                >
+                  <option value="">— Select student or enter below —</option>
+                  {students.map((s) => (
+                    <option key={`${s.roll}-${s.name}`} value={s.name}>
+                      {s.roll ? `${s.roll} · ` : ''}{s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div>
+                <label htmlFor="sms-name" className="label">Student name *</label>
+                <input
+                  id="sms-name"
+                  type="text"
+                  maxLength={60}
+                  value={studentName}
+                  onChange={(e) => { setStudentName(e.target.value); setFormError(null); }}
+                  placeholder="Student name"
+                  className="mt-1 h-10 w-full rounded-lg border-2 border-slate-300 bg-white px-2.5 text-sm focus:border-ink"
+                />
+              </div>
+              <div>
+                <label htmlFor="sms-phone" className="label">Parent phone (10 digits) *</label>
+                <input
+                  id="sms-phone"
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  value={phone}
+                  onChange={(e) => { setPhone(sanitizePhoneInput(e.target.value)); setFormError(null); }}
+                  placeholder="9876543210"
+                  className="mt-1 h-10 w-full rounded-lg border-2 border-slate-300 bg-white px-2.5 text-sm focus:border-ink"
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="sms-lang-pick" className="label">Language</label>
+              <select
+                id="sms-lang-pick"
+                value={lang}
+                onChange={(e) => setLang(e.target.value as Lang)}
+                className="mt-1 h-10 w-full rounded-lg border-2 border-slate-300 bg-white px-2.5 text-sm focus:border-ink"
+              >
+                <option value="en">{LANG_LABEL.en}</option>
+                <option value="hi">{LANG_LABEL.hi}</option>
+                <option value="te">{LANG_LABEL.te}</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="sms-body" className="label">Message *</label>
+              <textarea
+                id="sms-body"
+                rows={2}
+                maxLength={320}
+                value={text}
+                onChange={(e) => { setText(e.target.value); setFormError(null); }}
+                placeholder="Type message for parent…"
+                className="mt-1 w-full rounded-lg border-2 border-slate-300 bg-white p-2.5 text-sm focus:border-ink"
+              />
+            </div>
+            {formError && <p className="text-xs font-semibold text-danger">{formError}</p>}
+            <button type="submit" className="btn-primary w-full">
+              <Plus size={16} aria-hidden /> Queue SMS
+            </button>
+          </form>
+        )}
+
         {smsQueue.length === 0 ? (
           <p className="mt-3 rounded-lg border-2 border-dashed border-slate-300 p-4 text-center text-sm text-slate-500">
-            No messages yet. Say “… ke parents ko SMS bhejo” with an update.
+            No messages yet. Tap “Compose SMS” above or say “… ke parents ko SMS bhejo”.
           </p>
         ) : (
           <ul className="mt-3 space-y-2">

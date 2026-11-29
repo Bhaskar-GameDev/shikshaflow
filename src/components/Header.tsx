@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { CloudUpload, Cpu, Download, GraduationCap, Mic, Settings as SettingsIcon, Sparkles, Upload, Wifi, WifiOff } from 'lucide-react';
+import { ChevronDown, CloudUpload, Cpu, Download, GraduationCap, Mic, Settings as SettingsIcon, Sparkles, Upload, Wifi, WifiOff } from 'lucide-react';
 
 interface HeaderProps {
   classLabel: string;
@@ -14,7 +14,7 @@ interface HeaderProps {
   onUpload: (file: File) => void;
   onExport: () => void;
   onOpenSettings: () => void;
-  onOpenManage: () => void;
+  onOpenManage: (tab?: 'students' | 'classes') => void;
 }
 
 export function Header(props: HeaderProps) {
@@ -33,18 +33,24 @@ export function Header(props: HeaderProps) {
     ) : null;
 
   return (
-    <header className="shrink-0 bg-ink text-white shadow-md">
-      <div className="flex items-center gap-2 px-3 py-2 sm:px-4">
+    <header className="shrink-0 bg-gradient-to-r from-ink to-[#1e40af] text-white shadow-md">
+      <div className="flex items-center gap-2 px-3 py-2.5 sm:px-5">
         <div className="flex min-w-0 flex-1 items-center gap-3">
-          <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/15 sm:flex" aria-hidden>
-            <Mic size={22} />
+          <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/15 ring-1 ring-white/20 sm:flex" aria-hidden>
+            <Mic size={20} />
           </span>
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <h1 className="text-lg font-extrabold leading-tight tracking-tight sm:text-xl">ShikshaFlow</h1>
-              <span className="rounded-md bg-white px-2 py-0.5 text-xs font-bold text-ink">
-                {props.classLabel ? `Class ${props.classLabel}` : 'Custom workbook'}
-              </span>
+              <button
+                type="button"
+                onClick={() => props.onOpenManage('classes')}
+                title="Switch or manage classes"
+                className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-xs font-bold text-ink shadow-sm transition-all hover:bg-ink-soft"
+              >
+                {props.classLabel ? `Class ${props.classLabel}` : 'Set up class'}
+                <ChevronDown size={13} aria-hidden />
+              </button>
               <span
                 className="hidden items-center gap-1 rounded-md border border-white/30 px-2 py-0.5 text-xs font-semibold text-white/90 md:inline-flex"
                 title={props.usingGroq ? 'Groq LLM parser is active' : 'Zero-key local parser - works fully offline'}
@@ -122,9 +128,9 @@ export function Header(props: HeaderProps) {
           </button>
           <button
             type="button"
-            onClick={props.onOpenManage}
+            onClick={() => props.onOpenManage('students')}
             className="inline-flex min-h-12 items-center justify-center gap-2 rounded-lg bg-white/15 px-3 text-sm font-semibold hover:bg-white/25"
-            title="Manage classes and students"
+            title="Manage classes, students, and subjects"
           >
             <GraduationCap size={18} aria-hidden />
             <span className="hidden sm:inline">Manage</span>

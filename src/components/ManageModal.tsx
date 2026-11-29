@@ -3,6 +3,7 @@ import {
   BookMarked,
   BookOpen,
   CheckCircle2,
+  Columns3,
   Pencil,
   Plus,
   Trash2,
@@ -24,10 +25,11 @@ import {
   validateSubjectName,
 } from '../lib/validation';
 
-type Tab = 'classes' | 'students' | 'subjects';
+type Tab = 'classes' | 'students' | 'subjects' | 'sheets';
 
 interface Props {
   open: boolean;
+  initialTab?: Tab;
   store: ShikshaStore;
   classList: ClassMeta[];
   activeClassLabel: string;
@@ -565,23 +567,160 @@ function SubjectsTab({ store, onClose }: { store: ShikshaStore; onClose: () => v
   );
 }
 
+/* ─── Sheets & Columns tab ──────────────────────────────────────── */
+
+const CORE_SHEETS = new Set(['Attendance', 'MDM_Log', 'Marks_PMR', 'Daily_Diary']);
+
+function SheetsTab({ store, onClose }: { store: ShikshaStore; onClose: () => void }) {
+  const [selectedSheet, setSelectedSheet] = useState(store.workbook.sheets[0]?.name ?? '');
+  const [newSheetName, setNewSheetName] = useState('');
+  const [newSheetCols, setNewSheetCols] = useState('Date, Student_Name, Notes');
+  const [newColName, setNewColName] = useState('');
+
+  const activeSheet = store.workbook.sheets.find((s) => s.name === selectedSheet) ?? store.workbook.sheets[0];
+
+  const handleAddSheet = () => {
+    if (!newSheetName.trim()) return;
+    const cols = newSheetCols
+      .split(',')
+      .map((c) => c.trim().replace(/\s+/g, '_'))
+      .filter(Boolean);
+    store.addSheet(newSheetName, cols);
+    setSelectedSheet(newSheetName.trim().replace(/\s+/g, '_'));
+    setNewSheetName('');
+  };
+
+  const handleAddCol = () => {
+    if (!activeSheet || !newColName.trim()) return;
+    store.addColumnToSheet(activeSheet.name, newColName);
+    setNewColName('');
+  };
+
+  return (
+    <div className="flex flex-col gap-4 p-4">
+      <p className="text-sm text-slate-600">
+        Create custom tabs (e.g. Fees, PTM_Notes) or add/remove columns on any sheet.
+      </p>
+
+      {/* Existing sheets & columns */}
+      <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="sheet-select" className="label">Inspect / Edit Tab Columns</label>
+          {activeSheet && !CORE_SHEETS.has(activeSheet.name) && (
+            <button
+              type="button"
+              onClick={() => store.deleteSheet(activeSheet.name)}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-danger hover:bg-danger-soft"
+            >
+              <Trash2 size={13} aria-hidden /> Delete tab
+            </button>
+          )}
+        </div>
+        <select
+          id="sheet-select"
+          value={activeSheet?.name ?? ''}
+          onChange={(e) => setSelectedSheet(e.target.value)}
+          className="h-10 w-full rounded-lg border-2 border-slate-300 bg-white px-2.5 text-sm font-semibold focus:border-ink"
+        >
+          {store.workbook.sheets.map((s) => (
+            <option key={s.name} value={s.name}>
+              {s.name} ({s.columns.length} columns · {s.rows.length} rows)
+            </option>
+          ))}
+        </select>
+
+        {activeSheet && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap gap-1.5">
+              {activeSheet.columns.map((col) => (
+                <span
+                  key={col}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700"
+                >
+                  {col}
+                  {activeSheet.columns.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => store.removeColumnFromSheet(activeSheet.name, col)}
+                      className="rounded-full p-0.5 text-slate-400 hover:bg-danger-soft hover:text-danger"
+                      title={`Remove column ${col}`}
+                    >
+                      <X size={12} aria-hidden />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                maxLength={30}
+                value={newColName}
+                onChange={(e) => setNewColName(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') handleAddCol(); }}
+                placeholder="New column name…"
+                className="h-10 flex-1 rounded-lg border-2 border-slate-300 bg-white px-3 text-sm focus:border-ink focus:outline-none"
+              />
+              <button type="button" onClick={handleAddCol} disabled={!newColName.trim()} className="btn-ghost h-10 px-3 text-xs">
+                <Plus size={14} aria-hidden /> Add col
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Create custom sheet */}
+      <div className="space-y-2 border-t border-slate-200 pt-3">
+        <p className="text-sm font-bold text-slate-800">Create new tab</p>
+        <input
+          type="text"
+          maxLength={25}
+          value={newSheetName}
+          onChange={(e) => setNewSheetName(e.target.value)}
+          placeholder="Tab name (e.g. Fees, Scholarships)"
+          className="h-10 w-full rounded-lg border-2 border-slate-300 px-3 text-sm focus:border-ink focus:outline-none"
+        />
+        <input
+          type="text"
+          value={newSheetCols}
+          onChange={(e) => setNewSheetCols(e.target.value)}
+          placeholder="Comma-separated columns (e.g. Date, Student_Name, Amount)"
+          className="h-10 w-full rounded-lg border-2 border-slate-300 px-3 text-sm focus:border-ink focus:outline-none"
+        />
+        <button
+          type="button"
+          onClick={handleAddSheet}
+          disabled={!newSheetName.trim()}
+          className="btn-primary w-full"
+        >
+          <Plus size={16} aria-hidden /> Create tab
+        </button>
+      </div>
+
+      <button type="button" onClick={onClose} className="btn-ghost w-full">Close</button>
+    </div>
+  );
+}
+
 /* ─── ManageModal shell ─────────────────────────────────────────── */
 
-export function ManageModal({ open, store, classList, activeClassLabel, onClose }: Props) {
-  const [tab, setTab] = useState<Tab>('students');
+export function ManageModal({ open, initialTab = 'students', store, classList, activeClassLabel, onClose }: Props) {
+  const [tab, setTab] = useState<Tab>(initialTab);
 
   useEffect(() => {
     if (!open) return undefined;
+    setTab(initialTab);
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, initialTab, onClose]);
 
   if (!open) return null;
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: 'students', label: 'Students', icon: <Users size={16} aria-hidden /> },
     { id: 'subjects', label: 'Subjects', icon: <BookMarked size={16} aria-hidden /> },
+    { id: 'sheets', label: 'Tabs & Cols', icon: <Columns3 size={16} aria-hidden /> },
     { id: 'classes', label: 'Classes', icon: <BookOpen size={16} aria-hidden /> },
   ];
 
@@ -632,6 +771,7 @@ export function ManageModal({ open, store, classList, activeClassLabel, onClose 
         <div className="flex-1 overflow-y-auto">
           {tab === 'students' && <StudentsTab store={store} onClose={onClose} />}
           {tab === 'subjects' && <SubjectsTab store={store} onClose={onClose} />}
+          {tab === 'sheets' && <SheetsTab store={store} onClose={onClose} />}
           {tab === 'classes' && (
             <ClassesTab
               store={store}

@@ -29,31 +29,31 @@
 @layer components {
   /* Every interactive control keeps a 48px minimum touch target. */
   .btn {
-    @apply inline-flex min-h-12 min-w-12 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition-all duration-150 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100;
   }
   .btn-primary {
-    @apply btn bg-ink text-white hover:bg-ink-dark;
+    @apply btn bg-ink text-white shadow-sm hover:bg-ink-dark hover:shadow;
   }
   .btn-confirm {
-    @apply btn bg-confirm text-white hover:bg-confirm-dark;
+    @apply btn bg-confirm text-white shadow-sm hover:bg-confirm-dark hover:shadow;
   }
   .btn-danger-outline {
-    @apply btn border-2 border-danger bg-white text-danger hover:bg-danger-soft;
+    @apply btn border-2 border-danger/80 bg-white text-danger hover:bg-danger-soft;
   }
   .btn-ghost {
-    @apply btn border border-slate-300 bg-white text-slate-700 hover:bg-slate-100;
+    @apply btn border border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50;
   }
   .btn-amber {
-    @apply btn bg-warn text-white hover:bg-warn-dark;
+    @apply btn bg-warn text-white shadow-sm hover:bg-warn-dark;
   }
   .card {
-    @apply rounded-xl border border-slate-200 bg-white shadow-sm;
+    @apply rounded-2xl border border-slate-200/90 bg-white shadow-sm;
   }
   .chip {
-    @apply inline-flex min-h-12 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition-colors;
+    @apply inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition-all;
   }
   .label {
-    @apply text-xs font-bold uppercase tracking-wide text-slate-500;
+    @apply text-xs font-bold uppercase tracking-wider text-slate-500;
   }
 }
 
@@ -73,5 +73,30 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  header,
+  nav,
+  aside,
+  [aria-label='Voice Hub'],
+  [role='tablist'],
+  .no-print {
+    display: none !important;
+  }
+  main {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  [aria-label='Live Sheet'] {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .card {
+    box-shadow: none !important;
+    break-inside: avoid;
   }
 }
