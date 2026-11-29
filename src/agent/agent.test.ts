@@ -356,3 +356,115 @@ describe('Groq response validation', () => {
     expect(() => coerceIntent('not json', 'en')).toThrow();
   });
 });
+
+describe('Voice Student Management', () => {
+  const wb = createTestWorkbook(NOW);
+
+  it('parses add student voice commands in English and Hindi', () => {
+    const ctx = buildParserContext(wb, inspectWorkbook(wb));
+    const i1 = parseLocal('Add student Rahul roll 15 phone 9876543210', ctx);
+    expect(i1.addStudents).toBeDefined();
+    expect(i1.addStudents![0]).toEqual({
+      name: 'Rahul',
+      roll: '15',
+      phone: '9876543210',
+    });
+
+    const i2 = parseLocal('Naya student add karo Suresh roll 16', ctx);
+    expect(i2.addStudents).toBeDefined();
+    expect(i2.addStudents![0].name).toBe('Suresh');
+    expect(i2.addStudents![0].roll).toBe('16');
+  });
+
+  it('parses remove student voice commands by name and roll', () => {
+    const ctx = buildParserContext(wb, inspectWorkbook(wb));
+    const i1 = parseLocal('Remove student Arjun Reddy', ctx);
+    expect(i1.removeStudents).toBeDefined();
+    expect(i1.removeStudents![0].name).toBe('Arjun Reddy');
+
+    const i2 = parseLocal('Roll 5 ko remove karo', ctx);
+    expect(i2.removeStudents).toBeDefined();
+    expect(i2.removeStudents![0].roll).toBe('5');
+
+    const i3 = parseLocal('Student Sita Devi ko remove karo', ctx);
+    expect(i3.removeStudents).toBeDefined();
+    expect(i3.removeStudents![0].name).toBe('Sita Devi');
+  });
+
+  it('stages adding a student and can commit and undo', () => {
+    const staged = stageFor('Add student Rahul roll 15 phone 9876543210', wb);
+    const plan = buildPlan(staged, wb, OPTS);
+    expect(plan.headline).toContain('Add 1 student');
+    expect(plan.spokenSummary).toContain('Ready to add new student');
+
+    const initialAttRows = wb.sheets[0].rows.length;
+    const initialMarksRows = wb.sheets[2].rows.length;
+
+    // Apply plan
+    const commit = applyPlan(wb, plan, 'commit-add-1', NOW);
+    expect(commit.workbook.sheets[0].rows.length).toBe(initialAttRows + 1);
+    expect(commit.workbook.sheets[2].rows.length).toBe(initialMarksRows + 1);
+    const newAttRow = commit.workbook.sheets[0].rows[initialAttRows];
+    expect(newAttRow.Student_Name).toBe('Rahul');
+    expect(newAttRow.Roll_No).toBe('15');
+    expect(newAttRow.Parent_Phone).toBe('9876543210');
+
+    // Undo commit
+    const undone = applyUndo(commit.workbook, commit.undo);
+    expect(undone.workbook.sheets[0].rows.length).toBe(initialAttRows);
+    expect(undone.workbook.sheets[2].rows.length).toBe(initialMarksRows);
+  });
+
+  it('stages removing a student and can commit and undo', () => {
+    const staged = stageFor('Remove student Arjun Reddy', wb);
+    const plan = buildPlan(staged, wb, OPTS);
+    expect(plan.studentRemovals).toBeDefined();
+    expect(plan.studentRemovals![0].name).toBe('Arjun Reddy');
+    expect(plan.headline).toContain('Remove 1 student (Arjun Reddy)');
+    expect(plan.spokenSummary).toContain('Ready to remove Arjun Reddy');
+
+    const initialAttRows = wb.sheets[0].rows.length;
+    const initialMarksRows = wb.sheets[2].rows.length;
+
+    // Apply plan
+    const commit = applyPlan(wb, plan, 'commit-rem-1', NOW);
+    expect(commit.workbook.sheets[0].rows.length).toBe(initialAttRows - 1);
+    expect(commit.workbook.sheets[2].rows.length).toBe(initialMarksRows - 1);
+    expect(commit.workbook.sheets[0].rows.some((r) => r.Student_Name === 'Arjun Reddy')).toBe(false);
+
+    // Undo commit
+    const undone = applyUndo(commit.workbook, commit.undo);
+    expect(undone.workbook.sheets[0].rows.length).toBe(initialAttRows);
+    expect(undone.workbook.sheets[2].rows.length).toBe(initialMarksRows);
+    expect(undone.workbook.sheets[0].rows[3].Student_Name).toBe('Arjun Reddy');
+  });
+
+  it('parses update student phone voice commands including spaced numbers', () => {
+    const ctx = buildParserContext(wb, inspectWorkbook(wb));
+    const i1 = parseLocal('Prithvi parents phone number 98481 62013', ctx);
+    expect(i1.updateStudents).toBeDefined();
+    expect(i1.updateStudents![0].name).toBe('Prithvi');
+    expect(i1.updateStudents![0].phone).toBe('9848162013');
+
+    const i2 = parseLocal('Roll 3 phone number 9848162013', ctx);
+    expect(i2.updateStudents).toBeDefined();
+    expect(i2.updateStudents![0].roll).toBe('3');
+    expect(i2.updateStudents![0].phone).toBe('9848162013');
+  });
+
+  it('stages updating parent phone number and applies commit and undo', () => {
+    // In wb, Sita Devi is Roll 03
+    const staged = stageFor('Sita Devi parents phone number 98481 62013', wb);
+    const plan = buildPlan(staged, wb, OPTS);
+    expect(plan.mutations.length).toBeGreaterThan(0);
+    const phoneMutation = plan.mutations.find((m) => m.column === 'Parent_Phone');
+    expect(phoneMutation).toBeDefined();
+    expect(phoneMutation!.newValue).toBe('9848162013');
+
+    const commit = applyPlan(wb, plan, 'commit-phone-1', NOW);
+    expect(commit.workbook.sheets[0].rows[2].Parent_Phone).toBe('9848162013');
+
+    const undone = applyUndo(commit.workbook, commit.undo);
+    expect(undone.workbook.sheets[0].rows[2].Parent_Phone).toBe('9000000103');
+  });
+});

@@ -1,4 +1,12 @@
-import { cellKey, type CellChange, type Row, type SheetData, type UndoRecord, type Workbook } from '../types';
+import {
+  cellKey,
+  type CellChange,
+  type RemovedRow,
+  type Row,
+  type SheetData,
+  type UndoRecord,
+  type Workbook,
+} from '../types';
 import { toTimestamp } from '../lib/dates';
 import type { Plan } from './types';
 
@@ -28,6 +36,13 @@ export interface CommitResult {
 
 export function applyPlan(workbook: Workbook, plan: Plan, commitId: string, now: Date): CommitResult {
   const affected = new Set(plan.mutations.map((m) => m.sheet));
+  if (plan.studentRemovals) {
+    for (const rem of plan.studentRemovals) {
+      if (rem.attendanceSheet) affected.add(rem.attendanceSheet);
+      if (rem.marksSheet) affected.add(rem.marksSheet);
+    }
+  }
+
   const sheets = cloneSheets(workbook, affected);
   const cells: CellChange[] = [];
   const appended = new Map<string, number>();
@@ -45,6 +60,31 @@ export function applyPlan(workbook: Workbook, plan: Plan, commitId: string, now:
     changedKeys.push(cellKey(m.sheet, m.rowIndex, m.column));
   }
 
+  const removedRows: RemovedRow[] = [];
+  if (plan.studentRemovals && plan.studentRemovals.length > 0) {
+    const bySheet = new Map<string, number[]>();
+    for (const rem of plan.studentRemovals) {
+      const aSheet = rem.attendanceSheet ?? 'Attendance';
+      bySheet.set(aSheet, [...(bySheet.get(aSheet) ?? []), rem.attendanceRowIndex]);
+      if (rem.marksSheet && rem.marksRowIndex !== undefined && rem.marksRowIndex >= 0) {
+        bySheet.set(rem.marksSheet, [...(bySheet.get(rem.marksSheet) ?? []), rem.marksRowIndex]);
+      }
+    }
+
+    for (const [sheetName, indices] of bySheet.entries()) {
+      const sheet = sheets.find((s) => s.name === sheetName);
+      if (!sheet) continue;
+      // Sort indices descending to avoid index shifting
+      const sortedDesc = [...new Set(indices)].sort((a, b) => b - a);
+      for (const idx of sortedDesc) {
+        if (idx >= 0 && idx < sheet.rows.length) {
+          removedRows.push({ sheet: sheetName, rowIndex: idx, row: { ...sheet.rows[idx] } });
+          sheet.rows.splice(idx, 1);
+        }
+      }
+    }
+  }
+
   return {
     workbook: { ...workbook, sheets },
     undo: {
@@ -53,6 +93,7 @@ export function applyPlan(workbook: Workbook, plan: Plan, commitId: string, now:
       summary: plan.headline,
       cells,
       appended: [...appended.entries()].map(([sheet, count]) => ({ sheet, count })),
+      removedRows: removedRows.length > 0 ? removedRows : undefined,
       smsIds: [],
     },
     changedKeys,
@@ -66,8 +107,23 @@ export interface UndoResult {
 
 /** Reverts exactly one commit: restores every old value and removes the rows that commit appended. */
 export function applyUndo(workbook: Workbook, record: UndoRecord): UndoResult {
-  const affected = new Set([...record.cells.map((c) => c.sheet), ...record.appended.map((a) => a.sheet)]);
+  const affected = new Set([
+    ...record.cells.map((c) => c.sheet),
+    ...record.appended.map((a) => a.sheet),
+    ...(record.removedRows?.map((r) => r.sheet) ?? []),
+  ]);
   const sheets = cloneSheets(workbook, affected);
+
+  // Restore removed rows first in ascending index order so they return to their exact original indices
+  if (record.removedRows && record.removedRows.length > 0) {
+    const sortedAsc = [...record.removedRows].sort((a, b) => a.rowIndex - b.rowIndex);
+    for (const rem of sortedAsc) {
+      const sheet = sheets.find((s) => s.name === rem.sheet);
+      if (sheet) {
+        sheet.rows.splice(rem.rowIndex, 0, { ...rem.row });
+      }
+    }
+  }
 
   for (const c of [...record.cells].reverse()) {
     const sheet = sheets.find((s) => s.name === c.sheet);

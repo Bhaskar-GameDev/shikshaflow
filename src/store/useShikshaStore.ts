@@ -828,11 +828,15 @@ export function useShikshaStore() {
     (sheetName: string, rawCol: string) => {
       const col = rawCol.trim().replace(/\s+/g, '_');
       if (!col) return;
+      const target = workbook.sheets.find((s) => s.name === sheetName);
+      if (target?.columns.some((c) => c.toLowerCase() === col.toLowerCase())) {
+        showToast(`Column "${col}" already exists in ${sheetName}.`, 'warn');
+        return;
+      }
       setWorkbook((wb) => ({
         ...wb,
         sheets: wb.sheets.map((s) => {
           if (s.name !== sheetName) return s;
-          if (s.columns.some((c) => c.toLowerCase() === col.toLowerCase())) return s;
           return {
             ...s,
             columns: [...s.columns, col],
@@ -842,7 +846,38 @@ export function useShikshaStore() {
       }));
       showToast(`Added column "${col}" to ${sheetName}.`, 'ok');
     },
-    [showToast],
+    [workbook.sheets, showToast],
+  );
+
+  const renameColumnInSheet = useCallback(
+    (sheetName: string, oldCol: string, rawNewCol: string) => {
+      const newCol = rawNewCol.trim().replace(/\s+/g, '_');
+      if (!newCol || newCol === oldCol) return;
+      const target = workbook.sheets.find((s) => s.name === sheetName);
+      if (target?.columns.some((c) => c.toLowerCase() === newCol.toLowerCase() && c !== oldCol)) {
+        showToast(`Column "${newCol}" already exists in ${sheetName}.`, 'warn');
+        return;
+      }
+      setWorkbook((wb) => ({
+        ...wb,
+        sheets: wb.sheets.map((s) => {
+          if (s.name !== sheetName) return s;
+          return {
+            ...s,
+            columns: s.columns.map((c) => (c === oldCol ? newCol : c)),
+            rows: s.rows.map((r) => {
+              const next: Record<string, string | number | null> = {};
+              for (const k of Object.keys(r)) {
+                next[k === oldCol ? newCol : k] = r[k];
+              }
+              return next;
+            }),
+          };
+        }),
+      }));
+      showToast(`Renamed "${oldCol}" to "${newCol}".`, 'ok');
+    },
+    [workbook.sheets, showToast],
   );
 
   const removeColumnFromSheet = useCallback(
@@ -911,6 +946,12 @@ export function useShikshaStore() {
   const markSmsSent = useCallback((id: string) => {
     setSmsQueue((q) => q.map((m) => (m.id === id ? { ...m, status: 'Sent' } : m)));
   }, []);
+  const markAllSmsSent = useCallback(() => {
+    const queuedCount = smsQueue.filter((m) => m.status === 'Queued').length;
+    if (queuedCount === 0) return;
+    setSmsQueue((q) => q.map((m) => (m.status === 'Queued' ? { ...m, status: 'Sent' } : m)));
+    showToast(`Marked all ${queuedCount} queued message${queuedCount === 1 ? '' : 's'} as Sent.`, 'ok');
+  }, [smsQueue, showToast]);
   const deleteSms = useCallback((id: string) => {
     setSmsQueue((q) => q.filter((m) => m.id !== id));
   }, []);
@@ -958,6 +999,7 @@ export function useShikshaStore() {
     exportCsv,
     addManualSms,
     markSmsSent,
+    markAllSmsSent,
     deleteSms,
     createClass,
     switchClass,
@@ -973,6 +1015,7 @@ export function useShikshaStore() {
     addSheet,
     deleteSheet,
     addColumnToSheet,
+    renameColumnInSheet,
     removeColumnFromSheet,
     updateMarksSchema,
   };

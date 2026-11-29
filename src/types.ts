@@ -45,6 +45,12 @@ export interface CellChange {
   newValue: CellValue;
 }
 
+export interface RemovedRow {
+  sheet: string;
+  rowIndex: number;
+  row: Row;
+}
+
 export interface UndoRecord {
   id: string;
   at: string;
@@ -52,6 +58,7 @@ export interface UndoRecord {
   cells: CellChange[];
   /** Rows appended by the commit, per sheet. They are always at the end of the sheet. */
   appended: { sheet: string; count: number }[];
+  removedRows?: RemovedRow[];
   smsIds: string[];
 }
 

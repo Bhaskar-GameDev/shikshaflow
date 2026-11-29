@@ -70,6 +70,45 @@ export const INTENT_JSON_SCHEMA = {
     },
     smsTargets: { type: 'array', items: { type: 'string' }, description: 'Students whose parents should get an SMS' },
     smsAllAbsent: { type: 'boolean', description: 'True when the SMS is for all absent students' },
+    addStudents: {
+      type: ['array', 'null'],
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name'],
+        properties: {
+          name: { type: 'string', description: 'Student full name' },
+          roll: { type: ['string', 'null'], description: 'Roll number if spoken' },
+          phone: { type: ['string', 'null'], description: 'Parent phone number if spoken' },
+        },
+      },
+      description: 'New students to add to the class roster',
+    },
+    removeStudents: {
+      type: ['array', 'null'],
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          name: { type: ['string', 'null'], description: 'Name of student to remove' },
+          roll: { type: ['string', 'null'], description: 'Roll number of student to remove' },
+        },
+      },
+      description: 'Students to remove from the class roster',
+    },
+    updateStudents: {
+      type: ['array', 'null'],
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          name: { type: ['string', 'null'], description: 'Student name' },
+          roll: { type: ['string', 'null'], description: 'Student roll number' },
+          phone: { type: ['string', 'null'], description: 'Updated parent phone number' },
+        },
+      },
+      description: 'Students whose details (like parent phone) are being updated',
+    },
   },
 } as const;
 
@@ -94,6 +133,9 @@ function buildSystemPrompt(schema: WorkbookSchema, classLabel: string): string {
     '- Use "marks" only for test/exam marks, "diary" only for a teaching diary entry (period, topic, notes). Otherwise both are null.',
     '- In a marks command "absent" means the student missed the test: value "AB". Do not put that student in "absentees".',
     '- In a diary command put the head-count in diary.presentCount, not in presentCount.',
+    '- If adding students (e.g. "Add student Rahul roll 15"): populate addStudents array with name, roll, phone if spoken.',
+    '- If removing students (e.g. "Remove student Arjun" or "Roll 5 ko hatao"): populate removeStudents array with name and/or roll.',
+    '- If updating student phone or details (e.g. "Prithvi phone number 9848162013"): populate updateStudents array with name and phone.',
     '- Vocabulary: absent = nahi aaya / raledu / gair haazir; present = upasthit / vacharu; MDM = mid-day meal / khana / bhojanam; aur / mariyu = and.',
     '',
     'JSON Schema:',
@@ -180,6 +222,45 @@ export function coerceIntent(raw: unknown, fallbackLang: Lang): ParsedIntent {
       presentCount: asCount(d.presentCount, 'diary.presentCount'),
     };
   }
+
+  if (Array.isArray(o.addStudents)) {
+    intent.addStudents = (o.addStudents as unknown[])
+      .map((item, i) => {
+        const obj = asObject(item, `addStudents[${i}]`);
+        return {
+          name: asText(obj.name, `addStudents[${i}].name`),
+          roll: asNullableText(obj.roll, `addStudents[${i}].roll`) ?? undefined,
+          phone: asNullableText(obj.phone, `addStudents[${i}].phone`) ?? undefined,
+        };
+      })
+      .filter((s) => s.name !== '');
+  }
+
+  if (Array.isArray(o.removeStudents)) {
+    intent.removeStudents = (o.removeStudents as unknown[])
+      .map((item, i) => {
+        const obj = asObject(item, `removeStudents[${i}]`);
+        return {
+          name: asNullableText(obj.name, `removeStudents[${i}].name`) ?? undefined,
+          roll: asNullableText(obj.roll, `removeStudents[${i}].roll`) ?? undefined,
+        };
+      })
+      .filter((s) => s.name || s.roll);
+  }
+
+  if (Array.isArray(o.updateStudents)) {
+    intent.updateStudents = (o.updateStudents as unknown[])
+      .map((item, i) => {
+        const obj = asObject(item, `updateStudents[${i}]`);
+        return {
+          name: asNullableText(obj.name, `updateStudents[${i}].name`) ?? undefined,
+          roll: asNullableText(obj.roll, `updateStudents[${i}].roll`) ?? undefined,
+          phone: asNullableText(obj.phone, `updateStudents[${i}].phone`) ?? undefined,
+        };
+      })
+      .filter((s) => s.name || s.roll || s.phone);
+  }
+
   return intent;
 }
 

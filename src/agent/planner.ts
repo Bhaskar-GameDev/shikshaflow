@@ -12,6 +12,7 @@ import {
   type PlanWarning,
   type SmsDraft,
   type StagedState,
+  type StudentRemoval,
 } from './types';
 
 /**
@@ -552,7 +553,171 @@ export function buildPlan(
     }
   }
 
-  // ── 7. Cross-checks that apply to every command ──────────────────────────
+  // ── 7. Student Management (Add / Remove) ──────────────────────────────────
+  const studentRemovals: StudentRemoval[] = [];
+  if (intent.removeStudents && intent.removeStudents.length > 0) {
+    if (!att || !attSheet) {
+      missingTab('no-attendance', 'attendance');
+    } else {
+      for (const target of intent.removeStudents) {
+        let entry: RosterEntry | null = null;
+        if (target.roll) {
+          const targetRoll = target.roll.trim();
+          entry =
+            attRoster.find(
+              (e) =>
+                parseInt(e.roll, 10) === parseInt(targetRoll, 10) ||
+                e.roll.toLowerCase() === targetRoll.toLowerCase(),
+            ) ?? null;
+          if (!entry) {
+            warn({
+              id: `remove-roll-${targetRoll}`,
+              kind: 'unknown-name',
+              tone: 'red',
+              title: `Roll ${targetRoll} not found`,
+              message: `No student with roll ${targetRoll} was found in the register.`,
+              blocking: false,
+              fixes: [],
+            });
+          }
+        } else if (target.name) {
+          const r = resolve(target.name, attRoster, 'Student Removal');
+          if (r.status === 'resolved') {
+            entry = r.entry;
+          }
+        }
+
+        if (entry) {
+          const marks = schema.marks;
+          const marksSheet = sheetByName(marks?.name);
+          let marksRowIndex: number | undefined = undefined;
+          if (marks && marksSheet) {
+            const mIdx = marksSheet.rows.findIndex((r) => {
+              if (marks.cols.roll && entry!.roll && String(r[marks.cols.roll]).trim() === entry!.roll) return true;
+              if (marks.cols.name && normName(String(r[marks.cols.name])) === normName(entry!.name)) return true;
+              return false;
+            });
+            if (mIdx >= 0) marksRowIndex = mIdx;
+          }
+
+          studentRemovals.push({
+            name: entry.name,
+            roll: entry.roll,
+            attendanceSheet: attSheet.name,
+            attendanceRowIndex: entry.rowIndex,
+            marksSheet: marksSheet?.name,
+            marksRowIndex,
+          });
+        }
+      }
+    }
+  }
+
+  if (intent.addStudents && intent.addStudents.length > 0) {
+    if (!att || !attSheet) {
+      missingTab('no-attendance', 'attendance');
+    } else {
+      let maxRoll = 0;
+      let hasPaddedRoll = false;
+      attSheet.rows.forEach((r) => {
+        const val = String(r[att.cols.roll ?? ''] ?? '').trim();
+        const num = parseInt(val, 10);
+        if (!isNaN(num)) {
+          if (num > maxRoll) maxRoll = num;
+          if (val.length >= 2 && val.startsWith('0')) hasPaddedRoll = true;
+        }
+      });
+
+      const marks = schema.marks;
+      const marksSheet = sheetByName(marks?.name);
+      let defaultMaxMarks: CellValue = null;
+      if (marks && marksSheet && marksSheet.rows.length > 0 && marks.cols.max) {
+        defaultMaxMarks = marksSheet.rows[0][marks.cols.max] ?? null;
+      }
+
+      let addOffset = 0;
+      for (const s of intent.addStudents) {
+        const cleanName = titleCase(s.name.trim());
+        if (!cleanName) continue;
+
+        let roll = s.roll ? s.roll.trim() : '';
+        if (!roll) {
+          const nextNum = maxRoll + 1 + addOffset;
+          roll = hasPaddedRoll && nextNum < 10 ? `0${nextNum}` : String(nextNum);
+        }
+
+        const attRowIndex = attSheet.rows.length + addOffset;
+        const label = `Roll ${roll} · ${cleanName}`;
+
+        if (att.cols.roll) stage(attSheet, attRowIndex, label, att.cols.roll, roll);
+        if (att.cols.name) stage(attSheet, attRowIndex, label, att.cols.name, cleanName);
+        if (s.phone && att.cols.phone) stage(attSheet, attRowIndex, label, att.cols.phone, s.phone.trim());
+        if (att.cols.status) stage(attSheet, attRowIndex, label, att.cols.status, '');
+        if (att.cols.date) stage(attSheet, attRowIndex, label, att.cols.date, today, { derived: true });
+        if (attSheet.columns.includes('Last_Updated')) {
+          stage(attSheet, attRowIndex, label, 'Last_Updated', toTimestamp(opts.now), { derived: true });
+        }
+
+        if (marks && marksSheet) {
+          const marksRowIndex = marksSheet.rows.length + addOffset;
+          if (marks.cols.roll) stage(marksSheet, marksRowIndex, label, marks.cols.roll, roll);
+          if (marks.cols.name) stage(marksSheet, marksRowIndex, label, marks.cols.name, cleanName);
+          if (marks.cols.max && defaultMaxMarks !== null) {
+            stage(marksSheet, marksRowIndex, label, marks.cols.max, defaultMaxMarks, { derived: true });
+          }
+        }
+
+        addOffset++;
+      }
+    }
+  }
+
+  if (intent.updateStudents && intent.updateStudents.length > 0) {
+    if (!att || !attSheet) {
+      missingTab('no-attendance', 'attendance');
+    } else {
+      for (const target of intent.updateStudents) {
+        let entry: RosterEntry | null = null;
+        if (target.roll) {
+          const targetRoll = target.roll.trim();
+          entry =
+            attRoster.find(
+              (e) =>
+                parseInt(e.roll, 10) === parseInt(targetRoll, 10) ||
+                e.roll.toLowerCase() === targetRoll.toLowerCase(),
+            ) ?? null;
+          if (!entry) {
+            warn({
+              id: `update-roll-${targetRoll}`,
+              kind: 'unknown-name',
+              tone: 'red',
+              title: `Roll ${targetRoll} not found`,
+              message: `No student with roll ${targetRoll} was found in the register.`,
+              blocking: false,
+              fixes: [],
+            });
+          }
+        } else if (target.name) {
+          const r = resolve(target.name, attRoster, 'Student Details Update');
+          if (r.status === 'resolved') {
+            entry = r.entry;
+          }
+        }
+
+        if (entry) {
+          const label = rowLabel(entry);
+          if (target.phone && att.cols.phone) {
+            stage(attSheet, entry.rowIndex, label, att.cols.phone, target.phone);
+          }
+          if (attSheet.columns.includes('Last_Updated')) {
+            stage(attSheet, entry.rowIndex, label, 'Last_Updated', toTimestamp(opts.now), { derived: true });
+          }
+        }
+      }
+    }
+  }
+
+  // ── 8. Cross-checks that apply to every command ──────────────────────────
   if (intent.classLabel && cls && normClass(intent.classLabel) !== normClass(cls)) {
     warn({
       id: 'class',
@@ -581,23 +746,45 @@ export function buildPlan(
   const routedTabs = smsDrafts.length > 0 ? [...tabs, SMS_TAB] : tabs;
   const blockers = ambiguities.length + warnings.filter((w) => w.blocking).length;
 
+  const studentAddedCount = intent.addStudents?.length ?? 0;
+  const studentRemovedCount = studentRemovals.length;
+  const studentUpdateCount = intent.updateStudents?.length ?? 0;
+
   const cellText = `${list.length} cell${list.length === 1 ? '' : 's'}`;
-  const headline =
-    list.length > 0
-      ? `${cellText} in ${tabs.join(', ')}${smsDrafts.length > 0 ? ` + ${smsDrafts.length} SMS` : ''}`
-      : smsDrafts.length > 0
-        ? `${smsDrafts.length} parent SMS`
-        : 'No changes';
+  let headline = 'No changes';
+  if (studentRemovedCount > 0) {
+    const names = studentRemovals.map((r) => r.name).join(', ');
+    headline = `Remove ${studentRemovedCount} student${studentRemovedCount === 1 ? '' : 's'} (${names})`;
+  } else if (studentAddedCount > 0 && list.length > 0) {
+    const names = (intent.addStudents ?? []).map((s) => s.name).join(', ');
+    headline = `Add ${studentAddedCount} student${studentAddedCount === 1 ? '' : 's'} (${names})`;
+  } else if (studentUpdateCount > 0 && list.length > 0) {
+    headline = `Update student phone in ${tabs.join(', ')}`;
+  } else if (list.length > 0) {
+    headline = `${cellText} in ${tabs.join(', ')}${smsDrafts.length > 0 ? ` + ${smsDrafts.length} SMS` : ''}`;
+  } else if (smsDrafts.length > 0) {
+    headline = `${smsDrafts.length} parent SMS`;
+  }
 
   return {
     mutations: list,
+    studentRemovals: studentRemovals.length > 0 ? studentRemovals : undefined,
     ambiguities,
     warnings,
     smsDrafts,
     routedTabs,
     blockers,
     headline,
-    spokenSummary: speakable(list.length, tabs, smsDrafts.length, ambiguities, warnings),
+    spokenSummary: speakable(
+      list.length,
+      tabs,
+      smsDrafts.length,
+      ambiguities,
+      warnings,
+      studentRemovals,
+      studentAddedCount,
+      studentUpdateCount,
+    ),
   };
 }
 
@@ -607,6 +794,9 @@ function speakable(
   sms: number,
   ambiguities: Ambiguity[],
   warnings: PlanWarning[],
+  studentRemovals: StudentRemoval[] = [],
+  studentAddedCount = 0,
+  studentUpdateCount = 0,
 ): string {
   if (ambiguities.length > 0) {
     const a = ambiguities[0];
@@ -617,6 +807,16 @@ function speakable(
   }
   const blocking = warnings.find((w) => w.blocking);
   if (blocking) return `${blocking.title}. Please fix it before saving.`;
+  if (studentRemovals.length > 0) {
+    const names = studentRemovals.map((r) => r.name).join(', ');
+    return `Ready to remove ${names} from the class register. Say confirm to update the sheet.`;
+  }
+  if (studentAddedCount > 0) {
+    return `Ready to add new student to the class register. Say confirm to update the sheet.`;
+  }
+  if (studentUpdateCount > 0 && cells > 0) {
+    return `Ready to update student phone number. Say confirm to update the sheet.`;
+  }
   if (cells === 0 && sms === 0) return 'Nothing to update.';
   const parts: string[] = [];
   if (cells > 0) {
