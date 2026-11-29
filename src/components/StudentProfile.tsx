@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, BookOpen, MessageCircle, Phone, Search, TriangleAlert, X } from 'lucide-react';
 import { toISODate } from '../lib/dates';
 import { attendanceFor, computeRisks, marksFor } from '../lib/insights';
+import { ACTION_LABEL, useAuditLog } from '../lib/audit';
 import type { ShikshaStore } from '../store/useShikshaStore';
 
 /** Parent phone -> wa.me / tel links. */
@@ -45,6 +46,11 @@ function Profile({ store, name, onBack, onReadingCheck }: { store: ShikshaStore;
   const first = name.split(' ')[0];
   const links = student ? contactLinks(student.phone, `Namaste, this is ${first}'s class teacher (Class ${store.workbook.classLabel}). Please call me when you can.`) : null;
   const maxWpm = Math.max(60, ...reading.map((r) => r.wpm));
+  const log = useAuditLog();
+  const history = log
+    .filter((e) => !e.classLabel || e.classLabel.split(', ').includes(store.workbook.classLabel))
+    .flatMap((e) => e.details.filter((d) => d.student === name).map((d, i) => ({ key: `${e.id}-${i}`, e, d })))
+    .slice(0, 12);
 
   return (
     <div className="space-y-4">
@@ -134,6 +140,24 @@ function Profile({ store, name, onBack, onReadingCheck }: { store: ShikshaStore;
           </div>
         </section>
       )}
+
+      <section>
+        <p className="label mb-2">History · who changed what</p>
+        {history.length === 0 ? (
+          <p className="rounded-lg bg-slate-100 p-3 text-sm text-slate-600">No changes recorded yet.</p>
+        ) : (
+          <ul className="space-y-1.5">
+            {history.map(({ key, e, d }) => (
+              <li key={key} className="rounded-lg bg-slate-50 px-3 py-2 text-sm">
+                <span className={/→\s*absent\s*$/i.test(d.text) ? 'font-semibold text-red-800' : 'text-slate-800'}>{d.text}</span>
+                <span className="mt-0.5 block text-xs text-slate-500">
+                  {e.actor} · {ACTION_LABEL[e.action]} · {e.at.slice(0, 16)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       <section>
         <div className="mb-2 flex items-center justify-between">

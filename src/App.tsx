@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, LogOut } from 'lucide-react';
 import { useAuth } from './auth/useAuth';
-import { classesFor } from './auth/users';
+import { ROLE_LABEL, classesFor } from './auth/users';
+import { setAuditActor } from './lib/audit';
+import { ActivityLog } from './components/ActivityLog';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { Header } from './components/Header';
 import { HeadteacherView } from './components/HeadteacherView';
@@ -26,6 +28,9 @@ export default function App() {
   const user = auth.user;
   const isHead = user?.role === 'headteacher';
   const [staffOpen, setStaffOpen] = useState(false);
+  const [activityOpen, setActivityOpen] = useState(false);
+  // Every logged action is attributed to whoever is logged in right now.
+  if (user) setAuditActor(user.name, ROLE_LABEL[user.role]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -106,6 +111,7 @@ export default function App() {
     setProfile(undefined);
     setManageTab(null);
     setStaffOpen(false);
+    setActivityOpen(false);
     auth.logout();
   }, [store, auth]);
 
@@ -178,6 +184,7 @@ export default function App() {
         onStudents={() => setProfile(null)}
         onHeadteacher={() => setHeadteacherOpen(true)}
         onStaff={() => setStaffOpen(true)}
+        onActivity={() => setActivityOpen(true)}
         onLogout={logout}
         userName={user.name}
         isHeadteacher={isHead}
@@ -199,6 +206,14 @@ export default function App() {
       />
 
       <SettingsModal open={settingsOpen} settings={store.settings} onSave={store.updateSettings} onClose={closeSettings} canEditKeys={isHead} />
+
+      <ActivityLog
+        open={activityOpen}
+        onClose={() => setActivityOpen(false)}
+        visibleClasses={store.visibleClasses.map((c) => c.label)}
+        me={user.name}
+        isHeadteacher={isHead}
+      />
 
       <StaffModal
         auth={auth}
