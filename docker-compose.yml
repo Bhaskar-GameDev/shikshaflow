@@ -1,0 +1,7 @@
+services:
+  shikshaflow:
+    build: .
+    image: shikshaflow:latest
+    ports:
+      - "8080:80"
+    restart: unless-stopped
