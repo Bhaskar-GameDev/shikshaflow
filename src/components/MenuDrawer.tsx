@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { BarChart3, Download, School, UsersRound, GraduationCap, MessageSquareText, Settings, Sparkles, Table2, Trash2, Upload, X } from 'lucide-react';
+import { BarChart3, Download, KeyRound, LogOut, School, UsersRound, GraduationCap, MessageSquareText, Settings, Sparkles, Table2, Trash2, Upload, X } from 'lucide-react';
 
 export type Panel = 'sheet' | 'reports' | 'sms';
 
@@ -16,6 +16,10 @@ interface MenuDrawerProps {
   onExport: () => void;
   onLoadDemo: () => void;
   onClear: () => void;
+  onStaff: () => void;
+  onLogout: () => void;
+  userName: string;
+  isHeadteacher: boolean;
 }
 
 /** Everything that isn't "speak and confirm" lives here, off the main screen. */
@@ -52,26 +56,31 @@ export function MenuDrawer(props: MenuDrawerProps) {
         aria-label="Menu"
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-          <span className="text-base font-bold text-ink">Menu</span>
+          <span className="min-w-0">
+            <span className="block truncate text-base font-bold text-ink">{props.userName}</span>
+            <span className="block text-xs text-slate-500">{props.isHeadteacher ? 'Headteacher · all classes' : 'Teacher'}</span>
+          </span>
           <button type="button" onClick={props.onClose} className="inline-flex h-10 w-10 items-center justify-center rounded-lg hover:bg-slate-100">
             <X size={18} aria-hidden />
             <span className="sr-only">Close menu</span>
           </button>
         </div>
         <div className="flex-1 space-y-1 overflow-y-auto p-2">
-          {item(<School size={18} />, 'Headteacher view', props.onHeadteacher)}
+          {props.isHeadteacher && item(<School size={18} />, 'Headteacher view', props.onHeadteacher)}
           {item(<UsersRound size={18} />, 'Students & profiles', props.onStudents)}
           {item(<Table2 size={18} />, 'Live register', () => props.onOpenPanel('sheet'))}
           {item(<MessageSquareText size={18} />, 'Parent messages', () => props.onOpenPanel('sms'), props.queuedSms > 0 ? String(props.queuedSms) : undefined)}
           {item(<BarChart3 size={18} />, 'Reports', () => props.onOpenPanel('reports'))}
           <hr className="my-2 border-slate-200" />
-          {item(<GraduationCap size={18} />, 'Classes & students', props.onManage)}
-          {item(<Upload size={18} />, 'Upload .xlsx register', () => fileInput.current?.click(), undefined, false, true)}
+          {item(<GraduationCap size={18} />, props.isHeadteacher ? 'Classes & students' : 'My students', props.onManage)}
+          {props.isHeadteacher && item(<KeyRound size={18} />, 'Staff & PINs', props.onStaff)}
+          {props.isHeadteacher && item(<Upload size={18} />, 'Upload .xlsx register', () => fileInput.current?.click(), undefined, false, true)}
           {item(<Download size={18} />, 'Export for portal (.xlsx)', props.onExport)}
-          {item(<Settings size={18} />, 'Settings · Wispr key', props.onSettings)}
+          {item(<Settings size={18} />, props.isHeadteacher ? 'Settings · Wispr key' : 'Settings', props.onSettings)}
           <hr className="my-2 border-slate-200" />
-          {item(<Sparkles size={18} />, 'Load demo classes', props.onLoadDemo)}
-          {item(<Trash2 size={18} />, 'Clear register', props.onClear, undefined, true)}
+          {props.isHeadteacher && item(<Sparkles size={18} />, 'Load demo classes', props.onLoadDemo)}
+          {props.isHeadteacher && item(<Trash2 size={18} />, 'Clear register', props.onClear, undefined, true)}
+          {item(<LogOut size={18} />, 'Switch user / log out', props.onLogout)}
         </div>
         <input
           ref={fileInput}

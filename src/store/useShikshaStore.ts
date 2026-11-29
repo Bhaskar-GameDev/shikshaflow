@@ -214,6 +214,14 @@ export function useShikshaStore() {
   const [syncing, setSyncing] = useState(false);
   const [storageOk, setStorageOk] = useState(true);
   const [timeSaved, setTimeSaved] = useState<TimeSaved>(loadTimeSaved);
+  /** Role-based access: the classes the logged-in teacher may open (null = all, for headteachers). */
+  const [classScope, setClassScope] = useState<string[] | null>(null);
+  /** Name of the logged-in staff member, stamped on every commit. */
+  const [actor, setActor] = useState('');
+  const visibleClasses = useMemo(
+    () => (classScope ? classList.filter((c) => classScope.includes(c.label)) : classList),
+    [classList, classScope],
+  );
   // Reading checks belong to a class; tagging the state with its label means a class switch
   // can never save one class's checks under another's key.
   const [reading, setReading] = useState<{ label: string; checks: ReadingCheck[] }>(() => ({
@@ -452,6 +460,8 @@ export function useShikshaStore() {
       summary: plan.headline,
       cellCount: plan.mutations.length + extraCells,
       synced: false,
+      by: actor || undefined,
+      classLabel: [workbook.classLabel, ...otherClasses.map((o) => o.label)].filter(Boolean).join(', ') || undefined,
     };
 
     setWorkbook(result.workbook);
@@ -534,7 +544,7 @@ export function useShikshaStore() {
     setBanner(null);
     if (!detectCommand(transcript)) voiceLang.current = detectLanguage(transcript);
     try {
-      const segments = detectCommand(transcript) ? [] : splitByClass(transcript, classList.map((c) => c.label));
+      const segments = detectCommand(transcript) ? [] : splitByClass(transcript, visibleClasses.map((c) => c.label));
       if (segments.length >= 2) {
         await stageMultiClass(segments, opts);
         return;
@@ -807,6 +817,10 @@ export function useShikshaStore() {
 
   // ── Class management ──
   const switchClass = useCallback((label: string) => {
+    if (classScope && !classScope.includes(label)) {
+      showToast(`Class ${label} is not assigned to you.`, 'warn');
+      return;
+    }
     const wb = loadClassWorkbook(label);
     if (!wb) { showToast(`Could not load Class ${label}.`, 'warn'); return; }
     // Save current class before switching
@@ -817,7 +831,7 @@ export function useShikshaStore() {
     setAttendanceHistory(loadAttendanceHistory(label));
     // The SMS queue and unsynced log are kept: queued messages still need sending and commits still need syncing.
     showToast(`Switched to Class ${label}.`, 'ok');
-  }, [workbook, replaceWorkbook, showToast]);
+  }, [workbook, replaceWorkbook, showToast, classScope]);
 
   const createClass = useCallback((label: string) => {
     const existing = classList.find((c) => c.label === label);
@@ -1251,6 +1265,10 @@ export function useShikshaStore() {
     say,
     getTeacherLang: () => voiceLang.current,
     addReadingCheck,
+    visibleClasses,
+    setClassScope,
+    actor,
+    setActor,
     timeSavedSeconds: timeSaved.date === toISODate(new Date()) ? timeSaved.seconds : 0,
     // actions
     loadDemoClasses,
