@@ -169,5 +169,6 @@ export function loadSettings(): Settings {
     smsLang: smsLang === 'hi' || smsLang === 'te' || smsLang === 'en' || smsLang === 'auto' ? smsLang : 'auto',
     online: pick('online'),
     noisy: pick('noisy'),
+    autoRun: pick('autoRun'),
   };
 }
