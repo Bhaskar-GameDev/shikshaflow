@@ -26,6 +26,13 @@ export function HeadteacherView({ store, open, onClose }: { store: ShikshaStore;
     }).filter((s): s is NonNullable<typeof s> => s !== null);
   }, [open, store.classList, store.activeClassLabel, store.workbook, store.attendanceHistory, store.readingChecks, today]);
   const totals = schoolTotals(summaries);
+  /** Latest commit today per class, for "Marked by Lakshmi Ma'am · 09:12". */
+  const markedBy = (label: string): string | null => {
+    const r = store.syncLog.find(
+      (x) => x.kind === 'commit' && x.at.startsWith(today) && (x.classLabel ?? '').split(', ').includes(label),
+    );
+    return r ? `${r.by ? `${r.by} · ` : ''}${r.at.slice(11, 16)}` : null;
+  };
 
   useEffect(() => {
     if (!open) return undefined;
@@ -117,6 +124,7 @@ export function HeadteacherView({ store, open, onClose }: { store: ShikshaStore;
                     </span>
                     <span>{c.readingChecksThisWeek} reading checks this week</span>
                   </span>
+                  {markedBy(c.label) && <span className="mt-0.5 block text-xs font-semibold text-confirm-dark">Updated by {markedBy(c.label)}</span>}
                 </span>
                 <ChevronRight size={18} className="shrink-0 text-slate-400" aria-hidden />
               </button>

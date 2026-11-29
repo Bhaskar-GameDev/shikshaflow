@@ -123,7 +123,8 @@ export function save(key: string, value: unknown): boolean {
 export function clearAll(): void {
   try {
     // Every ShikshaFlow key, including per-class workbooks and attendance histories.
-    const ours = Object.keys(window.localStorage).filter((k) => k.startsWith('shikshaflow.'));
+    // Staff profiles and PINs survive: clearing the register is not removing the school's staff.
+    const ours = Object.keys(window.localStorage).filter((k) => k.startsWith('shikshaflow.') && k !== 'shikshaflow.users.v1');
     for (const key of ours) window.localStorage.removeItem(key);
   } catch {
     /* storage unavailable - nothing to clear */

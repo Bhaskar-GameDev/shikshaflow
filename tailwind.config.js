@@ -31,6 +31,11 @@ export default {
           '0%': { transform: 'scale(1)', opacity: '0.55' },
           '100%': { transform: 'scale(1.7)', opacity: '0' },
         },
+        shake: {
+          '0%, 100%': { transform: 'translateX(0)' },
+          '25%': { transform: 'translateX(-6px)' },
+          '75%': { transform: 'translateX(6px)' },
+        },
         slideUp: {
           '0%': { transform: 'translateY(8px)', opacity: '0' },
           '100%': { transform: 'translateY(0)', opacity: '1' },

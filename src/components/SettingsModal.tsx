@@ -5,6 +5,8 @@ import { DEFAULT_GROQ_MODEL, LANG_LABEL, type Settings, type SmsLangSetting } fr
 
 interface SettingsModalProps {
   open: boolean;
+  /** API keys are headteacher-only. */
+  canEditKeys?: boolean;
   settings: Settings;
   onSave: (patch: Partial<Settings>) => void;
   onClose: () => void;
@@ -23,7 +25,7 @@ const SMS_LANGS: { value: SmsLangSetting; label: string }[] = [
   { value: 'en', label: LANG_LABEL.en },
 ];
 
-export function SettingsModal({ open, settings, onSave, onClose }: SettingsModalProps) {
+export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = true }: SettingsModalProps) {
   const [wisprKey, setWisprKey] = useState(settings.wisprKey);
   const [groqKey, setGroqKey] = useState(settings.groqKey);
   const [groqModel, setGroqModel] = useState(settings.groqModel);
@@ -74,6 +76,7 @@ export function SettingsModal({ open, settings, onSave, onClose }: SettingsModal
         </header>
 
         <div className="space-y-5 p-4">
+          {canEditKeys && (<>
           <div>
             <label htmlFor="wispr-key" className="flex items-center gap-2 text-sm font-bold text-slate-800">
               <KeyRound size={16} aria-hidden />
@@ -155,6 +158,7 @@ export function SettingsModal({ open, settings, onSave, onClose }: SettingsModal
               className="mt-1 h-12 w-full rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"
             />
           </div>
+          </>)}
 
           <div>
             <label htmlFor="mic-lang" className="text-sm font-bold text-slate-800">
