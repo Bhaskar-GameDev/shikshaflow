@@ -29,6 +29,24 @@ Tap the five **Simulate voice** chips in order:
 
 Then press **Undo Last Commit**, flip the **Online** toggle to see commits queue, or upload your own `.xlsx`.
 
+## Hands-free with Wispr Flow
+
+ShikshaFlow does not do its own speech recognition for this: [Wispr Flow](https://wisprflow.ai) types what the
+teacher says into the command box, and the app takes it from there. Wispr Flow needs internet.
+
+1. Install Wispr Flow and set it to dictate in **English / Roman script** (the local parser reads Roman script).
+2. Open ShikshaFlow. The command box keeps focus, so the Wispr hotkey always types into it.
+3. Hold the hotkey and speak, e.g. "Ravi absent, 11 present, MDM 10". With **Auto-run on** (the default), the agent
+   runs by itself about a second after Wispr finishes typing and reads the summary aloud.
+4. Keep talking to the card:
+   - "confirm" / "haan theek hai" saves, "cancel" discards, "undo" reverts the last commit.
+   - When it asks "Which Ravi?", answer with the name ("Ravi Teja"), an ordinal ("pehla wala", "second one",
+     "rendava"), or "skip".
+
+Auto-run triggers only when a whole phrase lands at once (dictation or paste); typing by hand never auto-runs.
+The last auto-run phrase is shown under the box with an **Edit** link. Answers are matched in
+`src/agent/voiceReply.ts`.
+
 ## How a command flows
 
 | Step | Module | What it does |
