@@ -10,13 +10,16 @@ interface DiffCardProps {
   onSmsEdit: (key: string, edit: SmsEdit) => void;
   onConfirm: () => void;
   onDiscard: () => void;
+  /** Multi-grade: blockers and changes in the other classes confirmed with this card. */
+  extraBlockers?: number;
+  extraChanges?: boolean;
 }
 
 function show(v: CellValue): string {
   return v === null || v === '' ? '(empty)' : String(v);
 }
 
-function AmbiguityBlock({ item, onFix }: { item: Ambiguity; onFix: (fix: PlanFix) => void }) {
+export function AmbiguityBlock({ item, onFix }: { item: Ambiguity; onFix: (fix: PlanFix) => void }) {
   return (
     <div className="rounded-lg border-2 border-warn bg-warn-soft p-3" role="group" aria-label={`Choose which ${item.spoken}`}>
       <p className="flex items-start gap-2 text-sm font-bold text-amber-900">
@@ -204,7 +207,7 @@ function Tile({ icon, value, label, tone }: { icon: React.ReactNode; value: stri
 }
 
 /** The big-number summary a teacher can verify in two seconds. */
-function StatTiles({ plan }: { plan: Plan }) {
+export function StatTiles({ plan }: { plan: Plan }) {
   const { stats } = plan;
   if (!stats.attendance && stats.mdm === null && plan.smsDrafts.length === 0) return null;
   return (
@@ -235,13 +238,14 @@ function StatTiles({ plan }: { plan: Plan }) {
  * `[Tab] Row -> Column: Old -> New`, plus anything the teacher must resolve.
  * The sheet is not touched until Confirm & Update Sheet is pressed.
  */
-export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard }: DiffCardProps) {
+export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard, extraBlockers = 0, extraChanges = false }: DiffCardProps) {
   const groups = new Map<string, Mutation[]>();
   for (const m of plan.mutations) groups.set(m.sheet, [...(groups.get(m.sheet) ?? []), m]);
   const cells = plan.mutations.length;
   const removals = plan.studentRemovals ?? [];
-  const nothing = cells === 0 && plan.smsDrafts.length === 0 && removals.length === 0;
-  const blocked = plan.blockers > 0;
+  const nothing = cells === 0 && plan.smsDrafts.length === 0 && removals.length === 0 && !extraChanges;
+  const totalBlockers = plan.blockers + extraBlockers;
+  const blocked = totalBlockers > 0;
   const attention = plan.warnings.filter((w) => w.tone !== 'info');
   const infos = plan.warnings.filter((w) => w.tone === 'info');
 
@@ -341,7 +345,7 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard 
         {blocked && (
           <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-warn-dark" role="status">
             <TriangleAlert size={16} aria-hidden />
-            Resolve {plan.blockers} item{plan.blockers === 1 ? '' : 's'} above to enable saving.
+            Resolve {totalBlockers} item{totalBlockers === 1 ? '' : 's'} to enable saving.
           </p>
         )}
         <div className="flex flex-col gap-2 sm:flex-row">

@@ -6,6 +6,8 @@ import { ManageModal } from './components/ManageModal';
 import { MenuDrawer, type Panel } from './components/MenuDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import { SheetViewer } from './components/SheetViewer';
+import { StudentsModal } from './components/StudentProfile';
+import type { ReadingPreset } from './components/ReadingCheck';
 import { ToastView } from './components/Toast';
 import { VoiceHub } from './components/VoiceHub';
 import { useShikshaStore } from './store/useShikshaStore';
@@ -21,6 +23,9 @@ export default function App() {
   const [manageTab, setManageTab] = useState<'students' | 'classes' | null>(null);
   const [pendingUpload, setPendingUpload] = useState<Workbook | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  /** Students modal: undefined = closed, null = the list, a name = that student's profile. */
+  const [profile, setProfile] = useState<string | null | undefined>(undefined);
+  const [readingRequest, setReadingRequest] = useState<(ReadingPreset & { nonce: number }) | null>(null);
 
   // Global keyboard shortcuts: Ctrl/Cmd+M opens Manage, Ctrl/Cmd+Z (outside text inputs) undoes last commit.
   const { undoLast } = store;
@@ -84,7 +89,12 @@ export default function App() {
       {/* Phone: one column. Laptop/projector: the live register sits beside it so cells visibly update. */}
       <main className="min-h-0 flex-1 lg:grid lg:grid-cols-[minmax(420px,520px)_1fr]">
         <section aria-label="Voice" className="scrollbar-thin h-full overflow-y-auto lg:border-r lg:border-slate-200">
-          <VoiceHub store={store} onOpenManage={() => setManageTab('students')} />
+          <VoiceHub
+            store={store}
+            onOpenManage={() => setManageTab('students')}
+            onOpenProfile={(name) => setProfile(name)}
+            readingRequest={readingRequest}
+          />
         </section>
         <section aria-label="Live register" className="hidden h-full min-h-0 lg:block">
           <SheetViewer store={store} onRequestReset={requestReset} />
@@ -112,11 +122,20 @@ export default function App() {
         onClose={closeMenu}
         onOpenPanel={openPanel}
         onManage={() => setManageTab('students')}
+        onStudents={() => setProfile(null)}
         onSettings={() => setSettingsOpen(true)}
         onUpload={(file) => void handleUpload(file)}
         onExport={store.exportXlsx}
         onLoadDemo={store.loadDemoClasses}
         onClear={requestReset}
+      />
+
+      <StudentsModal
+        store={store}
+        open={profile !== undefined}
+        name={profile ?? null}
+        onClose={() => setProfile(undefined)}
+        onReadingCheck={(student) => setReadingRequest({ student, level: 2, nonce: Date.now() })}
       />
 
       <SettingsModal open={settingsOpen} settings={store.settings} onSave={store.updateSettings} onClose={closeSettings} />

@@ -1,4 +1,5 @@
 import { previousSchoolDays, toISODate } from '../lib/dates';
+import type { ReadingCheck } from '../lib/reading';
 import type { AttendanceHistory, Row, Workbook } from '../types';
 import { createDefaultWorkbook } from './defaultWorkbook';
 
@@ -42,6 +43,25 @@ function noise(seed: string): number {
 
 const roll = (i: number): string => String(i + 1).padStart(2, '0');
 
+/**
+ * Story beats baked into the demo so "Needs attention" has something real to say:
+ * - Ravi Kumar missed the last 2 days -> the Hinglish demo marks him absent today = 3 in a row, live.
+ * - Ganesh Yadav has missed the last 3 days.  - Imran Khan is at ~60% attendance.
+ * - Lokesh Goud is below pass in two subjects.  - Chandu Naik and Kavya Nair have weak reading checks.
+ */
+const ABSENT_LAST_DAYS: Record<string, number> = { 'Ravi Kumar': 2, 'Ganesh Yadav': 3, 'Rohan Mehta': 3 };
+const LOW_ATTENDANCE = new Set(['Imran Khan', 'Sana Qureshi']);
+
+function demoStatus(label: string, iso: string, name: string, dayIndexFromLatest: number): 'Present' | 'Absent' {
+  if ((ABSENT_LAST_DAYS[name] ?? 0) > dayIndexFromLatest) return 'Absent';
+  // Story students are otherwise always present, so the only signal is the streak.
+  if (ABSENT_LAST_DAYS[name]) return 'Present';
+  const r = noise(`${label}${iso}${name}`);
+  if (LOW_ATTENDANCE.has(name)) return r > 0.4 ? 'Present' : 'Absent';
+  // Nobody else gets a long accidental streak: at most one random absence in any 3 days.
+  return r > 0.08 || dayIndexFromLatest < 3 ? 'Present' : 'Absent';
+}
+
 export function buildDemoWorkbook(label: string, names: string[], now: Date): Workbook {
   const wb = createDefaultWorkbook(label, `Class_${label}_Register.xlsx`);
   const phoneBase = label === '6A' ? 100 : 500;
@@ -55,17 +75,17 @@ export function buildDemoWorkbook(label: string, names: string[], now: Date): Wo
     Last_Updated: '',
   }));
   const days = previousSchoolDays(now, 10).reverse();
-  mdm.rows = days.map((d): Row => {
+  mdm.rows = days.map((d, i): Row => {
     const iso = toISODate(d);
-    const present = names.filter((n) => noise(`${label}${iso}${n}`) > 0.08).length;
+    const present = names.filter((n) => demoStatus(label, iso, n, days.length - 1 - i) === 'Present').length;
     return { Date: iso, Class: label, Total_Present: present, MDM_Count: present - (noise(iso) > 0.5 ? 1 : 0), Status: 'Logged' };
   });
   marks.rows = names.map((name, i): Row => ({
     Roll_No: roll(i),
     Student_Name: name,
     Maths_UT2: null,
-    Science_UT2: 8 + Math.round(noise(`${name}sci`) * 12),
-    English_UT2: 8 + Math.round(noise(`${name}eng`) * 12),
+    Science_UT2: name === 'Lokesh Goud' ? 5 : 8 + Math.round(noise(`${name}sci`) * 12),
+    English_UT2: name === 'Lokesh Goud' ? 6 : 8 + Math.round(noise(`${name}eng`) * 12),
     Max_Marks: 20,
   }));
   diary.rows = days.slice(-3).map((d, i): Row => ({
@@ -81,9 +101,34 @@ export function buildDemoWorkbook(label: string, names: string[], now: Date): Wo
 
 export function buildDemoHistory(label: string, names: string[], now: Date): AttendanceHistory {
   const history: AttendanceHistory = {};
-  for (const d of previousSchoolDays(now, 10)) {
+  previousSchoolDays(now, 10).forEach((d, i) => {
     const iso = toISODate(d);
-    history[iso] = Object.fromEntries(names.map((n) => [n, noise(`${label}${iso}${n}`) > 0.08 ? 'Present' : 'Absent']));
-  }
+    history[iso] = Object.fromEntries(names.map((n) => [n, demoStatus(label, iso, n, i)]));
+  });
   return history;
+}
+
+/** A few past reading checks so profiles and alerts have history. */
+export function buildDemoReading(label: string, now: Date): ReadingCheck[] {
+  if (label !== '6A') return [];
+  const [d1, , d3, , d5] = previousSchoolDays(now, 5);
+  const check = (student: string, at: Date, passageId: string, level: number, wpm: number, accuracy: number): ReadingCheck => ({
+    id: `demo-${student}-${toISODate(at)}`,
+    student,
+    passageId,
+    level,
+    at: `${toISODate(at)}T10:30:00`,
+    wpm,
+    accuracy,
+    wordsCorrect: 0,
+    statuses: [],
+  });
+  return [
+    check('Arjun Reddy', d5, 'l2-farm', 2, 48, 0.82),
+    check('Arjun Reddy', d1, 'l2-rain', 2, 55, 0.88),
+    check('Kavya Nair', d5, 'l2-farm', 2, 62, 0.9),
+    check('Kavya Nair', d1, 'l2-rain', 2, 44, 0.8),
+    check('Chandu Naik', d3, 'l1-cat', 1, 21, 0.52),
+    check('Sita Devi', d3, 'l3-river', 3, 78, 0.95),
+  ];
 }
