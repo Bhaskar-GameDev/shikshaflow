@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, LogOut } from 'lucide-react';
+import { useAuth } from './auth/useAuth';
+import { classesFor } from './auth/users';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { Header } from './components/Header';
 import { HeadteacherView } from './components/HeadteacherView';
+import { LoginScreen } from './components/LoginScreen';
+import { StaffModal } from './components/StaffModal';
 import { ManageModal } from './components/ManageModal';
 import { MenuDrawer, type Panel } from './components/MenuDrawer';
 import { SettingsModal } from './components/SettingsModal';
@@ -18,6 +22,10 @@ const PANEL_TITLE: Record<Panel, string> = { sheet: 'Live register', sms: 'Paren
 
 export default function App() {
   const store = useShikshaStore();
+  const auth = useAuth();
+  const user = auth.user;
+  const isHead = user?.role === 'headteacher';
+  const [staffOpen, setStaffOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -72,11 +80,54 @@ export default function App() {
   const requestReset = useCallback(() => setConfirmReset(true), []);
   const queuedSms = store.smsQueue.filter((m) => m.status === 'Queued').length;
 
+  // Role-based access: scope the store to this user's classes and stamp their name on commits.
+  const { setClassScope, setActor, switchClass, activeClassLabel, classList } = store;
+  const allowed = user ? classesFor(user, classList.map((c) => c.label)) : [];
+  const allowedKey = allowed.join('|');
+  useEffect(() => {
+    if (!user) return;
+    setClassScope(user.role === 'teacher' ? user.classes : null);
+    setActor(user.name);
+  }, [user, setClassScope, setActor]);
+  useEffect(() => {
+    if (user?.role === 'teacher' && allowed.length > 0 && !allowed.includes(activeClassLabel)) switchClass(allowed[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, allowedKey, activeClassLabel]);
+  // Headteachers land on the school overview.
+  useEffect(() => {
+    if (user?.role === 'headteacher') setHeadteacherOpen(true);
+  }, [user?.id, user?.role]);
+
+  const logout = useCallback(() => {
+    store.discardStaged(false);
+    setMenuOpen(false);
+    setPanel(null);
+    setHeadteacherOpen(false);
+    setProfile(undefined);
+    setManageTab(null);
+    setStaffOpen(false);
+    auth.logout();
+  }, [store, auth]);
+
+  if (!user) return <LoginScreen auth={auth} />;
+  if (!isHead && allowed.length === 0) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-4 bg-canvas p-6 text-center">
+        <p className="text-lg font-bold text-ink">No class is assigned to {user.name} yet.</p>
+        <p className="text-sm text-slate-600">Ask the headteacher to assign your class in Staff &amp; PINs.</p>
+        <button type="button" onClick={logout} className="btn-primary min-h-11">
+          <LogOut size={18} aria-hidden />
+          Switch user
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-full flex-col bg-canvas">
       <Header
         classLabel={store.workbook.classLabel}
-        classLabels={store.classList.map((c) => c.label)}
+        classLabels={store.visibleClasses.map((c) => c.label)}
         online={store.online}
         browserOnline={store.browserOnline}
         onlineSetting={store.settings.online}
@@ -126,6 +177,10 @@ export default function App() {
         onManage={() => setManageTab('students')}
         onStudents={() => setProfile(null)}
         onHeadteacher={() => setHeadteacherOpen(true)}
+        onStaff={() => setStaffOpen(true)}
+        onLogout={logout}
+        userName={user.name}
+        isHeadteacher={isHead}
         onSettings={() => setSettingsOpen(true)}
         onUpload={(file) => void handleUpload(file)}
         onExport={store.exportXlsx}
@@ -133,7 +188,7 @@ export default function App() {
         onClear={requestReset}
       />
 
-      <HeadteacherView store={store} open={headteacherOpen} onClose={() => setHeadteacherOpen(false)} />
+      <HeadteacherView store={store} open={headteacherOpen && isHead} onClose={() => setHeadteacherOpen(false)} />
 
       <StudentsModal
         store={store}
@@ -143,7 +198,15 @@ export default function App() {
         onReadingCheck={(student) => setReadingRequest({ student, level: 2, nonce: Date.now() })}
       />
 
-      <SettingsModal open={settingsOpen} settings={store.settings} onSave={store.updateSettings} onClose={closeSettings} />
+      <SettingsModal open={settingsOpen} settings={store.settings} onSave={store.updateSettings} onClose={closeSettings} canEditKeys={isHead} />
+
+      <StaffModal
+        auth={auth}
+        open={staffOpen && isHead}
+        classLabels={store.classList.map((c) => c.label)}
+        onClose={() => setStaffOpen(false)}
+        onSaved={(msg) => store.showToast(msg, 'ok')}
+      />
 
       <ManageModal
         open={manageTab !== null}
@@ -152,6 +215,9 @@ export default function App() {
         classList={store.classList}
         activeClassLabel={store.activeClassLabel}
         onClose={closeManage}
+        canManageClasses={isHead}
+        onClassRenamed={(oldLabel, newLabel) => auth.renameClassForStaff(oldLabel, newLabel)}
+        onClassDeleted={(label) => auth.renameClassForStaff(label, null)}
       />
 
       <ConfirmDialog

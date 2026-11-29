@@ -73,6 +73,9 @@ export interface SyncRecord {
   summary: string;
   cellCount: number;
   synced: boolean;
+  /** Who confirmed it, and in which class (role-based audit trail). */
+  by?: string;
+  classLabel?: string;
 }
 
 export type SmsLangSetting = 'auto' | Lang;

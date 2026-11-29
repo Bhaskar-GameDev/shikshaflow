@@ -34,6 +34,10 @@ interface Props {
   classList: ClassMeta[];
   activeClassLabel: string;
   onClose: () => void;
+  /** Headteachers manage classes; teachers only edit their own students, subjects and tabs. */
+  canManageClasses?: boolean;
+  onClassRenamed?: (oldLabel: string, newLabel: string) => void;
+  onClassDeleted?: (label: string) => void;
 }
 
 /* ─── Students tab ──────────────────────────────────────────────── */
@@ -266,11 +270,15 @@ function ClassesTab({
   classList,
   activeClassLabel,
   onClose,
+  onClassRenamed,
+  onClassDeleted,
 }: {
   store: ShikshaStore;
   classList: ClassMeta[];
   activeClassLabel: string;
   onClose: () => void;
+  onClassRenamed?: (oldLabel: string, newLabel: string) => void;
+  onClassDeleted?: (label: string) => void;
 }) {
   const [newLabel, setNewLabel] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
@@ -311,12 +319,14 @@ function ClassesTab({
       return;
     }
     store.renameClass(oldLabel, label);
+    onClassRenamed?.(oldLabel, label);
     setEditingLabel(null);
     setRenameError(null);
   };
 
   const handleDelete = (label: string) => {
     store.deleteClass(label);
+    onClassDeleted?.(label);
     setConfirmDelete(null);
     if (label === activeClassLabel) onClose();
   };
@@ -704,16 +714,26 @@ function SheetsTab({ store, onClose }: { store: ShikshaStore; onClose: () => voi
 
 /* ─── ManageModal shell ─────────────────────────────────────────── */
 
-export function ManageModal({ open, initialTab = 'students', store, classList, activeClassLabel, onClose }: Props) {
+export function ManageModal({
+  open,
+  initialTab = 'students',
+  store,
+  classList,
+  activeClassLabel,
+  onClose,
+  canManageClasses = true,
+  onClassRenamed,
+  onClassDeleted,
+}: Props) {
   const [tab, setTab] = useState<Tab>(initialTab);
 
   useEffect(() => {
     if (!open) return undefined;
-    setTab(initialTab);
+    setTab(initialTab === 'classes' && !canManageClasses ? 'students' : initialTab);
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, initialTab, onClose]);
+  }, [open, initialTab, onClose, canManageClasses]);
 
   if (!open) return null;
 
@@ -721,7 +741,7 @@ export function ManageModal({ open, initialTab = 'students', store, classList, a
     { id: 'students', label: 'Students', icon: <Users size={16} aria-hidden /> },
     { id: 'subjects', label: 'Subjects', icon: <BookMarked size={16} aria-hidden /> },
     { id: 'sheets', label: 'Tabs & Cols', icon: <Columns3 size={16} aria-hidden /> },
-    { id: 'classes', label: 'Classes', icon: <BookOpen size={16} aria-hidden /> },
+    ...(canManageClasses ? [{ id: 'classes' as const, label: 'Classes', icon: <BookOpen size={16} aria-hidden /> }] : []),
   ];
 
   return (
@@ -772,12 +792,14 @@ export function ManageModal({ open, initialTab = 'students', store, classList, a
           {tab === 'students' && <StudentsTab store={store} onClose={onClose} />}
           {tab === 'subjects' && <SubjectsTab store={store} onClose={onClose} />}
           {tab === 'sheets' && <SheetsTab store={store} onClose={onClose} />}
-          {tab === 'classes' && (
+          {tab === 'classes' && canManageClasses && (
             <ClassesTab
               store={store}
               classList={classList}
               activeClassLabel={activeClassLabel}
               onClose={onClose}
+              onClassRenamed={onClassRenamed}
+              onClassDeleted={onClassDeleted}
             />
           )}
         </div>

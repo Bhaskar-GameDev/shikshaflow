@@ -48,6 +48,24 @@ First launch opens straight into **Class 6A** (40 students) and **3B** (32) with
 no mic: Hinglish, Tenglish, *Which Ravi?* and *Noisy class*. The header's **min saved** counter is a
 conservative estimate per commit (`src/lib/timeSaved.ts`).
 
+## Roles: teacher and headteacher
+
+The app opens on a **"Who is using the phone?"** screen: pick your profile, enter a 4-digit PIN
+(5 wrong tries = 30 s lockout). Demo staff: **Lakshmi Ma'am** 1111 (teacher, 6A + 3B, multi-grade),
+**Ramesh Sir** 2222 (teacher, 3B), **Rao Sir** 9999 (headteacher).
+
+| | Teacher | Headteacher |
+| --- | --- | --- |
+| Classes | only their assigned classes | all classes |
+| Voice, reading check, profiles, needs attention | ✓ | ✓ |
+| Own students / subjects / tabs | ✓ | ✓ |
+| Headteacher view, Staff & PINs | | ✓ |
+| Create / rename / delete classes, upload, clear, demo data, API keys | | ✓ |
+
+Every commit is stamped with who confirmed it ("Updated by Lakshmi Ma'am · 09:12" in the headteacher view).
+Profiles and salted-hash PINs live only on the device (`src/auth/`): they keep colleagues out of each
+other's registers on a shared phone, but they are not online accounts - that needs a server.
+
 ## Beyond the register
 
 - **Reading check** (home -> *Reading check*, or say "start reading check for Arjun level 2"): the child

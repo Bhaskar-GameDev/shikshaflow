@@ -343,8 +343,13 @@ export function VoiceHub({
       {/* ── One-tap demos ───────────────────────────────────── */}
       <section className="card p-4" aria-label="Demo scenarios">
         <p className="label mb-2">Try it · no mic needed</p>
+        {workbook.classLabel !== '6A' && <p className="mb-2 text-xs text-slate-500">The scripted demos are written for Class 6A.</p>}
         <div className="grid grid-cols-2 gap-2">
-          {DEMO_SCENARIOS.map((s) => (
+          {DEMO_SCENARIOS.filter((s) =>
+            s.id === 'noisy'
+              ? true
+              : workbook.classLabel === '6A' && (s.id !== 'multi-grade' || store.visibleClasses.some((c) => c.label === '3B')),
+          ).map((s) => (
             <button
               key={s.id}
               type="button"
