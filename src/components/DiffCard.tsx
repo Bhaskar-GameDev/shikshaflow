@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, Check, CircleHelp, Info, MessageSquareText, Phone, TriangleAlert, UserMinus, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, CircleHelp, Info, MessageSquareText, Phone, TriangleAlert, UserMinus, Utensils, UserCheck, UserX, X } from 'lucide-react';
 import { SKIP, type Ambiguity, type Mutation, type Plan, type PlanFix, type PlanWarning, type SmsDraft, type SmsEdit, type StagedState } from '../agent';
 import { LANG_LABEL, type CellValue, type Lang } from '../types';
 
@@ -10,13 +10,16 @@ interface DiffCardProps {
   onSmsEdit: (key: string, edit: SmsEdit) => void;
   onConfirm: () => void;
   onDiscard: () => void;
+  /** Multi-grade: blockers and changes in the other classes confirmed with this card. */
+  extraBlockers?: number;
+  extraChanges?: boolean;
 }
 
 function show(v: CellValue): string {
   return v === null || v === '' ? '(empty)' : String(v);
 }
 
-function AmbiguityBlock({ item, onFix }: { item: Ambiguity; onFix: (fix: PlanFix) => void }) {
+export function AmbiguityBlock({ item, onFix }: { item: Ambiguity; onFix: (fix: PlanFix) => void }) {
   return (
     <div className="rounded-lg border-2 border-warn bg-warn-soft p-3" role="group" aria-label={`Choose which ${item.spoken}`}>
       <p className="flex items-start gap-2 text-sm font-bold text-amber-900">
@@ -193,25 +196,63 @@ function SmsDraftBlock({ draft, onEdit }: { draft: SmsDraft; onEdit: (edit: SmsE
   );
 }
 
+function Tile({ icon, value, label, tone }: { icon: React.ReactNode; value: string; label: string; tone: string }) {
+  return (
+    <div className={`flex flex-col items-center justify-center rounded-xl px-2 py-3 text-center ${tone}`}>
+      <span aria-hidden>{icon}</span>
+      <span className="mt-1 text-2xl font-extrabold tabular-nums leading-none">{value}</span>
+      <span className="mt-1 text-[11px] font-bold uppercase tracking-wide opacity-80">{label}</span>
+    </div>
+  );
+}
+
+/** The big-number summary a teacher can verify in two seconds. */
+export function StatTiles({ plan }: { plan: Plan }) {
+  const { stats } = plan;
+  if (!stats.attendance && stats.mdm === null && plan.smsDrafts.length === 0) return null;
+  return (
+    <div className="space-y-2">
+      <div className="grid grid-cols-4 gap-2">
+        {stats.attendance && (
+          <>
+            <Tile icon={<UserCheck size={20} />} value={`${stats.present}`} label={`of ${stats.roster}`} tone="bg-confirm-soft text-confirm-dark" />
+            <Tile icon={<UserX size={20} />} value={`${stats.absent}`} label="absent" tone="bg-danger-soft text-red-800" />
+          </>
+        )}
+        {stats.mdm !== null && <Tile icon={<Utensils size={20} />} value={`${stats.mdm}`} label="meals" tone="bg-warn-soft text-amber-900" />}
+        {plan.smsDrafts.length > 0 && (
+          <Tile icon={<MessageSquareText size={20} />} value={`${plan.smsDrafts.length}`} label="parent msg" tone="bg-ink-soft text-ink" />
+        )}
+      </div>
+      {stats.attendance && stats.absentNames.length > 0 && (
+        <p className="text-sm text-slate-700">
+          <span className="font-bold text-red-800">Absent:</span> {stats.absentNames.join(', ')}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /**
  * The Pending Diff Confirmation Card: every staged cell as
  * `[Tab] Row -> Column: Old -> New`, plus anything the teacher must resolve.
  * The sheet is not touched until Confirm & Update Sheet is pressed.
  */
-export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard }: DiffCardProps) {
+export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard, extraBlockers = 0, extraChanges = false }: DiffCardProps) {
   const groups = new Map<string, Mutation[]>();
   for (const m of plan.mutations) groups.set(m.sheet, [...(groups.get(m.sheet) ?? []), m]);
   const cells = plan.mutations.length;
   const removals = plan.studentRemovals ?? [];
-  const nothing = cells === 0 && plan.smsDrafts.length === 0 && removals.length === 0;
-  const blocked = plan.blockers > 0;
+  const nothing = cells === 0 && plan.smsDrafts.length === 0 && removals.length === 0 && !extraChanges;
+  const totalBlockers = plan.blockers + extraBlockers;
+  const blocked = totalBlockers > 0;
   const attention = plan.warnings.filter((w) => w.tone !== 'info');
   const infos = plan.warnings.filter((w) => w.tone === 'info');
 
   return (
     <section className="card animate-slideUp overflow-hidden border-2 border-ink" aria-label="Pending diff confirmation">
       <header className="flex flex-wrap items-center justify-between gap-2 bg-ink px-4 py-2.5 text-white">
-        <h3 className="text-base font-bold">Pending Diff Confirmation</h3>
+        <h3 className="text-base font-bold">Check &amp; confirm</h3>
         <span className="rounded-md bg-white/20 px-2 py-0.5 text-xs font-semibold">
           {staged.source === 'groq' ? 'Parsed by Groq' : 'Parsed on device'}
         </span>
@@ -219,6 +260,7 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard 
 
       <div className="space-y-3 p-4">
         <blockquote className="border-l-4 border-ink-soft pl-3 text-sm italic text-slate-600">“{staged.transcript}”</blockquote>
+        <StatTiles plan={plan} />
         {staged.notice && (
           <p className="flex items-start gap-2 rounded-lg bg-slate-100 p-2 text-xs text-slate-600">
             <Info size={14} className="mt-0.5 shrink-0" aria-hidden />
@@ -259,11 +301,12 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard 
         )}
 
         {cells > 0 && (
-          <div>
-            <p className="label mb-1.5">
-              Cell diff preview · {cells} cell{cells === 1 ? '' : 's'}
-            </p>
-            <div className="space-y-2">
+          <details className="group rounded-lg border border-slate-200 bg-white" open={cells <= 4}>
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm font-semibold text-slate-700">
+              Show {cells} sheet change{cells === 1 ? '' : 's'} (exact cells)
+              <ChevronDown size={16} className="transition-transform group-open:rotate-180" aria-hidden />
+            </summary>
+            <div className="space-y-2 px-2 pb-2">
               {[...groups.entries()].map(([sheet, list]) => (
                 <ul key={sheet} className="space-y-1" aria-label={`Changes in ${sheet}`}>
                   {list.map((m) => (
@@ -272,7 +315,7 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard 
                 </ul>
               ))}
             </div>
-          </div>
+          </details>
         )}
 
         {plan.smsDrafts.length > 0 && (
@@ -302,7 +345,7 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard 
         {blocked && (
           <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-warn-dark" role="status">
             <TriangleAlert size={16} aria-hidden />
-            Resolve {plan.blockers} item{plan.blockers === 1 ? '' : 's'} above to enable saving.
+            Resolve {totalBlockers} item{totalBlockers === 1 ? '' : 's'} to enable saving.
           </p>
         )}
         <div className="flex flex-col gap-2 sm:flex-row">
@@ -313,7 +356,7 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard 
             className="btn-confirm min-h-14 flex-1 text-base"
           >
             <Check size={20} aria-hidden />
-            Confirm &amp; Update Sheet
+            Confirm &amp; Save
           </button>
           <button type="button" onClick={onDiscard} className="btn-ghost min-h-14">
             <X size={18} aria-hidden />
@@ -322,7 +365,7 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard 
         </div>
         {!blocked && !nothing && (
           <p className="mt-2 text-center text-xs text-slate-500">
-            Nothing is saved until you confirm. You can also say <span className="font-semibold">“Confirm”</span>.
+            Nothing is saved until you confirm. Or just say <span className="font-semibold">“confirm”</span>.
           </p>
         )}
       </footer>

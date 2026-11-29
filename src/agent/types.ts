@@ -205,6 +205,18 @@ export interface Plan {
   blockers: number;
   headline: string;
   spokenSummary: string;
+  /** Big-number summary for the result card. `attendance` is false when the command didn't touch attendance. */
+  stats: PlanStats;
+}
+
+export interface PlanStats {
+  attendance: boolean;
+  roster: number;
+  present: number;
+  absent: number;
+  /** Students marked absent after this plan (resolved names only). */
+  absentNames: string[];
+  mdm: number | null;
 }
 
 export interface TraceStep {
