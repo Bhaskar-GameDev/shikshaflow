@@ -172,5 +172,6 @@ export function loadSettings(): Settings {
     online: pick('online'),
     noisy: pick('noisy'),
     autoRun: pick('autoRun'),
+    wisprKey: pick('wisprKey'),
   };
 }

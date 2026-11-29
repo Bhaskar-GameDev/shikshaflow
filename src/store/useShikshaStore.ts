@@ -6,6 +6,7 @@ import {
   applyUndo,
   buildPlan,
   describePlan,
+  inspectWorkbook,
   resolveSpokenReply,
   runPipeline,
   type Plan,
@@ -15,6 +16,8 @@ import {
   type TraceStep,
 } from '../agent';
 import { createDefaultWorkbook } from '../data/defaultWorkbook';
+import { DEMO_CLASSES, buildDemoHistory, buildDemoWorkbook } from '../data/demoClasses';
+import { estimateSavedSeconds } from '../lib/timeSaved';
 import { normalizeDateCell, toISODate, toTimestamp, uid } from '../lib/dates';
 import { speak, stopSpeaking } from '../lib/speech';
 import { exportSheetCsv, exportSmsCsv, exportWorkbookXlsx, parseWorkbookFile } from '../lib/xlsxIO';
@@ -85,6 +88,37 @@ function isEmbedded(): boolean {
 }
 
 const UNDO_LIMIT = 25;
+const TIME_SAVED_KEY = 'shikshaflow.timeSaved.v1';
+
+interface TimeSaved {
+  date: string;
+  seconds: number;
+}
+
+function loadTimeSaved(): TimeSaved {
+  const today = toISODate(new Date());
+  try {
+    const v = JSON.parse(window.localStorage.getItem(TIME_SAVED_KEY) ?? 'null') as TimeSaved | null;
+    if (v && v.date === today && typeof v.seconds === 'number') return v;
+  } catch {
+    /* fall through */
+  }
+  return { date: today, seconds: 0 };
+}
+
+/** Writes the ready-made demo classes (6A, 3B) to storage and makes 6A active. */
+function seedDemoClasses(): ClassMeta[] {
+  const now = new Date();
+  const metas = DEMO_CLASSES.map(({ label, names }) => {
+    const wb = buildDemoWorkbook(label, names, now);
+    saveClassWorkbook(label, wb);
+    saveAttendanceHistory(label, buildDemoHistory(label, names, now));
+    return { label, fileName: wb.fileName, createdAt: now.toISOString() };
+  });
+  saveClassList(metas);
+  saveActiveClassLabel(metas[0].label);
+  return metas;
+}
 const SYNC_LOG_LIMIT = 60;
 
 /**
@@ -100,6 +134,8 @@ export function useShikshaStore() {
     if (list.length > 0) return list;
     // Migration: if there's a saved workbook from before multi-class, seed the list from it
     const legacy = loadWorkbook();
+    // First launch on this device: open straight into a ready demo class instead of an empty wizard.
+    if (!legacy || legacy.sheets.every((sh) => sh.rows.length === 0)) return seedDemoClasses();
     if (legacy && !legacy.isDemo && legacy.classLabel) {
       const meta: ClassMeta = { label: legacy.classLabel, fileName: legacy.fileName, createdAt: new Date().toISOString() };
       saveClassWorkbook(legacy.classLabel, legacy);
@@ -145,6 +181,12 @@ export function useShikshaStore() {
   const [browserOnline, setBrowserOnline] = useState<boolean>(() => navigator.onLine);
   const [syncing, setSyncing] = useState(false);
   const [storageOk, setStorageOk] = useState(true);
+  const [timeSaved, setTimeSaved] = useState<TimeSaved>(loadTimeSaved);
+  useEffect(() => void save(TIME_SAVED_KEY, timeSaved), [timeSaved]);
+  const addSaved = useCallback((delta: number) => {
+    const today = toISODate(new Date());
+    setTimeSaved((t) => ({ date: today, seconds: Math.max(0, (t.date === today ? t.seconds : 0) + delta) }));
+  }, []);
 
   const online = settings.online && browserOnline;
   const offlineBacklog = useRef(false);
@@ -316,7 +358,16 @@ export function useShikshaStore() {
       status: 'Queued',
       createdAt,
     }));
-    const undo: UndoRecord = { ...result.undo, smsIds: sms.map((m) => m.id) };
+    const roles = inspectWorkbook(workbook);
+    const savedSeconds = estimateSavedSeconds(
+      plan,
+      roles.attendance?.name ?? null,
+      roles.mdm?.name ?? null,
+      roles.marks?.name ?? null,
+      roles.diary?.name ?? null,
+    );
+    addSaved(savedSeconds);
+    const undo: UndoRecord = { ...result.undo, smsIds: sms.map((m) => m.id), savedSeconds };
     const record: SyncRecord = {
       id: commitId,
       at: createdAt,
@@ -364,6 +415,7 @@ export function useShikshaStore() {
     }
     const result = applyUndo(workbook, record);
     setWorkbook(result.workbook);
+    if (record.savedSeconds) addSaved(-record.savedSeconds);
     setUndoStack((s) => s.slice(0, -1));
     // Messages already handed to the phone's SMS app cannot be recalled, so only queued ones are removed.
     setSmsQueue((q) => q.filter((m) => !(record.smsIds.includes(m.id) && m.status === 'Queued')));
@@ -535,6 +587,17 @@ export function useShikshaStore() {
     },
     [replaceWorkbook, showToast],
   );
+
+  /** Loads the ready-made demo classes (6A with 40 students, 3B with 32) and opens 6A. */
+  const loadDemoClasses = useCallback(() => {
+    const metas = seedDemoClasses();
+    const first = metas[0].label;
+    setClassList(metas);
+    setActiveClassLabel(first);
+    replaceWorkbook(loadClassWorkbook(first) ?? createDefaultWorkbook(first));
+    setAttendanceHistory(loadAttendanceHistory(first));
+    showToast(`Demo classes loaded: ${metas.map((m) => m.label).join(', ')}.`, 'ok');
+  }, [replaceWorkbook, showToast]);
 
   const resetDemo = useCallback(() => {
     clearAll();
@@ -1024,7 +1087,9 @@ export function useShikshaStore() {
     syncing,
     pendingSync,
     storageOk,
+    timeSavedSeconds: timeSaved.date === toISODate(new Date()) ? timeSaved.seconds : 0,
     // actions
+    loadDemoClasses,
     runAgent,
     confirmStaged,
     discardStaged,

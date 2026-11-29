@@ -6,8 +6,12 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
-# Copy source and build the production bundle into /app/dist
+# Copy source and build the production bundle into /app/dist.
+# Optional: docker build --build-arg VITE_WISPR_API_KEY=... (empty = mock mode).
+# Note: a key baked in at build time is visible to anyone who loads the page.
 COPY . .
+ARG VITE_WISPR_API_KEY=""
+ENV VITE_WISPR_API_KEY=$VITE_WISPR_API_KEY
 RUN npm run build
 
 # ---- Serve stage ----

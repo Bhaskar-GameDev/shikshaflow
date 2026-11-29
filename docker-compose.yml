@@ -1,6 +1,9 @@
 services:
   shikshaflow:
-    build: .
+    build:
+      context: .
+      args:
+        VITE_WISPR_API_KEY: ${VITE_WISPR_API_KEY:-}
     image: shikshaflow:latest
     ports:
       - "8080:80"
