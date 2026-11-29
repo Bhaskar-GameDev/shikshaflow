@@ -1,3 +1,4 @@
+import type { ReadingCheck } from '../lib/reading';
 import { DEFAULT_SETTINGS, type AttendanceHistory, type Settings, type SmsItem, type SyncRecord, type UndoRecord, type Workbook } from '../types';
 
 /** localStorage persistence. Every read is validated; every write tolerates a full or blocked store. */
@@ -58,7 +59,23 @@ export function deleteClassWorkbook(label: string): void {
   try {
     window.localStorage.removeItem(classWorkbookKey(label));
     window.localStorage.removeItem(attHistoryKey(label));
+    window.localStorage.removeItem(readingKey(label));
   } catch { /* ignore */ }
+}
+
+export function readingKey(label: string): string {
+  return `shikshaflow.reading.${label || '_default'}.v1`;
+}
+
+export function loadReadingChecks(label: string): ReadingCheck[] {
+  return loadList<ReadingCheck>(
+    readingKey(label),
+    (i) => typeof i.id === 'string' && typeof i.student === 'string' && typeof i.wpm === 'number' && typeof i.accuracy === 'number',
+  );
+}
+
+export function saveReadingChecks(label: string, checks: ReadingCheck[]): void {
+  save(readingKey(label), checks);
 }
 
 export function attHistoryKey(label: string): string {

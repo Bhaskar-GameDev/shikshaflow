@@ -37,6 +37,13 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
     noisy: false,
   },
   {
+    id: 'multi-grade',
+    label: 'Multi-grade',
+    hint: 'Two classes, one sentence',
+    transcript: '6A mein Ravi Kumar aur Seeta absent, 38 present, MDM 38. 3B mein Aarav aur Diya absent, 30 present, MDM 30',
+    noisy: false,
+  },
+  {
     id: 'noisy',
     label: 'Noisy class',
     hint: 'Garbled audio is rejected',

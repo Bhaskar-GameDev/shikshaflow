@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 import { useRecorder } from './useRecorder';
 import { toWisprWavBase64 } from './wav';
@@ -20,6 +20,8 @@ export interface HeardMeta {
   latencyMs: number | null;
   path: WisprPath | null;
   confidence: number | null;
+  /** How long the teacher/child spoke, ms (recording length, or tap-to-result for browser speech). */
+  audioMs: number | null;
 }
 
 export interface VoiceState {
@@ -42,6 +44,7 @@ export function useVoice(opts: { wisprKey: string; micLang: string; onText: (tex
   const [transcribing, setTranscribing] = useState(false);
   const [wisprError, setWisprError] = useState<string | null>(null);
   const [lastMeta, setLastMeta] = useState<HeardMeta | null>(null);
+  const startedAt = useRef(0);
 
   const emit = (text: string, meta: HeardMeta): void => {
     setLastMeta(meta);
@@ -55,20 +58,22 @@ export function useVoice(opts: { wisprKey: string; micLang: string; onText: (tex
     }
     setTranscribing(true);
     const audio = toWisprWavBase64(rec.chunks, rec.sampleRate);
+    const audioMs = (rec.chunks.reduce((n, c) => n + c.length, 0) / rec.sampleRate) * 1000;
     transcribeWithWispr(key, audio)
-      .then((r) => emit(r.text, { engine: 'wispr', latencyMs: r.latencyMs, path: r.path, confidence: null }))
+      .then((r) => emit(r.text, { engine: 'wispr', latencyMs: r.latencyMs, path: r.path, confidence: null, audioMs }))
       .catch((err: unknown) => setWisprError(err instanceof Error ? err.message : 'Wispr Flow failed'))
       .finally(() => setTranscribing(false));
   });
 
   const browser = useSpeechRecognition(opts.micLang, (text, conf) => {
-    emit(text, { engine: 'browser', latencyMs: null, path: null, confidence: conf > 0 ? conf : null });
+    emit(text, { engine: 'browser', latencyMs: null, path: null, confidence: conf > 0 ? conf : null, audioMs: performance.now() - startedAt.current });
   });
 
   const engine: VoiceEngine = key ? 'wispr' : browser.supported ? 'browser' : 'none';
 
   const toggle = useCallback(() => {
     setWisprError(null);
+    if (!recorder.recording && !browser.listening) startedAt.current = performance.now();
     if (engine === 'wispr') {
       if (recorder.recording) recorder.stop();
       else if (!transcribing) void recorder.start();
