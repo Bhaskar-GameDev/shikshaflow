@@ -105,7 +105,9 @@ export function save(key: string, value: unknown): boolean {
 
 export function clearAll(): void {
   try {
-    for (const key of Object.values(KEYS)) window.localStorage.removeItem(key);
+    // Every ShikshaFlow key, including per-class workbooks and attendance histories.
+    const ours = Object.keys(window.localStorage).filter((k) => k.startsWith('shikshaflow.'));
+    for (const key of ours) window.localStorage.removeItem(key);
   } catch {
     /* storage unavailable - nothing to clear */
   }

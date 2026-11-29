@@ -68,9 +68,18 @@ export function VoiceHub({ store, onOpenManage }: { store: ShikshaStore; onOpenM
   });
   const db = useNoiseMeter(settings.noisy, mic.listening);
 
-  // Keep the command box focused so a Wispr Flow hotkey always types into it.
+  // Keep the command box focused so a Wispr Flow hotkey always types into it - but never steal focus
+  // from another field the teacher is using (SMS editor, custom mark), and don't pop the keyboard on touch screens.
   useEffect(() => {
-    if (!busy && !mic.listening) boxRef.current?.focus({ preventScroll: true });
+    if (busy || mic.listening) return;
+    const active = document.activeElement;
+    const typingElsewhere =
+      active instanceof HTMLElement &&
+      active !== boxRef.current &&
+      (active.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName));
+    const free = !typingElsewhere;
+    const touch = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    if (free && !touch) boxRef.current?.focus({ preventScroll: true });
   }, [busy, mic.listening, staged?.id]);
 
   useEffect(() => cancelAutoRun, []);
