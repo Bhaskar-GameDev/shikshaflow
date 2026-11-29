@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { BarChart3, Download, UsersRound, GraduationCap, MessageSquareText, Settings, Sparkles, Table2, Trash2, Upload, X } from 'lucide-react';
+import { BarChart3, Download, School, UsersRound, GraduationCap, MessageSquareText, Settings, Sparkles, Table2, Trash2, Upload, X } from 'lucide-react';
 
 export type Panel = 'sheet' | 'reports' | 'sms';
 
@@ -10,6 +10,7 @@ interface MenuDrawerProps {
   onOpenPanel: (panel: Panel) => void;
   onManage: () => void;
   onStudents: () => void;
+  onHeadteacher: () => void;
   onSettings: () => void;
   onUpload: (file: File) => void;
   onExport: () => void;
@@ -58,6 +59,7 @@ export function MenuDrawer(props: MenuDrawerProps) {
           </button>
         </div>
         <div className="flex-1 space-y-1 overflow-y-auto p-2">
+          {item(<School size={18} />, 'Headteacher view', props.onHeadteacher)}
           {item(<UsersRound size={18} />, 'Students & profiles', props.onStudents)}
           {item(<Table2 size={18} />, 'Live register', () => props.onOpenPanel('sheet'))}
           {item(<MessageSquareText size={18} />, 'Parent messages', () => props.onOpenPanel('sms'), props.queuedSms > 0 ? String(props.queuedSms) : undefined)}

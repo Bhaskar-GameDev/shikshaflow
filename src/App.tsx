@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { Header } from './components/Header';
+import { HeadteacherView } from './components/HeadteacherView';
 import { ManageModal } from './components/ManageModal';
 import { MenuDrawer, type Panel } from './components/MenuDrawer';
 import { SettingsModal } from './components/SettingsModal';
@@ -23,6 +24,7 @@ export default function App() {
   const [manageTab, setManageTab] = useState<'students' | 'classes' | null>(null);
   const [pendingUpload, setPendingUpload] = useState<Workbook | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [headteacherOpen, setHeadteacherOpen] = useState(false);
   /** Students modal: undefined = closed, null = the list, a name = that student's profile. */
   const [profile, setProfile] = useState<string | null | undefined>(undefined);
   const [readingRequest, setReadingRequest] = useState<(ReadingPreset & { nonce: number }) | null>(null);
@@ -123,12 +125,15 @@ export default function App() {
         onOpenPanel={openPanel}
         onManage={() => setManageTab('students')}
         onStudents={() => setProfile(null)}
+        onHeadteacher={() => setHeadteacherOpen(true)}
         onSettings={() => setSettingsOpen(true)}
         onUpload={(file) => void handleUpload(file)}
         onExport={store.exportXlsx}
         onLoadDemo={store.loadDemoClasses}
         onClear={requestReset}
       />
+
+      <HeadteacherView store={store} open={headteacherOpen} onClose={() => setHeadteacherOpen(false)} />
 
       <StudentsModal
         store={store}
