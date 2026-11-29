@@ -16,6 +16,7 @@ import {
 import type { ShikshaStore } from '../store/useShikshaStore';
 import type { ClassMeta } from '../store/storage';
 import type { Row } from '../types';
+import { logEvent, type AuditDetail } from '../lib/audit';
 import {
   sanitizePhoneInput,
   validateClassLabel,
@@ -158,7 +159,21 @@ function StudentsTab({ store, onClose }: { store: ShikshaStore; onClose: () => v
         return sh;
       }),
     };
-    store.loadUploadedWorkbook(updated);
+    {
+      const before = new Map(
+        (store.workbook.sheets.find((sh) => sh.name === 'Attendance')?.rows ?? []).map((r) => [String(r.Student_Name ?? '').trim(), String(r.Parent_Phone ?? '')]),
+      );
+      const after = new Map(attendanceRows.map((r) => [String(r.Student_Name), String(r.Parent_Phone ?? '')]));
+      const details: AuditDetail[] = [
+        ...[...after.keys()].filter((n) => !before.has(n)).map((n) => ({ text: `Added ${n}`, student: n })),
+        ...[...before.keys()].filter((n) => n && !after.has(n)).map((n) => ({ text: `Removed ${n}`, student: n })),
+        ...[...after.entries()]
+          .filter(([n, ph]) => before.has(n) && before.get(n) !== ph)
+          .map(([n, ph]) => ({ text: `${n}: phone ${before.get(n) || '(empty)'} → ${ph || '(empty)'}`, student: n })),
+      ];
+      if (details.length > 0) logEvent('students_saved', `Updated the student list (${details.length} change${details.length === 1 ? '' : 's'})`, { classLabel: store.workbook.classLabel, details });
+    }
+    store.loadUploadedWorkbook(updated, { audit: false });
     setDirty(false);
     store.showToast(`${resequenced.length} student${resequenced.length === 1 ? '' : 's'} saved.`, 'ok');
     onClose();

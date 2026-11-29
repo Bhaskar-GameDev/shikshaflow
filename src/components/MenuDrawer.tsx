@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { BarChart3, Download, KeyRound, LogOut, School, UsersRound, GraduationCap, MessageSquareText, Settings, Sparkles, Table2, Trash2, Upload, X } from 'lucide-react';
+import { BarChart3, Download, History, KeyRound, LogOut, School, UsersRound, GraduationCap, MessageSquareText, Settings, Sparkles, Table2, Trash2, Upload, X } from 'lucide-react';
 
 export type Panel = 'sheet' | 'reports' | 'sms';
 
@@ -17,6 +17,7 @@ interface MenuDrawerProps {
   onLoadDemo: () => void;
   onClear: () => void;
   onStaff: () => void;
+  onActivity: () => void;
   onLogout: () => void;
   userName: string;
   isHeadteacher: boolean;
@@ -71,6 +72,7 @@ export function MenuDrawer(props: MenuDrawerProps) {
           {item(<Table2 size={18} />, 'Live register', () => props.onOpenPanel('sheet'))}
           {item(<MessageSquareText size={18} />, 'Parent messages', () => props.onOpenPanel('sms'), props.queuedSms > 0 ? String(props.queuedSms) : undefined)}
           {item(<BarChart3 size={18} />, 'Reports', () => props.onOpenPanel('reports'))}
+          {item(<History size={18} />, 'Activity log', props.onActivity)}
           <hr className="my-2 border-slate-200" />
           {item(<GraduationCap size={18} />, props.isHeadteacher ? 'Classes & students' : 'My students', props.onManage)}
           {props.isHeadteacher && item(<KeyRound size={18} />, 'Staff & PINs', props.onStaff)}

@@ -66,6 +66,19 @@ Every commit is stamped with who confirmed it ("Updated by Lakshmi Ma'am · 09:1
 Profiles and salted-hash PINs live only on the device (`src/auth/`): they keep colleagues out of each
 other's registers on a shared phone, but they are not online accounts - that needs a server.
 
+## Activity log: who did what
+
+Menu -> **Activity log** records every action with who, when (to the second), class and the exact change:
+voice saves broken down per student ("Ravi Kumar: (empty) → Absent", with what was said), undos, manual
+cell edits and attendance taps, mark-all-present, rows and students added or removed, SMS queued / sent /
+deleted, reading checks, class and staff changes, uploads, exports, API-key changes (never the key itself),
+logins, logouts, wrong PINs and lockouts.
+
+- Filter by class, person or type; **Marked absent** answers "who marked Ravi absent?" in one tap.
+- Each student's profile has a **History** section with the changes made to them.
+- Teachers see their own classes; the headteacher sees everything and can export it as CSV.
+- The log survives *Clear register* (`src/lib/audit.ts`, last 3,000 events on the device).
+
 ## Beyond the register
 
 - **Reading check** (home -> *Reading check*, or say "start reading check for Arjun level 2"): the child
