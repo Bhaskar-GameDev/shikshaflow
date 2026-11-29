@@ -60,6 +60,10 @@ export interface UndoRecord {
   appended: { sheet: string; count: number }[];
   removedRows?: RemovedRow[];
   smsIds: string[];
+  /** Estimated teacher time this commit saved, so undo can take it back off the counter. */
+  savedSeconds?: number;
+  /** Multi-grade commits: the same commit's changes in the teacher's other classes. */
+  otherClasses?: { label: string; undo: UndoRecord }[];
 }
 
 export interface SyncRecord {
@@ -69,6 +73,9 @@ export interface SyncRecord {
   summary: string;
   cellCount: number;
   synced: boolean;
+  /** Who confirmed it, and in which class (role-based audit trail). */
+  by?: string;
+  classLabel?: string;
 }
 
 export type SmsLangSetting = 'auto' | Lang;
@@ -83,6 +90,8 @@ export interface Settings {
   noisy: boolean;
   /** Run the agent as soon as a dictation app (Wispr Flow) finishes typing into the command box. */
   autoRun: boolean;
+  /** Wispr Flow API key. Empty -> VITE_WISPR_API_KEY, else mock mode (browser speech). */
+  wisprKey: string;
 }
 
 export const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
@@ -96,6 +105,7 @@ export const DEFAULT_SETTINGS: Settings = {
   online: true,
   noisy: false,
   autoRun: true,
+  wisprKey: '',
 };
 
 export const SMS_TAB = 'SMS Queue';

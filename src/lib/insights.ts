@@ -1,0 +1,116 @@
+import type { AttendanceHistory, Row } from '../types';
+import type { ReadingCheck } from './reading';
+
+/** Per-student facts for the profile screen and the "needs attention" alert. Pure functions. */
+
+export interface AttendanceStats {
+  present: number;
+  absent: number;
+  /** 0..100, null when nothing is recorded yet. */
+  pct: number | null;
+  /** Consecutive recorded days absent, counting back from the latest recorded day. */
+  absentStreak: number;
+  /** ISO dates absent in the current month (from `today`), newest first. */
+  absentThisMonth: string[];
+  /** Latest recorded days, oldest -> newest, for the mini chart. */
+  recent: { date: string; status: 'Present' | 'Absent' | '' }[];
+}
+
+export function attendanceFor(name: string, history: AttendanceHistory, today: string): AttendanceStats {
+  const dates = Object.keys(history)
+    .filter((d) => d <= today)
+    .sort();
+  let present = 0;
+  let absent = 0;
+  for (const d of dates) {
+    const st = history[d]?.[name];
+    if (st === 'Present') present++;
+    else if (st === 'Absent') absent++;
+  }
+  let absentStreak = 0;
+  for (const d of [...dates].reverse()) {
+    const st = history[d]?.[name];
+    if (!st) continue;
+    if (st === 'Absent') absentStreak++;
+    else break;
+  }
+  const month = today.slice(0, 7);
+  const absentThisMonth = dates.filter((d) => d.startsWith(month) && history[d]?.[name] === 'Absent').reverse();
+  const recent = dates.slice(-14).map((date) => ({ date, status: history[date]?.[name] ?? '' }));
+  const total = present + absent;
+  return { present, absent, pct: total > 0 ? Math.round((present / total) * 100) : null, absentStreak, absentThisMonth, recent };
+}
+
+export interface MarkStat {
+  subject: string;
+  value: number | 'AB' | null;
+  max: number;
+}
+
+export function marksFor(name: string, marksRows: Row[], columns: string[]): MarkStat[] {
+  const row = marksRows.find((r) => String(r.Student_Name ?? '').trim() === name);
+  if (!row) return [];
+  const max = Number(row.Max_Marks) || 20;
+  return columns
+    .filter((c) => c !== 'Roll_No' && c !== 'Student_Name' && c !== 'Max_Marks')
+    .map((subject) => {
+      const v = row[subject];
+      if (typeof v === 'string' && /^(ab|absent)$/i.test(v.trim())) return { subject, value: 'AB' as const, max };
+      const n = v === null || v === '' || v === undefined ? NaN : Number(v);
+      return { subject, value: Number.isFinite(n) ? n : null, max };
+    });
+}
+
+export interface Risk {
+  name: string;
+  reasons: string[];
+  /** Higher = more urgent; used for sorting. */
+  score: number;
+}
+
+const ATTENDANCE_FLOOR = 75;
+const STREAK_ALERT = 3;
+const READING_FLOOR = 0.6;
+const PASS = 0.35;
+
+/** Flags students who need the teacher's attention, most urgent first. */
+export function computeRisks(
+  names: string[],
+  history: AttendanceHistory,
+  today: string,
+  marksRows: Row[],
+  marksColumns: string[],
+  reading: ReadingCheck[],
+): Risk[] {
+  const risks: Risk[] = [];
+  for (const name of names) {
+    const reasons: string[] = [];
+    let score = 0;
+    const att = attendanceFor(name, history, today);
+    if (att.absentStreak >= STREAK_ALERT) {
+      reasons.push(`Absent ${att.absentStreak} days in a row`);
+      score += 10 + att.absentStreak;
+    }
+    if (att.pct !== null && att.present + att.absent >= 5 && att.pct < ATTENDANCE_FLOOR) {
+      reasons.push(`Attendance ${att.pct}%`);
+      score += 6;
+    }
+    const checks = reading.filter((r) => r.student === name).sort((a, b) => a.at.localeCompare(b.at));
+    const last = checks[checks.length - 1];
+    const prev = checks[checks.length - 2];
+    if (last && last.accuracy < READING_FLOOR) {
+      reasons.push(`Reading accuracy ${Math.round(last.accuracy * 100)}%`);
+      score += 5;
+    } else if (last && prev && last.wpm < prev.wpm * 0.8) {
+      reasons.push(`Reading speed dropped ${prev.wpm} → ${last.wpm} wpm`);
+      score += 4;
+    }
+    const weak = marksFor(name, marksRows, marksColumns).filter((m) => typeof m.value === 'number' && m.value < m.max * PASS);
+    if (weak.length >= 2) {
+      reasons.push(`Below pass in ${weak.length} subjects`);
+      score += 3;
+    }
+    if (reasons.length > 0) risks.push({ name, reasons, score });
+  }
+  return risks.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+}
