@@ -108,3 +108,40 @@ export function encouragement(name: string, accuracy: number, lang: Lang): Spoke
         : en;
   return { text, lang, fallback: en };
 }
+
+/** Headteacher's spoken school summary. */
+export function spokenSchool(
+  classes: { label: string; marked: boolean; present: number; roster: number; meals: number | null }[],
+  needAttention: number,
+  lang: Lang,
+): Spoken {
+  const en = [
+    'School today.',
+    ...classes.map((c) =>
+      c.marked
+        ? `Class ${c.label}: ${c.present} of ${c.roster} present${c.meals !== null ? `, ${c.meals} meals` : ''}.`
+        : `Class ${c.label}: attendance not taken yet.`,
+    ),
+    needAttention > 0 ? `${needAttention} children need attention.` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  if (lang === 'en') return { text: en, lang, fallback: en };
+  const hi = lang === 'hi';
+  const text = [
+    hi ? 'आज स्कूल में।' : 'ఈ రోజు పాఠశాలలో.',
+    ...classes.map((c) =>
+      c.marked
+        ? hi
+          ? `कक्षा ${c.label}: ${c.roster} में से ${c.present} हाज़िर${c.meals !== null ? `, ${c.meals} मील` : ''}।`
+          : `తరగతి ${c.label}: ${c.roster} లో ${c.present} మంది హాజరు${c.meals !== null ? `, ${c.meals} భోజనాలు` : ''}.`
+        : hi
+          ? `कक्षा ${c.label}: हाज़िरी अभी नहीं ली गई।`
+          : `తరగతి ${c.label}: హాజరు ఇంకా తీసుకోలేదు.`,
+    ),
+    needAttention > 0 ? (hi ? `${needAttention} बच्चों पर ध्यान देना है।` : `${needAttention} మంది పిల్లలపై దృష్టి పెట్టాలి.`) : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return { text, lang, fallback: en };
+}
