@@ -93,4 +93,10 @@ docker build -t shikshaflow .
 docker run -p 8080:80 shikshaflow
 ```
 
+Or with Docker Compose:
+
+```bash
+docker compose up -d --build
+```
+
 Then open http://localhost:8080.
