@@ -15,7 +15,7 @@ import {
   type TraceStep,
 } from '../agent';
 import { createDefaultWorkbook } from '../data/defaultWorkbook';
-import { toISODate, toTimestamp, uid } from '../lib/dates';
+import { normalizeDateCell, toISODate, toTimestamp, uid } from '../lib/dates';
 import { speak, stopSpeaking } from '../lib/speech';
 import { exportSheetCsv, exportSmsCsv, exportWorkbookXlsx, parseWorkbookFile } from '../lib/xlsxIO';
 import {
@@ -296,7 +296,8 @@ export function useShikshaStore() {
       say('Please resolve the highlighted items first.');
       return;
     }
-    if (plan.mutations.length === 0 && plan.smsDrafts.length === 0) {
+    const removals = plan.studentRemovals ?? [];
+    if (plan.mutations.length === 0 && plan.smsDrafts.length === 0 && removals.length === 0) {
       discardStaged(false);
       return;
     }
@@ -341,10 +342,11 @@ export function useShikshaStore() {
     setStaged(null);
     setBanner(null);
     flash(result.changedKeys, 'commit');
-    setActiveTab(plan.mutations[0]?.sheet ?? SMS_TAB);
+    setActiveTab(plan.mutations[0]?.sheet ?? removals[0]?.attendanceSheet ?? SMS_TAB);
 
     const cells = plan.mutations.length;
     const what = [
+      removals.length > 0 ? `${removals.length} student${removals.length === 1 ? '' : 's'} removed` : '',
       cells > 0 ? `${cells} cell${cells === 1 ? '' : 's'} updated` : '',
       sms.length > 0 ? `${sms.length} SMS queued` : '',
     ]
@@ -439,7 +441,13 @@ export function useShikshaStore() {
       const at = new Date();
       const preview = buildPlan(next, workbook, { now: at, smsLang: settings.smsLang });
       setPipelineTrace(result.trace);
-      if (preview.mutations.length === 0 && preview.smsDrafts.length === 0 && preview.blockers === 0 && preview.warnings.length === 0) {
+      if (
+        preview.mutations.length === 0 &&
+        preview.smsDrafts.length === 0 &&
+        !preview.studentRemovals?.length &&
+        preview.blockers === 0 &&
+        preview.warnings.length === 0
+      ) {
         setStaged(null);
         setBanner({ tone: 'info', title: 'Already up to date', text: 'The sheet already matches what you said. Nothing to change.' });
         say('The sheet is already up to date.');
@@ -521,6 +529,8 @@ export function useShikshaStore() {
         saveActiveClassLabel(next.classLabel);
         saveClassWorkbook(next.classLabel, next);
       }
+      // Never let the previous class's attendance history be saved under this class.
+      setAttendanceHistory(loadAttendanceHistory(next.classLabel));
       showToast(`Loaded ${next.fileName} - ${next.sheets.length} tab${next.sheets.length === 1 ? '' : 's'} inspected.`, 'ok');
     },
     [replaceWorkbook, showToast],
@@ -529,6 +539,8 @@ export function useShikshaStore() {
   const resetDemo = useCallback(() => {
     clearAll();
     replaceWorkbook(createDefaultWorkbook(''));
+    setClassList([]);
+    setActiveClassLabel('');
     setAttendanceHistory({});
     setSmsQueue([]);
     setSyncLog([]);
@@ -573,10 +585,24 @@ export function useShikshaStore() {
   );
 
   // ── Class management ──
+  const switchClass = useCallback((label: string) => {
+    const wb = loadClassWorkbook(label);
+    if (!wb) { showToast(`Could not load Class ${label}.`, 'warn'); return; }
+    // Save current class before switching
+    if (workbook.classLabel) saveClassWorkbook(workbook.classLabel, workbook);
+    replaceWorkbook(wb);
+    setActiveClassLabel(label);
+    saveActiveClassLabel(label);
+    setAttendanceHistory(loadAttendanceHistory(label));
+    // The SMS queue and unsynced log are kept: queued messages still need sending and commits still need syncing.
+    showToast(`Switched to Class ${label}.`, 'ok');
+  }, [workbook, replaceWorkbook, showToast]);
+
   const createClass = useCallback((label: string) => {
     const existing = classList.find((c) => c.label === label);
     if (existing) {
-      showToast(`Class ${label} already exists. Switching to it.`, 'info');
+      if (label === activeClassLabel) showToast(`Class ${label} is already open.`, 'info');
+      else switchClass(label);
       return;
     }
     const wb = createDefaultWorkbook(label, `Class_${label.replace(/\s+/g, '_')}_Register.xlsx`);
@@ -591,22 +617,7 @@ export function useShikshaStore() {
     saveActiveClassLabel(label);
     setAttendanceHistory({});
     showToast(`Created Class ${label}. Add students in the Manage panel.`, 'ok');
-  }, [classList, replaceWorkbook, showToast]);
-
-  const switchClass = useCallback((label: string) => {
-    const wb = loadClassWorkbook(label);
-    if (!wb) { showToast(`Could not load Class ${label}.`, 'warn'); return; }
-    // Save current class before switching
-    if (workbook.classLabel) saveClassWorkbook(workbook.classLabel, workbook);
-    replaceWorkbook(wb);
-    setActiveClassLabel(label);
-    saveActiveClassLabel(label);
-    setAttendanceHistory(loadAttendanceHistory(label));
-    setSmsQueue([]);
-    setUndoStack([]);
-    setSyncLog([]);
-    showToast(`Switched to Class ${label}.`, 'ok');
-  }, [workbook, replaceWorkbook, showToast]);
+  }, [classList, activeClassLabel, switchClass, replaceWorkbook, showToast]);
 
   const renameClass = useCallback((oldLabel: string, newLabel: string) => {
     const wb = loadClassWorkbook(oldLabel) ?? (oldLabel === workbook.classLabel ? workbook : null);
@@ -617,6 +628,8 @@ export function useShikshaStore() {
       fileName: `Class_${newLabel.replace(/\s+/g, '_')}_Register.xlsx`,
     };
     saveClassWorkbook(newLabel, renamed);
+    // deleteClassWorkbook also drops the old label's attendance history, so move it first.
+    saveAttendanceHistory(newLabel, loadAttendanceHistory(oldLabel));
     deleteClassWorkbook(oldLabel);
     setClassList((list) => {
       const updated = list.map((c) =>
@@ -645,11 +658,13 @@ export function useShikshaStore() {
       if (remaining.length > 0) {
         const next = loadClassWorkbook(remaining[0].label) ?? createDefaultWorkbook(remaining[0].label);
         replaceWorkbook(next);
+        setAttendanceHistory(loadAttendanceHistory(remaining[0].label));
         setActiveClassLabel(remaining[0].label);
         saveActiveClassLabel(remaining[0].label);
         showToast(`Class ${label} deleted. Switched to Class ${remaining[0].label}.`, 'info');
       } else {
         replaceWorkbook(createDefaultWorkbook(''));
+        setAttendanceHistory({});
         setActiveClassLabel('');
         saveActiveClassLabel('');
         showToast(`Class ${label} deleted. Create a new class to get started.`, 'info');
@@ -702,6 +717,8 @@ export function useShikshaStore() {
           return { ...s, rows: [...s.rows, emptyRow] };
         }),
       }));
+      // Undo records point at row indices and appended-row counts; a structural edit makes them unsafe to replay.
+      setUndoStack([]);
       showToast(`Added new row to ${sheetName}.`, 'info');
     },
     [showToast],
@@ -715,6 +732,8 @@ export function useShikshaStore() {
           s.name === sheetName ? { ...s, rows: s.rows.filter((_, idx) => idx !== rowIndex) } : s,
         ),
       }));
+      // Undo records point at row indices and appended-row counts; a structural edit makes them unsafe to replay.
+      setUndoStack([]);
       showToast(`Removed row from ${sheetName}.`, 'info');
     },
     [showToast],
@@ -753,7 +772,7 @@ export function useShikshaStore() {
       ...wb,
       sheets: wb.sheets.map((s) => {
         if (s.name !== 'MDM_Log') return s;
-        const existingIdx = s.rows.findIndex((r) => String(r.Date ?? '') === attendanceDate);
+        const existingIdx = s.rows.findIndex((r) => normalizeDateCell(r.Date ?? null) === attendanceDate);
         const newRow = {
           Date: attendanceDate,
           Class: wb.classLabel || '',
@@ -767,6 +786,7 @@ export function useShikshaStore() {
         return { ...s, rows: [...s.rows, newRow] };
       }),
     }));
+    setUndoStack([]);
     setActiveTab('MDM_Log');
     showToast(`Synced MDM_Log for ${attendanceDate}: ${presentCount} meals.`, 'ok');
   }, [workbook.sheets, attendanceDate, showToast]);
@@ -835,6 +855,8 @@ export function useShikshaStore() {
         if (activeTab === sheetName && remaining[0]) setActiveTab(remaining[0].name);
         return { ...wb, sheets: remaining };
       });
+      // Undo records point at row indices and appended-row counts; a structural edit makes them unsafe to replay.
+      setUndoStack([]);
       showToast(`Deleted tab "${sheetName}".`, 'info');
     },
     [workbook.sheets.length, activeTab, showToast],
@@ -891,6 +913,8 @@ export function useShikshaStore() {
           };
         }),
       }));
+      // Undo records point at row indices and appended-row counts; a structural edit makes them unsafe to replay.
+      setUndoStack([]);
       showToast(`Renamed "${oldCol}" to "${newCol}".`, 'ok');
     },
     [workbook.sheets, showToast],
@@ -913,6 +937,8 @@ export function useShikshaStore() {
           };
         }),
       }));
+      // Undo records point at row indices and appended-row counts; a structural edit makes them unsafe to replay.
+      setUndoStack([]);
       showToast(`Removed column "${col}" from ${sheetName}.`, 'info');
     },
     [showToast],
@@ -939,6 +965,8 @@ export function useShikshaStore() {
           return { ...s, columns: newCols, rows: newRows };
         }),
       }));
+      // Undo records point at row indices and appended-row counts; a structural edit makes them unsafe to replay.
+      setUndoStack([]);
       showToast('Subjects and max marks updated.', 'ok');
     },
     [showToast],

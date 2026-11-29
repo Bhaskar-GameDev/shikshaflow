@@ -427,6 +427,25 @@ function parseDiary(original: string): DiaryIntent {
   };
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Words to keep as words when canonicalising an add-student command: a new student's
+ * name is not in the roster yet, so "Ravi Das" must not become "Ravi 10". Number words
+ * straight after "roll" / "number" / "no" still turn into digits.
+ */
+function addCommandNameTokens(transcript: string, nameTokens: ReadonlySet<string>): Set<string> {
+  const keep = new Set(nameTokens);
+  const words = transcript.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  words.forEach((w, i) => {
+    const prev = words[i - 1];
+    if (prev !== 'roll' && prev !== 'number' && prev !== 'no') keep.add(w);
+  });
+  return keep;
+}
+
 function titleCaseWord(w: string): string {
   return w.length > 0 ? w[0].toUpperCase() + w.slice(1).toLowerCase() : '';
 }
@@ -524,7 +543,7 @@ function extractRemoveStudent(segment: string, rosterNames: string[]): StudentRe
   // Check if a known roster name is explicitly inside the text
   let matchedName: string | undefined = undefined;
   for (const rn of rosterNames) {
-    const re = new RegExp(`\\b${rn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+    const re = new RegExp(`\\b${escapeRegExp(rn)}\\b`, 'i');
     if (re.test(text)) {
       matchedName = rn;
       text = text.replace(re, ' ');
@@ -568,9 +587,10 @@ export function parseLocal(transcript: string, ctx: ParserContext = EMPTY_CONTEX
   const isStudentRemove =
     /\b(?:remove|delete|hatao|nikaalo|nikalo|theeseyyi|tiseyyi|theeyandi)\b/i.test(text) &&
     (/\b(?:student|vidyarthi|baccha|bacha|pilladu|roll)\b/i.test(text) ||
-      ctx.rosterNames.some((rn) => new RegExp(`\\b${rn}\\b`, 'i').test(text)));
+      ctx.rosterNames.some((rn) => new RegExp(`\\b${escapeRegExp(rn)}\\b`, 'i').test(text)));
 
   if (isStudentAdd) {
+    text = extractClass(canonicalize(transcript, addCommandNameTokens(transcript, ctx.nameTokens))).rest;
     const segments = text.split(/\b(?:and|aur|mariyu)\s+(?=(?:add|insert|naya|kotha|student))/i);
     const added: StudentAddIntent[] = [];
     for (const seg of segments) {
