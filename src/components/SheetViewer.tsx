@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Eye, MessageSquareText, Plus, Table2, Trash2 } from 'lucide-react';
+import { BarChart3, CalendarDays, CheckCheck, Download, Eye, MessageSquareText, Plus, Search, Table2, Trash2, Utensils, X } from 'lucide-react';
 import { ROLE_LABEL, inspectWorkbook, type Mutation } from '../agent';
 import { sanitizePhoneInput, validateCellEdit } from '../lib/validation';
 import type { ShikshaStore } from '../store/useShikshaStore';
-import { SMS_TAB, cellKey, type CellValue, type SheetData } from '../types';
+import { REPORTS_TAB, SMS_TAB, cellKey, type CellValue, type SheetData } from '../types';
+import { ReportsPanel } from './ReportsPanel';
 import { SmsExportsPanel } from './SmsExportsPanel';
 
 function ValueView({ value }: { value: CellValue }) {
@@ -25,12 +26,14 @@ interface GridProps {
   sheet: SheetData;
   staged: Mutation[];
   highlight: ShikshaStore['highlight'];
+  visibleIndices: number[];
   onUpdateCell: (rowIndex: number, column: string, value: string) => void;
+  onToggleAttendance: (rowIndex: number, status: 'Present' | 'Absent') => void;
   onDeleteRow: (rowIndex: number) => void;
   onValidationError: (msg: string) => void;
 }
 
-function SheetGrid({ sheet, staged, highlight, onUpdateCell, onDeleteRow, onValidationError }: GridProps) {
+function SheetGrid({ sheet, staged, highlight, visibleIndices, onUpdateCell, onToggleAttendance, onDeleteRow, onValidationError }: GridProps) {
   const firstChange = useRef<HTMLTableCellElement | null>(null);
   const [editing, setEditing] = useState<{ row: number; col: string; val: string } | null>(null);
   const stagedByCell = useMemo(() => {
@@ -145,6 +148,33 @@ function SheetGrid({ sheet, staged, highlight, onUpdateCell, onDeleteRow, onVali
                   <ValueView value={pending.newValue} />
                 </span>
               </span>
+            ) : sheet.name === 'Attendance' && column === 'Status' && !isGhost ? (
+              <div className="inline-flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  onClick={() => onToggleAttendance(rowIndex, 'Present')}
+                  className={`rounded-full px-2.5 py-0.5 text-xs font-bold transition-colors ${
+                    /^(present|p)$/i.test(String(value ?? ''))
+                      ? 'bg-confirm text-white shadow-sm'
+                      : 'bg-slate-100 text-slate-500 hover:bg-confirm-soft hover:text-confirm-dark'
+                  }`}
+                  title="Mark Present"
+                >
+                  Present
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onToggleAttendance(rowIndex, 'Absent')}
+                  className={`rounded-full px-2.5 py-0.5 text-xs font-bold transition-colors ${
+                    /^(absent|a)$/i.test(String(value ?? ''))
+                      ? 'bg-danger text-white shadow-sm'
+                      : 'bg-slate-100 text-slate-500 hover:bg-danger-soft hover:text-danger-dark'
+                  }`}
+                  title="Mark Absent"
+                >
+                  Absent
+                </button>
+              </div>
             ) : (
               <ValueView value={value} />
             )}
@@ -175,12 +205,15 @@ function SheetGrid({ sheet, staged, highlight, onUpdateCell, onDeleteRow, onVali
           </tr>
         </thead>
         <tbody>
-          {sheet.rows.map((_, i) => renderRow(i, false))}
+          {visibleIndices.map((i) => renderRow(i, false))}
           {ghostRows.map((i) => renderRow(i, true))}
         </tbody>
       </table>
       {sheet.rows.length === 0 && ghostRows.length === 0 && (
         <p className="p-6 text-center text-sm text-slate-500">This tab has headers but no rows yet.</p>
+      )}
+      {sheet.rows.length > 0 && visibleIndices.length === 0 && ghostRows.length === 0 && (
+        <p className="p-6 text-center text-sm text-slate-500">No matching rows found for your filter.</p>
       )}
     </div>
   );
@@ -188,13 +221,41 @@ function SheetGrid({ sheet, staged, highlight, onUpdateCell, onDeleteRow, onVali
 
 /** Right column: the live multi-tab workbook, with staged edits previewed in place and commits pulsed in emerald. */
 export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; onRequestReset: () => void }) {
-  const { workbook, plan, highlight, smsQueue } = store;
+  const { workbook, plan, highlight, smsQueue, attendanceDate } = store;
   const schema = useMemo(() => inspectWorkbook(workbook), [workbook]);
-  const tabNames = [...workbook.sheets.map((s) => s.name), SMS_TAB];
+  const tabNames = [...workbook.sheets.map((s) => s.name), SMS_TAB, REPORTS_TAB];
   const active = tabNames.includes(store.activeTab) ? store.activeTab : tabNames[0];
   const sheet = workbook.sheets.find((s) => s.name === active);
   const stagedHere = useMemo(() => (plan ? plan.mutations.filter((m) => m.sheet === active) : []), [plan, active]);
   const role = schema.sheets.find((s) => s.name === active)?.role ?? 'unknown';
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'present' | 'absent' | 'unmarked'>('all');
+
+  useEffect(() => {
+    setSearchQuery('');
+    setStatusFilter('all');
+  }, [active]);
+
+  const visibleIndices = useMemo(() => {
+    if (!sheet) return [];
+    const q = searchQuery.trim().toLowerCase();
+    const out: number[] = [];
+    sheet.rows.forEach((row, idx) => {
+      if (sheet.name === 'Attendance' && statusFilter !== 'all') {
+        const st = String(row.Status ?? '').trim();
+        if (statusFilter === 'present' && !/^(present|p)$/i.test(st)) return;
+        if (statusFilter === 'absent' && !/^(absent|a)$/i.test(st)) return;
+        if (statusFilter === 'unmarked' && st !== '') return;
+      }
+      if (q) {
+        const matches = sheet.columns.some((col) => String(row[col] ?? '').toLowerCase().includes(q));
+        if (!matches) return;
+      }
+      out.push(idx);
+    });
+    return out;
+  }, [sheet, searchQuery, statusFilter]);
 
   const stagedCount = (name: string): number => {
     if (!plan) return 0;
@@ -219,7 +280,13 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
                 selected ? 'border-slate-300 bg-white text-ink' : 'border-transparent text-slate-600 hover:bg-slate-200'
               }`}
             >
-              {name === SMS_TAB ? <MessageSquareText size={16} aria-hidden /> : <Table2 size={16} aria-hidden />}
+              {name === SMS_TAB ? (
+                <MessageSquareText size={16} aria-hidden />
+              ) : name === REPORTS_TAB ? (
+                <BarChart3 size={16} aria-hidden />
+              ) : (
+                <Table2 size={16} aria-hidden />
+              )}
               {name}
               {pending > 0 && (
                 <span className="rounded-full bg-warn px-2 py-0.5 text-[11px] font-bold text-white" title={`${pending} staged`}>
@@ -236,36 +303,130 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
 
       {sheet ? (
         <div role="tabpanel" aria-label={sheet.name} className="flex min-h-0 flex-1 flex-col">
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2">
-            <p className="min-w-0 text-xs text-slate-600">
-              <span className="font-bold text-slate-800">{ROLE_LABEL[role]}</span> · {sheet.rows.length} rows ·{' '}
-              {sheet.columns.length} columns
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/50 px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0 text-xs text-slate-600">
+              <span>
+                <span className="font-bold text-slate-800">{ROLE_LABEL[role]}</span> · {sheet.rows.length} rows ·{' '}
+                {sheet.columns.length} cols
+              </span>
+              {sheet.name === 'Attendance' && (
+                <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700">
+                  <CalendarDays size={13} className="text-ink" aria-hidden />
+                  <input
+                    type="date"
+                    value={attendanceDate}
+                    onChange={(e) => { if (e.target.value) store.selectAttendanceDate(e.target.value); }}
+                    className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none"
+                    aria-label="Attendance date"
+                  />
+                </label>
+              )}
+              {sheet.name === 'Attendance' && sheet.rows.length > 0 && (() => {
+                const present = sheet.rows.filter((r) => /^(present|p)$/i.test(String(r.Status ?? ''))).length;
+                const absent = sheet.rows.filter((r) => /^(absent|a)$/i.test(String(r.Status ?? ''))).length;
+                return (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="rounded-full bg-confirm-soft px-2 py-0.5 font-bold text-confirm-dark">{present} Present</span>
+                    <span className="rounded-full bg-danger-soft px-2 py-0.5 font-bold text-danger-dark">{absent} Absent</span>
+                  </span>
+                );
+              })()}
               {stagedHere.length > 0 && (
-                <span className="ml-2 inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800 outline-dashed outline-1 outline-amber-400">
+                <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800 outline-dashed outline-1 outline-amber-400">
                   <Eye size={12} aria-hidden />
-                  {stagedHere.length} staged cell{stagedHere.length === 1 ? '' : 's'} previewed - not saved yet
+                  {stagedHere.length} staged cell{stagedHere.length === 1 ? '' : 's'} previewed
                 </span>
               )}
-            </p>
-            <div className="flex items-center gap-1">
-              <button type="button" className="btn-ghost" onClick={() => store.addSheetRow(sheet.name)}>
-                <Plus size={16} aria-hidden />
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {sheet.name === 'Attendance' && sheet.rows.length > 0 && (
+                <button
+                  type="button"
+                  className="btn-ghost min-h-9 px-3 text-xs text-confirm-dark hover:bg-confirm-soft/60"
+                  onClick={store.markAllPresent}
+                  title="Mark every student Present"
+                >
+                  <CheckCheck size={15} aria-hidden />
+                  Mark all Present
+                </button>
+              )}
+              {(sheet.name === 'Attendance' || sheet.name === 'MDM_Log') && (
+                <button
+                  type="button"
+                  className="btn-ghost min-h-9 px-3 text-xs text-ink hover:bg-ink-soft/60"
+                  onClick={store.syncMdmFromAttendance}
+                  title="Auto-fill today's MDM_Log from Attendance Present count"
+                >
+                  <Utensils size={14} aria-hidden />
+                  Sync MDM
+                </button>
+              )}
+              <button type="button" className="btn-ghost min-h-9 px-3 text-xs" onClick={() => store.addSheetRow(sheet.name)}>
+                <Plus size={15} aria-hidden />
                 Add row
               </button>
-              <button type="button" className="btn-ghost" onClick={() => store.exportCsv(sheet.name)}>
-                <Download size={16} aria-hidden />
+              <button type="button" className="btn-ghost min-h-9 px-3 text-xs" onClick={() => store.exportCsv(sheet.name)}>
+                <Download size={15} aria-hidden />
                 Export .csv
               </button>
             </div>
           </div>
+          {sheet.rows.length > 0 && (
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5">
+              <div className="relative min-w-[10rem] flex-1 max-w-xs">
+                <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={`Search ${sheet.name}…`}
+                  className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-7 text-xs focus:border-ink focus:bg-white focus:outline-none"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700"
+                    title="Clear search"
+                  >
+                    <X size={12} aria-hidden />
+                  </button>
+                )}
+              </div>
+              {sheet.name === 'Attendance' && (
+                <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter by status">
+                  {(['all', 'present', 'absent', 'unmarked'] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setStatusFilter(f)}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold capitalize transition-colors ${
+                        statusFilter === f
+                          ? 'bg-ink text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {f}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           <SheetGrid
             sheet={sheet}
             staged={stagedHere}
             highlight={highlight}
+            visibleIndices={visibleIndices}
             onUpdateCell={(row, col, val) => store.updateCell(sheet.name, row, col, val)}
+            onToggleAttendance={(row, status) => store.toggleAttendanceStatus(row, status)}
             onDeleteRow={(row) => store.deleteSheetRow(sheet.name, row)}
             onValidationError={(msg) => store.showToast(msg, 'warn')}
           />
+        </div>
+      ) : active === REPORTS_TAB ? (
+        <div role="tabpanel" aria-label={REPORTS_TAB} className="min-h-0 flex-1 overflow-y-auto bg-canvas">
+          <ReportsPanel store={store} />
         </div>
       ) : (
         <div role="tabpanel" aria-label={SMS_TAB} className="min-h-0 flex-1 overflow-y-auto bg-canvas">

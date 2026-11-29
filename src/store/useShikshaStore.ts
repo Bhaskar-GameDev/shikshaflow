@@ -14,13 +14,14 @@ import {
   type TraceStep,
 } from '../agent';
 import { createDefaultWorkbook } from '../data/defaultWorkbook';
-import { toTimestamp, uid } from '../lib/dates';
+import { toISODate, toTimestamp, uid } from '../lib/dates';
 import { speak, stopSpeaking } from '../lib/speech';
 import { exportSheetCsv, exportSmsCsv, exportWorkbookXlsx, parseWorkbookFile } from '../lib/xlsxIO';
 import {
   DEFAULT_GROQ_MODEL,
   DEFAULT_SETTINGS,
   SMS_TAB,
+  type AttendanceHistory,
   type Settings,
   type SmsItem,
   type SyncRecord,
@@ -44,6 +45,8 @@ import {
   loadClassWorkbook,
   saveClassWorkbook,
   deleteClassWorkbook,
+  loadAttendanceHistory,
+  saveAttendanceHistory,
 } from './storage';
 
 export interface Banner {
@@ -134,6 +137,10 @@ export function useShikshaStore() {
   const [toast, setToast] = useState<Toast | null>(null);
   const [highlight, setHighlight] = useState<Highlight | null>(null);
   const [activeTab, setActiveTab] = useState<string>(() => workbook.sheets[0]?.name ?? SMS_TAB);
+  const [attendanceDate, setAttendanceDate] = useState<string>(() => toISODate(new Date()));
+  const [attendanceHistory, setAttendanceHistory] = useState<AttendanceHistory>(() =>
+    loadAttendanceHistory(activeClassLabel),
+  );
   const [browserOnline, setBrowserOnline] = useState<boolean>(() => navigator.onLine);
   const [syncing, setSyncing] = useState(false);
   const [storageOk, setStorageOk] = useState(true);
@@ -157,7 +164,35 @@ export function useShikshaStore() {
     setStorageOk(save(KEYS.workbook, workbook));
     // Also persist to per-class key
     if (workbook.classLabel) saveClassWorkbook(workbook.classLabel, workbook);
-  }, [workbook]);
+
+    // Sync current Attendance sheet snapshot into attendanceHistory for `attendanceDate`
+    const att = workbook.sheets.find((s) => s.name === 'Attendance');
+    if (att && att.rows.length > 0) {
+      const dayMap: Record<string, 'Present' | 'Absent' | ''> = {};
+      let hasAny = false;
+      for (const r of att.rows) {
+        const name = String(r.Student_Name ?? '').trim();
+        if (!name) continue;
+        const st = String(r.Status ?? '').trim();
+        if (/^(present|p)$/i.test(st)) {
+          dayMap[name] = 'Present';
+          hasAny = true;
+        } else if (/^(absent|a)$/i.test(st)) {
+          dayMap[name] = 'Absent';
+          hasAny = true;
+        } else {
+          dayMap[name] = '';
+        }
+      }
+      if (hasAny) {
+        setAttendanceHistory((prev) => {
+          const next = { ...prev, [attendanceDate]: dayMap };
+          saveAttendanceHistory(workbook.classLabel, next);
+          return next;
+        });
+      }
+    }
+  }, [workbook, attendanceDate]);
   useEffect(() => void save(KEYS.sms, smsQueue), [smsQueue]);
   useEffect(() => void save(KEYS.undo, undoStack), [undoStack]);
   useEffect(() => void save(KEYS.sync, syncLog), [syncLog]);
@@ -478,6 +513,7 @@ export function useShikshaStore() {
   const resetDemo = useCallback(() => {
     clearAll();
     replaceWorkbook(createDefaultWorkbook(''));
+    setAttendanceHistory({});
     setSmsQueue([]);
     setSyncLog([]);
     setSettings((s) => ({ ...DEFAULT_SETTINGS, groqKey: s.groqKey, groqModel: s.groqModel, muted: s.muted, micLang: s.micLang }));
@@ -537,6 +573,7 @@ export function useShikshaStore() {
     replaceWorkbook(wb);
     setActiveClassLabel(label);
     saveActiveClassLabel(label);
+    setAttendanceHistory({});
     showToast(`Created Class ${label}. Add students in the Manage panel.`, 'ok');
   }, [classList, replaceWorkbook, showToast]);
 
@@ -548,6 +585,7 @@ export function useShikshaStore() {
     replaceWorkbook(wb);
     setActiveClassLabel(label);
     saveActiveClassLabel(label);
+    setAttendanceHistory(loadAttendanceHistory(label));
     setSmsQueue([]);
     setUndoStack([]);
     setSyncLog([]);
@@ -666,6 +704,169 @@ export function useShikshaStore() {
     [showToast],
   );
 
+  const selectAttendanceDate = useCallback(
+    (date: string) => {
+      setAttendanceDate(date);
+      const snapshot = attendanceHistory[date];
+      setWorkbook((wb) => ({
+        ...wb,
+        sheets: wb.sheets.map((s) => {
+          if (s.name !== 'Attendance') return s;
+          return {
+            ...s,
+            rows: s.rows.map((r) => {
+              const name = String(r.Student_Name ?? '').trim();
+              const st = snapshot?.[name] ?? '';
+              return { ...r, Status: st };
+            }),
+          };
+        }),
+      }));
+      showToast(`Viewing Attendance for ${date}.`, 'info');
+    },
+    [attendanceHistory, showToast],
+  );
+
+  const syncMdmFromAttendance = useCallback(() => {
+    const att = workbook.sheets.find((s) => s.name === 'Attendance');
+    const presentCount = att
+      ? att.rows.filter((r) => /^(present|p)$/i.test(String(r.Status ?? '').trim())).length
+      : 0;
+
+    setWorkbook((wb) => ({
+      ...wb,
+      sheets: wb.sheets.map((s) => {
+        if (s.name !== 'MDM_Log') return s;
+        const existingIdx = s.rows.findIndex((r) => String(r.Date ?? '') === attendanceDate);
+        const newRow = {
+          Date: attendanceDate,
+          Class: wb.classLabel || '',
+          Total_Present: presentCount,
+          MDM_Count: presentCount,
+          Status: 'Submitted',
+        };
+        if (existingIdx >= 0) {
+          return { ...s, rows: s.rows.map((r, i) => (i === existingIdx ? newRow : r)) };
+        }
+        return { ...s, rows: [...s.rows, newRow] };
+      }),
+    }));
+    setActiveTab('MDM_Log');
+    showToast(`Synced MDM_Log for ${attendanceDate}: ${presentCount} meals.`, 'ok');
+  }, [workbook.sheets, attendanceDate, showToast]);
+
+  const markAllPresent = useCallback(() => {
+    const now = toTimestamp(new Date());
+    setWorkbook((wb) => ({
+      ...wb,
+      sheets: wb.sheets.map((s) =>
+        s.name === 'Attendance'
+          ? { ...s, rows: s.rows.map((r) => ({ ...r, Status: 'Present', Last_Updated: now })) }
+          : s,
+      ),
+    }));
+    showToast('All students marked Present.', 'ok');
+  }, [showToast]);
+
+  const toggleAttendanceStatus = useCallback(
+    (rowIndex: number, nextStatus: 'Present' | 'Absent') => {
+      const now = toTimestamp(new Date());
+      setWorkbook((wb) => ({
+        ...wb,
+        sheets: wb.sheets.map((s) =>
+          s.name === 'Attendance'
+            ? {
+                ...s,
+                rows: s.rows.map((r, idx) =>
+                  idx === rowIndex ? { ...r, Status: nextStatus, Last_Updated: now } : r,
+                ),
+              }
+            : s,
+        ),
+      }));
+      flash([`Attendance|${rowIndex}|Status`], 'commit');
+    },
+    [flash],
+  );
+
+  const addSheet = useCallback(
+    (rawName: string, columns: string[]) => {
+      const cleanName = rawName.trim().replace(/\s+/g, '_');
+      if (!cleanName) return;
+      if (workbook.sheets.some((s) => s.name.toLowerCase() === cleanName.toLowerCase())) {
+        showToast(`Tab "${cleanName}" already exists.`, 'warn');
+        return;
+      }
+      const cols = columns.length > 0 ? columns : ['Item', 'Notes'];
+      setWorkbook((wb) => ({
+        ...wb,
+        sheets: [...wb.sheets, { name: cleanName, columns: cols, rows: [] }],
+      }));
+      setActiveTab(cleanName);
+      showToast(`Added tab "${cleanName}".`, 'ok');
+    },
+    [workbook.sheets, showToast],
+  );
+
+  const deleteSheet = useCallback(
+    (sheetName: string) => {
+      if (workbook.sheets.length <= 1) {
+        showToast('Cannot delete the last remaining tab.', 'warn');
+        return;
+      }
+      setWorkbook((wb) => {
+        const remaining = wb.sheets.filter((s) => s.name !== sheetName);
+        if (activeTab === sheetName && remaining[0]) setActiveTab(remaining[0].name);
+        return { ...wb, sheets: remaining };
+      });
+      showToast(`Deleted tab "${sheetName}".`, 'info');
+    },
+    [workbook.sheets.length, activeTab, showToast],
+  );
+
+  const addColumnToSheet = useCallback(
+    (sheetName: string, rawCol: string) => {
+      const col = rawCol.trim().replace(/\s+/g, '_');
+      if (!col) return;
+      setWorkbook((wb) => ({
+        ...wb,
+        sheets: wb.sheets.map((s) => {
+          if (s.name !== sheetName) return s;
+          if (s.columns.some((c) => c.toLowerCase() === col.toLowerCase())) return s;
+          return {
+            ...s,
+            columns: [...s.columns, col],
+            rows: s.rows.map((r) => ({ ...r, [col]: null })),
+          };
+        }),
+      }));
+      showToast(`Added column "${col}" to ${sheetName}.`, 'ok');
+    },
+    [showToast],
+  );
+
+  const removeColumnFromSheet = useCallback(
+    (sheetName: string, col: string) => {
+      setWorkbook((wb) => ({
+        ...wb,
+        sheets: wb.sheets.map((s) => {
+          if (s.name !== sheetName || s.columns.length <= 1) return s;
+          return {
+            ...s,
+            columns: s.columns.filter((c) => c !== col),
+            rows: s.rows.map((r) => {
+              const copy = { ...r };
+              delete copy[col];
+              return copy;
+            }),
+          };
+        }),
+      }));
+      showToast(`Removed column "${col}" from ${sheetName}.`, 'info');
+    },
+    [showToast],
+  );
+
   const updateMarksSchema = useCallback(
     (subjects: string[], maxMarks: number) => {
       setWorkbook((wb) => ({
@@ -693,6 +894,20 @@ export function useShikshaStore() {
   );
 
   // ── SMS queue ──
+  const addManualSms = useCallback(
+    (item: Omit<SmsItem, 'id' | 'commitId' | 'status' | 'createdAt'>) => {
+      const next: SmsItem = {
+        ...item,
+        id: uid('sms'),
+        commitId: uid('manual'),
+        status: 'Queued',
+        createdAt: toTimestamp(new Date()),
+      };
+      setSmsQueue((q) => [next, ...q]);
+      showToast(`SMS queued for ${item.studentName}.`, 'ok');
+    },
+    [showToast],
+  );
   const markSmsSent = useCallback((id: string) => {
     setSmsQueue((q) => q.map((m) => (m.id === id ? { ...m, status: 'Sent' } : m)));
   }, []);
@@ -705,6 +920,8 @@ export function useShikshaStore() {
     workbook,
     classList,
     activeClassLabel,
+    attendanceDate,
+    attendanceHistory,
     smsQueue,
     undoStack,
     syncLog,
@@ -739,6 +956,7 @@ export function useShikshaStore() {
     resetDemo,
     exportXlsx,
     exportCsv,
+    addManualSms,
     markSmsSent,
     deleteSms,
     createClass,
@@ -748,6 +966,14 @@ export function useShikshaStore() {
     updateCell,
     addSheetRow,
     deleteSheetRow,
+    markAllPresent,
+    selectAttendanceDate,
+    syncMdmFromAttendance,
+    toggleAttendanceStatus,
+    addSheet,
+    deleteSheet,
+    addColumnToSheet,
+    removeColumnFromSheet,
     updateMarksSchema,
   };
 }

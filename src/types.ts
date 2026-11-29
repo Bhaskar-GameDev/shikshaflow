@@ -89,6 +89,10 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 export const SMS_TAB = 'SMS Queue';
+export const REPORTS_TAB = 'Reports';
+
+/** Map of ISO date (YYYY-MM-DD) -> student name -> status. */
+export type AttendanceHistory = Record<string, Record<string, 'Present' | 'Absent' | ''>>;
 
 export function cellKey(sheet: string, rowIndex: number, column: string): string {
   return `${sheet}|${rowIndex}|${column}`;

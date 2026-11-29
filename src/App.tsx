@@ -15,7 +15,7 @@ export default function App() {
   const store = useShikshaStore();
   const [mobileTab, setMobileTab] = useState<MobileTab>('voice');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [manageOpen, setManageOpen] = useState(false);
+  const [manageTab, setManageTab] = useState<'students' | 'classes' | null>(null);
   const [pendingUpload, setPendingUpload] = useState<Workbook | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -24,6 +24,24 @@ export default function App() {
   useEffect(() => {
     if (pulse) setMobileTab('sheet');
   }, [pulse]);
+
+  // Global keyboard shortcuts: Ctrl/Cmd+M opens Manage, Ctrl/Cmd+Z (outside text inputs) undoes last commit.
+  const { undoLast } = store;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        setManageTab((t) => (t ? null : 'students'));
+      } else if (e.key.toLowerCase() === 'z' && !e.shiftKey && tag !== 'INPUT' && tag !== 'TEXTAREA') {
+        e.preventDefault();
+        undoLast();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [undoLast]);
 
   const { readWorkbookFile } = store;
   const handleUpload = useCallback(
@@ -35,7 +53,7 @@ export default function App() {
   );
 
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
-  const closeManage = useCallback(() => setManageOpen(false), []);
+  const closeManage = useCallback(() => setManageTab(null), []);
   const cancelUpload = useCallback(() => setPendingUpload(null), []);
   const cancelReset = useCallback(() => setConfirmReset(false), []);
   const requestReset = useCallback(() => setConfirmReset(true), []);
@@ -54,7 +72,7 @@ export default function App() {
         onUpload={(file) => void handleUpload(file)}
         onExport={store.exportXlsx}
         onOpenSettings={() => setSettingsOpen(true)}
-        onOpenManage={() => setManageOpen(true)}
+        onOpenManage={(tab = 'students') => setManageTab(tab)}
       />
 
       <main className="min-h-0 flex-1 lg:grid lg:grid-cols-[42%_58%]">
@@ -62,7 +80,7 @@ export default function App() {
           aria-label="Voice Hub"
           className={`${mobileTab === 'voice' ? 'block' : 'hidden'} scrollbar-thin h-full overflow-y-auto lg:block lg:border-r lg:border-slate-200`}
         >
-          <VoiceHub store={store} onOpenManage={() => setManageOpen(true)} />
+          <VoiceHub store={store} onOpenManage={() => setManageTab('students')} />
         </section>
         <section aria-label="Live Sheet" className={`${mobileTab === 'sheet' ? 'block' : 'hidden'} h-full min-h-0 lg:block`}>
           <SheetViewer store={store} onRequestReset={requestReset} />
@@ -85,7 +103,8 @@ export default function App() {
       <SettingsModal open={settingsOpen} settings={store.settings} onSave={store.updateSettings} onClose={closeSettings} />
 
       <ManageModal
-        open={manageOpen}
+        open={manageTab !== null}
+        initialTab={manageTab ?? 'students'}
         store={store}
         classList={store.classList}
         activeClassLabel={store.activeClassLabel}
