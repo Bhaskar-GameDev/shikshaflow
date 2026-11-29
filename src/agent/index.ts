@@ -5,6 +5,7 @@ export { buildPlan, applyFix, buildRoster } from './planner';
 export type { PlanOptions } from './planner';
 export { applyPlan, applyUndo } from './commit';
 export { parseLocal, detectCommand, detectLanguage } from './localParser';
+export { resolveSpokenReply } from './voiceReply';
 export { parseWithGroq, coerceIntent, INTENT_JSON_SCHEMA } from './groqParser';
 export { inspectWorkbook, detectClassLabel, ROLE_LABEL } from './schema';
 export type { SheetRole, SheetSchema, WorkbookSchema } from './schema';
