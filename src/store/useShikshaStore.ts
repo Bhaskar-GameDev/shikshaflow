@@ -6,6 +6,7 @@ import {
   applyUndo,
   buildPlan,
   describePlan,
+  resolveSpokenReply,
   runPipeline,
   type Plan,
   type PlanFix,
@@ -457,6 +458,21 @@ export function useShikshaStore() {
   const applyPlanFix = useCallback((fix: PlanFix) => {
     setStaged((s) => (s ? applyFix(s, fix) : s));
   }, []);
+
+  /**
+   * Hands-free answer to the card's open question ("pehla wala", "Ravi Kumar", "skip").
+   * Returns false when the text is not an answer, so the caller can treat it as a new command.
+   */
+  const answerByVoice = (text: string): boolean => {
+    if (!staged || !plan) return false;
+    const fix = resolveSpokenReply(text, plan);
+    if (!fix) return false;
+    const next = applyFix(staged, fix);
+    setStaged(next);
+    const after = buildPlan(next, workbook, { now: stagedAt, smsLang: settings.smsLang });
+    say(after.spokenSummary);
+    return true;
+  };
 
   const updateSmsEdit = useCallback((key: string, edit: SmsEdit) => {
     setStaged((s) => {
@@ -986,6 +1002,7 @@ export function useShikshaStore() {
     discardStaged,
     undoLast,
     applyPlanFix,
+    answerByVoice,
     updateSmsEdit,
     updateSettings,
     setActiveTab,
