@@ -283,8 +283,26 @@ export function buildPlan(
         if (r.note) rowNotes.set(r.entry.rowIndex, r.note);
       }
     }
-    // A complete roll call ("2 absent + 10 present = 12") resets everyone else to Present.
+    // First roll call of the day (nobody marked yet): naming the absentees means everyone else is
+    // present. Students still waiting on a "Which Ravi?" answer are left alone until it is given.
     const named = namedAbsent.length + pendingAbsent;
+    const freshDay = rosterSize > 0 && attRoster.every((e) => before.get(e.rowIndex) === '?');
+    if (isAdmin && freshDay && !intent.allPresent && named > 0) {
+      const waiting = new Set(
+        ambiguities.filter((a) => a.contexts.includes('Attendance → Absent')).flatMap((a) => a.candidates.map((c) => c.key)),
+      );
+      let filled = 0;
+      for (const e of attRoster) {
+        if (presence.get(e.rowIndex) === '?' && !waiting.has(e.key)) {
+          presence.set(e.rowIndex, 'P');
+          filled++;
+        }
+      }
+      if (filled > 0) {
+        info('fresh-day', `First roll call today: ${filled} other student${filled === 1 ? '' : 's'} marked present`, 'Only the students you named are marked absent.');
+      }
+    }
+    // A complete roll call ("2 absent + 10 present = 12") resets everyone else to Present.
     if (isAdmin && intent.presentCount !== null && rosterSize > 0 && intent.presentCount + named === rosterSize) {
       const namedRows = new Set(namedAbsent.map((e) => e.rowIndex));
       for (const e of attRoster) if (!namedRows.has(e.rowIndex)) presence.set(e.rowIndex, 'P');
