@@ -64,6 +64,14 @@ export function useVoice(opts: {
   const [wisprError, setWisprError] = useState<string | null>(null);
   const [lastMeta, setLastMeta] = useState<HeardMeta | null>(null);
   const startedAt = useRef(0);
+  /**
+   * Cloud engines that failed with a rejected key or no connection, keyed by engine + key, so a
+   * new key is tried again. A failed engine is skipped and the mic falls back to the next one
+   * (in the end the phone's own speech), instead of failing on every tap.
+   */
+  const [failed, setFailed] = useState<Record<string, true>>({});
+  const failKey = (engine: string, k: string): string => `${engine}:${k}`;
+  const isHardFailure = (msg: string): boolean => /rejected|401|403|Could not reach|unreachable|socket|connect/i.test(msg);
 
   const emit = (text: string, meta: HeardMeta): void => {
     setLastMeta(meta);
@@ -86,8 +94,16 @@ export function useVoice(opts: {
         if (!r.text) throw new Error('No speech heard. Tap the mic and try again.');
         emit(r.text, { engine: 'groq', latencyMs: performance.now() - sentAt, path: null, confidence: r.confidence > 0 ? r.confidence : null, audioMs, fallbackFrom });
       };
+      const dead: string[] = [];
       const run = async (): Promise<void> => {
-        if (engineRef.current !== 'sarvam') return viaGroq(null);
+        if (engineRef.current !== 'sarvam') {
+          try {
+            return await viaGroq(null);
+          } catch (err) {
+            if (isHardFailure(err instanceof Error ? err.message : '')) dead.push(failKey('groq', groqKey));
+            throw err;
+          }
+        }
         const sentAt = performance.now();
         try {
           const r = await transcribeWithSarvam({ audio, apiKey: sarvamKey, micLang: opts.micLang });
@@ -95,20 +111,40 @@ export function useVoice(opts: {
           emit(r.text, { engine: 'sarvam', latencyMs: performance.now() - sentAt, path: null, confidence: null, audioMs });
         } catch (err) {
           const why = err instanceof Error ? err.message : 'Sarvam failed';
+          if (isHardFailure(why)) dead.push(failKey('sarvam', sarvamKey));
           // Same recording, second engine: the teacher doesn't have to repeat themselves.
-          if (groqKey && !/No speech heard/.test(why)) return viaGroq(why);
+          if (groqKey && !failed[failKey('groq', groqKey)] && !/No speech heard/.test(why)) {
+            try {
+              return await viaGroq(why);
+            } catch (e2) {
+              if (isHardFailure(e2 instanceof Error ? e2.message : '')) dead.push(failKey('groq', groqKey));
+              throw e2;
+            }
+          }
           throw err;
         }
       };
       run()
-        .catch((err: unknown) => setWisprError(err instanceof Error ? err.message : 'Transcription failed'))
+        .catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : 'Transcription failed';
+          if (dead.length > 0) {
+            setFailed((f) => ({ ...f, ...Object.fromEntries(dead.map((d) => [d, true as const])) }));
+            setWisprError(`${msg} Switched to the next voice option - tap the mic again.`);
+          } else setWisprError(msg);
+        })
         .finally(() => setTranscribing(false));
       return;
     }
     const audio = toWisprWavBase64(rec.chunks, rec.sampleRate);
     transcribeWithWispr(key, audio)
       .then((r) => emit(r.text, { engine: 'wispr', latencyMs: r.latencyMs, path: r.path, confidence: null, audioMs }))
-      .catch((err: unknown) => setWisprError(err instanceof Error ? err.message : 'Wispr Flow failed'))
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : 'Wispr Flow failed';
+        if (isHardFailure(msg)) {
+          setFailed((f) => ({ ...f, [failKey('wispr', key)]: true }));
+          setWisprError(`${msg} Switched to the next voice option - tap the mic again.`);
+        } else setWisprError(msg);
+      })
       .finally(() => setTranscribing(false));
   });
 
@@ -117,11 +153,12 @@ export function useVoice(opts: {
   });
 
   const cloud = opts.online !== false;
-  const engine: VoiceEngine = key
+  const usable = (e: string, k: string): boolean => k !== '' && !failed[failKey(e, k)];
+  const engine: VoiceEngine = usable('wispr', key)
     ? 'wispr'
-    : sarvamKey && cloud
+    : usable('sarvam', sarvamKey) && cloud
       ? 'sarvam'
-      : groqKey && cloud
+      : usable('groq', groqKey) && cloud
         ? 'groq'
         : browser.supported
           ? 'browser'
@@ -148,7 +185,8 @@ export function useVoice(opts: {
     phase,
     level: recorded ? recorder.level : browser.listening ? 0.5 : 0,
     interim: engine === 'browser' ? browser.interim : '',
-    error: recorded ? (recorder.error ?? wisprError) : browser.error,
+    // After a fallback to the phone's speech, keep showing why (until the next tap clears it).
+    error: recorded ? (recorder.error ?? wisprError) : (browser.error ?? wisprError),
     lastMeta,
     toggle,
   };
