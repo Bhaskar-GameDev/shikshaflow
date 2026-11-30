@@ -34,8 +34,39 @@ export interface CommitResult {
   changedKeys: string[];
 }
 
+/** Applies column / tab changes in place on already-cloned sheets. */
+function applyStructural(sheets: SheetData[], plan: Plan): void {
+  for (const c of plan.structural ?? []) {
+    if (c.op === 'addSheet') {
+      if (!sheets.some((s) => s.name === c.sheet)) sheets.push({ name: c.sheet, columns: [...c.columns], rows: [] });
+      continue;
+    }
+    const sheet = sheets.find((s) => s.name === c.sheet);
+    if (!sheet) continue;
+    if (c.op === 'addColumn' && !sheet.columns.includes(c.column)) {
+      sheet.columns = [...sheet.columns, c.column];
+      for (const r of sheet.rows) r[c.column] = null;
+    } else if (c.op === 'removeColumn' && sheet.columns.includes(c.column)) {
+      sheet.columns = sheet.columns.filter((col) => col !== c.column);
+      for (const r of sheet.rows) delete r[c.column];
+    } else if (c.op === 'renameColumn' && sheet.columns.includes(c.column) && !sheet.columns.includes(c.newName)) {
+      sheet.columns = sheet.columns.map((col) => (col === c.column ? c.newName : col));
+      for (const r of sheet.rows) {
+        r[c.newName] = r[c.column] ?? null;
+        delete r[c.column];
+      }
+    }
+  }
+}
+
 export function applyPlan(workbook: Workbook, plan: Plan, commitId: string, now: Date): CommitResult {
   const affected = new Set(plan.mutations.map((m) => m.sheet));
+  for (const c of plan.structural ?? []) affected.add(c.sheet);
+  // Exact copies of every tab a column / tab change touches, so undo can put them back.
+  const snapshots = [...new Set((plan.structural ?? []).map((c) => c.sheet))].map((name) => {
+    const s = workbook.sheets.find((x) => x.name === name);
+    return { name, sheet: s ? { ...s, columns: [...s.columns], rows: s.rows.map((r) => ({ ...r })) } : null };
+  });
   if (plan.studentRemovals) {
     for (const rem of plan.studentRemovals) {
       if (rem.attendanceSheet) affected.add(rem.attendanceSheet);
@@ -44,6 +75,7 @@ export function applyPlan(workbook: Workbook, plan: Plan, commitId: string, now:
   }
 
   const sheets = cloneSheets(workbook, affected);
+  applyStructural(sheets, plan);
   const cells: CellChange[] = [];
   const appended = new Map<string, number>();
   const changedKeys: string[] = [];
@@ -94,6 +126,7 @@ export function applyPlan(workbook: Workbook, plan: Plan, commitId: string, now:
       cells,
       appended: [...appended.entries()].map(([sheet, count]) => ({ sheet, count })),
       removedRows: removedRows.length > 0 ? removedRows : undefined,
+      sheetSnapshots: snapshots.length > 0 ? snapshots : undefined,
       smsIds: [],
     },
     changedKeys,
@@ -134,13 +167,20 @@ export function applyUndo(workbook: Workbook, record: UndoRecord): UndoResult {
     const sheet = sheets.find((s) => s.name === a.sheet);
     if (sheet) sheet.rows.splice(Math.max(0, sheet.rows.length - a.count), a.count);
   }
+  // Column / tab changes: put each touched tab back exactly as it was (or remove a tab the commit added).
+  let finalSheets = sheets;
+  for (const snap of record.sheetSnapshots ?? []) {
+    finalSheets = snap.sheet
+      ? finalSheets.map((s) => (s.name === snap.name ? { ...snap.sheet!, columns: [...snap.sheet!.columns], rows: snap.sheet!.rows.map((r) => ({ ...r })) } : s))
+      : finalSheets.filter((s) => s.name !== snap.name);
+  }
 
   const changedKeys = record.cells
     .filter((c) => {
-      const sheet = sheets.find((s) => s.name === c.sheet);
+      const sheet = finalSheets.find((s) => s.name === c.sheet);
       return !!sheet && c.rowIndex < sheet.rows.length;
     })
     .map((c) => cellKey(c.sheet, c.rowIndex, c.column));
 
-  return { workbook: { ...workbook, sheets }, changedKeys };
+  return { workbook: { ...workbook, sheets: finalSheets }, changedKeys };
 }

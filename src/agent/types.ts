@@ -49,6 +49,25 @@ export interface StudentRemoval {
 }
 
 /**
+ * A general change to the register that the AI brain can ask for ("add a Fees column",
+ * "Ravi ka fees 500"). Tab, column and row names are as spoken; the planner matches them
+ * to the workbook and refuses anything unsafe.
+ */
+export type RegisterEdit =
+  | { op: 'addColumn'; sheet: string; column: string }
+  | { op: 'removeColumn'; sheet: string; column: string }
+  | { op: 'renameColumn'; sheet: string; column: string; newName: string }
+  | { op: 'addSheet'; sheet: string; columns: string[] }
+  | { op: 'setCell'; sheet: string; row: string; column: string; value: string | number | null };
+
+/** A register edit after matching: real tab / column names, ready to apply. */
+export type StructuralChange =
+  | { op: 'addColumn'; sheet: string; column: string; label: string }
+  | { op: 'removeColumn'; sheet: string; column: string; label: string }
+  | { op: 'renameColumn'; sheet: string; column: string; newName: string; label: string }
+  | { op: 'addSheet'; sheet: string; columns: string[]; label: string };
+
+/**
  * The structured meaning of one spoken command. Both parsers (local and Groq)
  * produce exactly this shape; everything downstream is deterministic.
  */
@@ -68,6 +87,8 @@ export interface ParsedIntent {
   addStudents?: StudentAddIntent[];
   removeStudents?: StudentRemoveIntent[];
   updateStudents?: StudentUpdateIntent[];
+  /** General register edits (AI brain only). */
+  edits?: RegisterEdit[];
   unparsed: string[];
 }
 
@@ -88,6 +109,7 @@ export function emptyIntent(language: Lang = 'en'): ParsedIntent {
     addStudents: [],
     removeStudents: [],
     updateStudents: [],
+    edits: [],
     unparsed: [],
   };
 }
@@ -106,7 +128,8 @@ export function isEmptyIntent(i: ParsedIntent): boolean {
     !i.smsAllAbsent &&
     (!i.addStudents || i.addStudents.length === 0) &&
     (!i.removeStudents || i.removeStudents.length === 0) &&
-    (!i.updateStudents || i.updateStudents.length === 0)
+    (!i.updateStudents || i.updateStudents.length === 0) &&
+    (!i.edits || i.edits.length === 0)
   );
 }
 
@@ -196,6 +219,8 @@ export interface StagedState {
 
 export interface Plan {
   mutations: Mutation[];
+  /** Column / tab changes, applied before the cell mutations. */
+  structural?: StructuralChange[];
   studentRemovals?: StudentRemoval[];
   ambiguities: Ambiguity[];
   warnings: PlanWarning[];
