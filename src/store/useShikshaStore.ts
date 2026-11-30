@@ -369,10 +369,10 @@ export function useShikshaStore() {
   // ── Settings ──
   const updateSettings = useCallback((patch: Partial<Settings>) => {
     if (patch.muted) stopSpeaking();
-    const keyChanges = (['wisprKey', 'groqKey'] as const).filter((k) => k in patch && patch[k] !== settingsRef.current[k]);
+    const keyChanges = (['wisprKey', 'sarvamKey', 'groqKey'] as const).filter((k) => k in patch && patch[k] !== settingsRef.current[k]);
     if (keyChanges.length > 0) {
       logEvent('settings', 'Changed API keys', {
-        details: keyChanges.map((k) => ({ text: `${k === 'wisprKey' ? 'Wispr Flow' : 'Groq'} key ${patch[k] ? 'set' : 'removed'}` })),
+        details: keyChanges.map((k) => ({ text: `${k === 'wisprKey' ? 'Wispr Flow' : k === 'sarvamKey' ? 'Sarvam' : 'Groq'} key ${patch[k] ? 'set' : 'removed'}` })),
       });
     }
     setSettings((s) => ({ ...s, ...patch }));

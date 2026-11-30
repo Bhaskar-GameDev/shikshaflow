@@ -6,7 +6,7 @@ import { useNoiseMeter } from '../hooks/useNoiseMeter';
 import { shortTime, toDisplayDate, toISODate } from '../lib/dates';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { useVoice, type HeardMeta } from '../voice/useVoice';
-import { effectiveGroqKey } from '../types';
+import { effectiveGroqKey, effectiveSarvamKey } from '../types';
 import { ClassPlanCard } from './ClassPlanCard';
 import { DiffCard } from './DiffCard';
 import { ReadingCheck, type ReadingPreset } from './ReadingCheck';
@@ -99,6 +99,7 @@ export function VoiceHub({
 
   const voice = useVoice({
     wisprKey: settings.wisprKey,
+    sarvamKey: effectiveSarvamKey(settings),
     groqKey: effectiveGroqKey(settings),
     online: store.online,
     micLang: settings.micLang,
@@ -170,9 +171,13 @@ export function VoiceHub({
       const secs = m.latencyMs !== null ? ` · ${(m.latencyMs / 1000).toFixed(2)}s` : '';
       return `Transcribed by Wispr Flow${secs}${m.path === 'rest' ? ' · REST' : ''}`;
     }
+    if (m.engine === 'sarvam') {
+      const secs = m.latencyMs !== null ? ` · ${(m.latencyMs / 1000).toFixed(2)}s` : '';
+      return `Transcribed by Sarvam AI${secs}`;
+    }
     if (m.engine === 'groq') {
       const secs = m.latencyMs !== null ? ` · ${(m.latencyMs / 1000).toFixed(2)}s` : '';
-      return `Transcribed by Groq Whisper${secs}`;
+      return `Transcribed by Groq Whisper${secs}${m.fallbackFrom ? ' · Sarvam failed, used backup' : ''}`;
     }
     return 'Browser speech (mock mode)';
   })();
@@ -253,18 +258,26 @@ export function VoiceHub({
         <div className="mb-3 flex w-full items-center justify-between gap-2">
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${
-              voice.engine === 'wispr' || voice.engine === 'groq' ? 'bg-confirm-soft text-confirm-dark' : 'bg-warn-soft text-amber-900'
+              voice.engine === 'browser' || voice.engine === 'none' ? 'bg-warn-soft text-amber-900' : 'bg-confirm-soft text-confirm-dark'
             }`}
             title={
               voice.engine === 'wispr'
                 ? 'Speech is transcribed by the Wispr Flow API'
-                : voice.engine === 'groq'
-                  ? 'Speech is transcribed by Groq Whisper'
-                  : 'No Wispr Flow or Groq key yet - the mic uses browser speech'
+                : voice.engine === 'sarvam'
+                  ? 'Speech is transcribed by Sarvam AI (Groq Whisper is the backup)'
+                  : voice.engine === 'groq'
+                    ? 'Speech is transcribed by Groq Whisper'
+                    : 'No speech-to-text key (or offline) - the mic uses browser speech'
             }
           >
             <Sparkles size={13} aria-hidden />
-            {voice.engine === 'wispr' ? 'Wispr Flow API' : voice.engine === 'groq' ? 'Groq Whisper' : 'Mock mode · add Wispr key'}
+            {voice.engine === 'wispr'
+              ? 'Wispr Flow API'
+              : voice.engine === 'sarvam'
+                ? 'Sarvam AI'
+                : voice.engine === 'groq'
+                  ? 'Groq Whisper'
+                  : 'Browser speech · add Sarvam key'}
           </span>
           <button
             type="button"
