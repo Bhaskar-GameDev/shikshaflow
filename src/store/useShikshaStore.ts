@@ -431,7 +431,7 @@ export function useShikshaStore() {
     }
     const removals = plan.studentRemovals ?? [];
     const extrasChange = extraPlans.some((e) => e.plan.mutations.length + e.plan.smsDrafts.length + (e.plan.studentRemovals?.length ?? 0) > 0);
-    if (plan.mutations.length === 0 && plan.smsDrafts.length === 0 && removals.length === 0 && !extrasChange) {
+    if (plan.mutations.length === 0 && !plan.structural?.length && plan.smsDrafts.length === 0 && removals.length === 0 && !extrasChange) {
       discardStaged(false);
       return;
     }
@@ -493,6 +493,7 @@ export function useShikshaStore() {
       const roles = inspectWorkbook(workbook);
       const details: AuditDetail[] = [
         { text: `Said: “${staged.transcript}”` },
+        ...(plan.structural ?? []).map((c) => ({ text: c.label })),
         ...describePlanForAudit(plan, roles.attendance?.name ?? null, roles.attendance?.cols.status ?? null),
       ];
       logEvent('commit', plan.headline, { classLabel: workbook.classLabel, details });
@@ -522,7 +523,7 @@ export function useShikshaStore() {
     setStaged(null);
     setBanner(null);
     flash(result.changedKeys, 'commit');
-    setActiveTab(plan.mutations[0]?.sheet ?? removals[0]?.attendanceSheet ?? SMS_TAB);
+    setActiveTab(plan.structural?.[0]?.sheet ?? plan.mutations[0]?.sheet ?? removals[0]?.attendanceSheet ?? SMS_TAB);
 
     const cells = plan.mutations.length + extraCells;
     const what = [
@@ -664,6 +665,7 @@ export function useShikshaStore() {
       setPipelineTrace(result.trace);
       if (
         preview.mutations.length === 0 &&
+        !preview.structural?.length &&
         preview.smsDrafts.length === 0 &&
         !preview.studentRemovals?.length &&
         preview.blockers === 0 &&
