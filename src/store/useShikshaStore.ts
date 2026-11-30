@@ -24,7 +24,8 @@ import { DEMO_CLASSES, buildDemoHistory, buildDemoReading, buildDemoWorkbook } f
 import type { ReadingCheck } from '../lib/reading';
 import { estimateSavedSeconds } from '../lib/timeSaved';
 import { describePlanForAudit, logEvent, type AuditDetail } from '../lib/audit';
-import { normalizeDateCell, toISODate, toTimestamp, uid } from '../lib/dates';
+import { normalizeDateCell, toDisplayDate, toISODate, toTimestamp, uid } from '../lib/dates';
+import { atDate, hydrateDay, recordDay } from '../lib/dayAttendance';
 import { phrase, spokenPlan, type Spoken } from '../lib/phrases';
 import { speak, stopSpeaking } from '../lib/speech';
 import { exportSheetCsv, exportSmsCsv, exportWorkbookXlsx, parseWorkbookFile } from '../lib/xlsxIO';
@@ -126,24 +127,15 @@ function rowName(row: Record<string, unknown> | undefined, index: number): strin
   return first !== undefined ? `Row ${index + 1} (${String(first)})` : `Row ${index + 1}`;
 }
 
-/** Saves today's attendance snapshot for a class that isn't on screen (multi-grade commits and undos). */
-function recordTodayFor(label: string, wb: Workbook): void {
-  const att = wb.sheets.find((s) => s.name === 'Attendance');
-  if (!att) return;
-  const day: Record<string, 'Present' | 'Absent' | ''> = {};
-  let any = false;
-  for (const r of att.rows) {
-    const name = String(r.Student_Name ?? '').trim();
-    if (!name) continue;
-    const st = String(r.Status ?? '').trim();
-    day[name] = /^(present|p)$/i.test(st) ? 'Present' : /^(absent|a)$/i.test(st) ? 'Absent' : '';
-    if (day[name]) any = true;
-  }
-  const history = loadAttendanceHistory(label);
-  const today = toISODate(new Date());
-  if (any) history[today] = day;
-  else delete history[today];
-  saveAttendanceHistory(label, history);
+/** Saves a class's attendance marks under `date` - used for classes that aren't on screen (multi-grade). */
+function recordDayFor(label: string, wb: Workbook, date: string): void {
+  saveAttendanceHistory(label, recordDay(loadAttendanceHistory(label), wb, date));
+}
+
+/** A class's register showing `date` from its dated history (blank if that day has no roll call yet). */
+function loadClassForDay(label: string, date: string): Workbook | null {
+  const wb = loadClassWorkbook(label);
+  return wb ? hydrateDay(wb, loadAttendanceHistory(label), date) : null;
 }
 
 /** Writes the ready-made demo classes (6A, 3B) to storage and makes 6A active. */
@@ -194,7 +186,8 @@ export function useShikshaStore() {
   const [workbook, setWorkbook] = useState<Workbook>(() => {
     // Try to load the active class workbook
     if (activeClassLabel) {
-      const cw = loadClassWorkbook(activeClassLabel);
+      // Open on today's roll call: yesterday's marks must never show (or be saved) as today's.
+      const cw = loadClassForDay(activeClassLabel, toISODate(new Date()));
       if (cw) return cw;
     }
     // Fallback: legacy single workbook key
@@ -290,31 +283,14 @@ export function useShikshaStore() {
     // Also persist to per-class key
     if (workbook.classLabel) saveClassWorkbook(workbook.classLabel, workbook);
 
-    // Sync current Attendance sheet snapshot into attendanceHistory for `attendanceDate`
-    const att = workbook.sheets.find((s) => s.name === 'Attendance');
-    if (att && att.rows.length > 0) {
-      const dayMap: Record<string, 'Present' | 'Absent' | ''> = {};
-      let hasAny = false;
-      for (const r of att.rows) {
-        const name = String(r.Student_Name ?? '').trim();
-        if (!name) continue;
-        const st = String(r.Status ?? '').trim();
-        if (/^(present|p)$/i.test(st)) {
-          dayMap[name] = 'Present';
-          hasAny = true;
-        } else if (/^(absent|a)$/i.test(st)) {
-          dayMap[name] = 'Absent';
-          hasAny = true;
-        } else {
-          dayMap[name] = '';
-        }
-      }
-      if (hasAny) {
-        setAttendanceHistory((prev) => {
-          const next = { ...prev, [attendanceDate]: dayMap };
-          saveAttendanceHistory(workbook.classLabel, next);
-          return next;
-        });
+    // The register's status column is the view of `attendanceDate`; keep that day's history in step.
+    // Read the stored history for THIS workbook's class so another class's days can never leak in.
+    if (workbook.classLabel) {
+      const stored = loadAttendanceHistory(workbook.classLabel);
+      const next = recordDay(stored, workbook, attendanceDate);
+      if (JSON.stringify(next[attendanceDate] ?? null) !== JSON.stringify(stored[attendanceDate] ?? null)) {
+        saveAttendanceHistory(workbook.classLabel, next);
+        setAttendanceHistory(next);
       }
     }
   }, [workbook, attendanceDate]);
@@ -446,11 +422,11 @@ export function useShikshaStore() {
     let extraSeconds = 0;
     let extraCells = 0;
     for (const e of extraPlans) {
-      const base = loadClassWorkbook(e.label) ?? extraStages.find((x) => x.label === e.label)!.workbook;
+      const base = loadClassForDay(e.label, attendanceDate) ?? extraStages.find((x) => x.label === e.label)!.workbook;
       const res = applyPlan(base, e.plan, commitId, now);
       saveClassWorkbook(e.label, res.workbook);
-      recordTodayFor(e.label, res.workbook);
-      otherClasses.push({ label: e.label, undo: res.undo });
+      recordDayFor(e.label, res.workbook, attendanceDate);
+      otherClasses.push({ label: e.label, undo: { ...res.undo, date: attendanceDate } });
       extraDrafts.push(...e.plan.smsDrafts);
       extraCells += e.plan.mutations.length;
       const r = inspectWorkbook(base);
@@ -474,6 +450,7 @@ export function useShikshaStore() {
     addSaved(savedSeconds);
     const undo: UndoRecord = {
       ...result.undo,
+      date: attendanceDate,
       smsIds: sms.map((m) => m.id),
       savedSeconds,
       otherClasses: otherClasses.length > 0 ? otherClasses : undefined,
@@ -543,14 +520,21 @@ export function useShikshaStore() {
       showToast('Nothing to undo.', 'info');
       return;
     }
+    // Undo replays cell changes on the register; on another day's register it would overwrite that day.
+    if (record.date && record.date !== attendanceDate) {
+      const [y, m, d] = record.date.split('-').map(Number);
+      showToast(`That change was saved to ${toDisplayDate(new Date(y, m - 1, d))}. Open that date to undo it.`, 'warn');
+      return;
+    }
     const result = applyUndo(workbook, record);
     setWorkbook(result.workbook);
     for (const other of record.otherClasses ?? []) {
-      const wb = loadClassWorkbook(other.label);
+      const day = other.undo.date ?? attendanceDate;
+      const wb = loadClassForDay(other.label, day);
       if (!wb) continue;
       const reverted = applyUndo(wb, other.undo).workbook;
       saveClassWorkbook(other.label, reverted);
-      recordTodayFor(other.label, reverted);
+      recordDayFor(other.label, reverted, day);
     }
     if (record.savedSeconds) addSaved(-record.savedSeconds);
     setUndoStack((s) => s.slice(0, -1));
@@ -650,7 +634,8 @@ export function useShikshaStore() {
         resolutions: {},
         smsEdits: {},
       };
-      const at = new Date();
+      // Voice follows the date on screen: a back-filled day gets its own MDM / diary rows.
+      const at = atDate(attendanceDate);
       const preview = buildPlan(next, workbook, { now: at, smsLang: settings.smsLang });
       setPipelineTrace(result.trace);
       if (
@@ -680,7 +665,7 @@ export function useShikshaStore() {
   const stageMultiClass = async (segments: { label: string; text: string }[], opts: RunOptions): Promise<void> => {
     const staged: { label: string; staged: StagedState; workbook: Workbook }[] = [];
     for (const seg of segments) {
-      const wb = seg.label === activeClassLabel ? workbook : loadClassWorkbook(seg.label);
+      const wb = seg.label === activeClassLabel ? workbook : loadClassForDay(seg.label, attendanceDate);
       if (!wb) continue;
       const result = await runPipeline({
         transcript: seg.text,
@@ -710,7 +695,7 @@ export function useShikshaStore() {
     }
     const primary = staged.find((s) => s.label === activeClassLabel) ?? staged[0];
     if (primary.label !== activeClassLabel) switchClass(primary.label);
-    const at = new Date();
+    const at = atDate(attendanceDate);
     setStagedAt(at);
     setStaged(primary.staged);
     setExtraStages(staged.filter((s) => s !== primary));
@@ -819,7 +804,8 @@ export function useShikshaStore() {
     const first = metas[0].label;
     setClassList(metas);
     setActiveClassLabel(first);
-    replaceWorkbook(loadClassWorkbook(first) ?? createDefaultWorkbook(first));
+    replaceWorkbook(loadClassForDay(first, toISODate(new Date())) ?? createDefaultWorkbook(first));
+    setAttendanceDate(toISODate(new Date()));
     setAttendanceHistory(loadAttendanceHistory(first));
     setReading({ label: first, checks: loadReadingChecks(first) });
     showToast(`Demo classes loaded: ${metas.map((m) => m.label).join(', ')}.`, 'ok');
@@ -883,11 +869,13 @@ export function useShikshaStore() {
       showToast(`Class ${label} is not assigned to you.`, 'warn');
       return;
     }
-    const wb = loadClassWorkbook(label);
-    if (!wb) { showToast(`Could not load Class ${label}.`, 'warn'); return; }
     // Save current class before switching
     if (workbook.classLabel) saveClassWorkbook(workbook.classLabel, workbook);
+    const today = toISODate(new Date());
+    const wb = loadClassForDay(label, today);
+    if (!wb) { showToast(`Could not load Class ${label}.`, 'warn'); return; }
     replaceWorkbook(wb);
+    setAttendanceDate(today);
     setActiveClassLabel(label);
     saveActiveClassLabel(label);
     setAttendanceHistory(loadAttendanceHistory(label));
@@ -910,6 +898,7 @@ export function useShikshaStore() {
     setClassList(updated);
     // Switch to the new class
     replaceWorkbook(wb);
+    setAttendanceDate(toISODate(new Date()));
     setActiveClassLabel(label);
     saveActiveClassLabel(label);
     setAttendanceHistory({});
@@ -957,8 +946,9 @@ export function useShikshaStore() {
     if (label === activeClassLabel) {
       const remaining = classList.filter((c) => c.label !== label);
       if (remaining.length > 0) {
-        const next = loadClassWorkbook(remaining[0].label) ?? createDefaultWorkbook(remaining[0].label);
+        const next = loadClassForDay(remaining[0].label, toISODate(new Date())) ?? createDefaultWorkbook(remaining[0].label);
         replaceWorkbook(next);
+        setAttendanceDate(toISODate(new Date()));
         setAttendanceHistory(loadAttendanceHistory(remaining[0].label));
         setActiveClassLabel(remaining[0].label);
         saveActiveClassLabel(remaining[0].label);
@@ -1066,27 +1056,45 @@ export function useShikshaStore() {
   );
 
   const selectAttendanceDate = useCallback(
-    (date: string) => {
+    (date: string, opts?: { quiet?: boolean }) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+      // A pending card was planned against the other day's register, so it can't be confirmed here.
+      setStaged(null);
+      setExtraStages([]);
       setAttendanceDate(date);
-      const snapshot = attendanceHistory[date];
-      setWorkbook((wb) => ({
-        ...wb,
-        sheets: wb.sheets.map((s) => {
-          if (s.name !== 'Attendance') return s;
-          return {
-            ...s,
-            rows: s.rows.map((r) => {
-              const name = String(r.Student_Name ?? '').trim();
-              const st = snapshot?.[name] ?? '';
-              return { ...r, Status: st };
-            }),
-          };
-        }),
-      }));
-      showToast(`Viewing Attendance for ${date}.`, 'info');
+      setWorkbook((wb) => hydrateDay(wb, wb.classLabel ? loadAttendanceHistory(wb.classLabel) : attendanceHistory, date));
+      if (!opts?.quiet) {
+        const today = toISODate(new Date());
+        const [y, m, d] = date.split('-').map(Number);
+        showToast(date === today ? 'Back to today.' : `Viewing ${toDisplayDate(new Date(y, m - 1, d))}. Voice and taps now save to this date.`, 'info');
+      }
     },
     [attendanceHistory, showToast],
   );
+
+  // Midnight rollover: if the app stays open past midnight (or the phone wakes up the next
+  // morning) while showing "today", move to the new day with a blank roll call.
+  const dayRef = useRef(toISODate(new Date()));
+  useEffect(() => {
+    const check = (): void => {
+      const now = toISODate(new Date());
+      if (now === dayRef.current) return;
+      const previous = dayRef.current;
+      dayRef.current = now;
+      if (attendanceDate === previous) {
+        selectAttendanceDate(now, { quiet: true });
+        showToast(`New day - fresh roll call for ${toDisplayDate(new Date())}.`, 'info');
+      }
+    };
+    const timer = window.setInterval(check, 60_000);
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('focus', check);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('focus', check);
+    };
+  }, [attendanceDate, selectAttendanceDate, showToast]);
 
   const syncMdmFromAttendance = useCallback(() => {
     const att = workbook.sheets.find((s) => s.name === 'Attendance');

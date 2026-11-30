@@ -62,6 +62,8 @@ export interface UndoRecord {
   smsIds: string[];
   /** Estimated teacher time this commit saved, so undo can take it back off the counter. */
   savedSeconds?: number;
+  /** Attendance date (YYYY-MM-DD) the commit was saved to; undo only replays on that day's register. */
+  date?: string;
   /** Multi-grade commits: the same commit's changes in the teacher's other classes. */
   otherClasses?: { label: string; undo: UndoRecord }[];
 }
