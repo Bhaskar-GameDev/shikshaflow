@@ -1,188 +1,290 @@
 import { useEffect, useRef, useState } from 'react';
-import { Eraser, Info, LoaderCircle, Mic, Play, Square, TriangleAlert, Undo2, Volume2, VolumeX, X } from 'lucide-react';
-import { detectCommand } from '../agent';
+import { BookOpen, ClipboardList, Info, LoaderCircle, Mic, Pencil, Play, Sparkles, Square, TriangleAlert, Undo2, Volume2, VolumeX, X, Zap } from 'lucide-react';
+import { matchName, rosterKey } from '../agent';
+import { DEMO_SCENARIOS, type DemoScenario } from '../data/demoScenarios';
 import { useNoiseMeter } from '../hooks/useNoiseMeter';
-import { useGroqRecorder } from '../hooks/useGroqRecorder';
-import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 import { shortTime } from '../lib/dates';
 import type { ShikshaStore } from '../store/useShikshaStore';
+import { useVoice, type HeardMeta } from '../voice/useVoice';
 import { effectiveGroqKey } from '../types';
-import { AgentTrace } from './AgentTrace';
+import { ClassPlanCard } from './ClassPlanCard';
 import { DiffCard } from './DiffCard';
+import { ReadingCheck, type ReadingPreset } from './ReadingCheck';
+import { RiskCard } from './RiskCard';
 import { NoiseMeter } from './NoiseMeter';
 import { SetupWizard } from './SetupWizard';
 
-/** Left column: speak or dictate, run the agent, review the staged diff, confirm or undo. */
-export function VoiceHub({ store, onOpenManage }: { store: ShikshaStore; onOpenManage: () => void }) {
+/** One input event that adds this many characters is a dictation app (Wispr Flow desktop) or a paste, not typing. */
+const DICTATION_BURST_CHARS = 8;
+/** Quiet time after a burst before the agent runs, so a multi-part dictation can finish landing. */
+const AUTO_RUN_DELAY_MS = 1200;
+
+const wait = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+
+const READING_RE = /\b(?:reading|padhai|padhna|chaduvu|chadavadam)\b.*\b(?:check|test|start|shuru|karo|cheyyi)\b|\b(?:start|shuru)\b.*\breading\b/i;
+const READING_FILLER = /\b(?:start|shuru|reading|padhai|padhna|chaduvu|chadavadam|check|test|for|of|level|ka|ki|ke|ko|karo|kijiye|cheyyi|please|student|the|a)\b|\d/gi;
+
+/** "Start reading check for Arjun, level 2" -> { student: 'Arjun Reddy', level: 2 }, or null. */
+function parseReadingCommand(text: string, names: string[]): ReadingPreset | null {
+  if (!READING_RE.test(text)) return null;
+  const level = Number(/\blevel\s*(\d)/i.exec(text)?.[1] ?? 2);
+  const spoken = text.replace(READING_FILLER, ' ').replace(/[^a-z\s]/gi, ' ').trim();
+  const roster = names.map((name, rowIndex) => ({ rowIndex, name, roll: '', key: rosterKey(name, '') }));
+  const m = spoken ? matchName(spoken, roster) : null;
+  return {
+    student: m?.kind === 'resolved' ? m.entry.name : (names[0] ?? ''),
+    level: level === 1 || level === 3 ? level : 2,
+  };
+}
+
+/** The one screen: tap the mic, speak, check the card, confirm. */
+export function VoiceHub({
+  store,
+  onOpenManage,
+  onOpenProfile,
+  readingRequest,
+}: {
+  store: ShikshaStore;
+  onOpenManage: () => void;
+  onOpenProfile: (name: string) => void;
+  /** Set by "New reading check" in a profile; the nonce re-triggers for the same student. */
+  readingRequest: (ReadingPreset & { nonce: number }) | null;
+}) {
   const { settings, staged, plan, banner, busy, undoStack, workbook } = store;
+  const [mode, setMode] = useState<'admin' | 'reading'>('admin');
+  const [readingPreset, setReadingPreset] = useState<ReadingPreset | null>(null);
+  useEffect(() => {
+    if (readingRequest) {
+      setMode('reading');
+      setReadingPreset({ student: readingRequest.student, level: readingRequest.level });
+    }
+  }, [readingRequest]);
   const [transcript, setTranscript] = useState('');
-  /** Confidence of the last mic utterance; cleared as soon as the teacher edits the text by hand. */
   const confidence = useRef<number | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const transcriptRef = useRef(transcript);
   transcriptRef.current = transcript;
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+  const autoTimer = useRef<number | null>(null);
+  /** What the agent last heard (mic, demo or dictation), shown in the speech bubble. */
+  const [heard, setHeard] = useState<{ text: string; meta: HeardMeta | 'demo' | 'typed' } | null>(null);
+  const [demo, setDemo] = useState<{ id: string; phase: 'listening' | 'speaking'; shown: string } | null>(null);
 
-  // Show setup wizard when there are no students yet (empty register)
   const hasStudents = workbook.sheets[0]?.rows.length > 0;
 
-  const onFinal = (text: string, conf: number): void => {
-    if (!text) return;
-    // Spoken control words act immediately: "Confirm", "Undo", "Cancel".
-    if (detectCommand(text)) {
-      void store.runAgent(text, { noiseDb: db, confidence: conf });
+  const cancelAutoRun = (): void => {
+    if (autoTimer.current !== null) window.clearTimeout(autoTimer.current);
+    autoTimer.current = null;
+  };
+
+  /** An answer to the card's open question, a control word, or a new command. */
+  const submit = (text: string, conf: number | null, meta: HeardMeta | 'demo' | 'typed'): void => {
+    cancelAutoRun();
+    const said = text.trim();
+    if (!said || store.busy) return;
+    confidence.current = null;
+    setTranscript('');
+    setHeard({ text: said, meta });
+    const reading = parseReadingCommand(said, store.workbook.sheets[0]?.rows.map((r) => String(r.Student_Name ?? '').trim()).filter(Boolean) ?? []);
+    if (reading) {
+      setReadingPreset(reading);
+      setMode('reading');
       return;
     }
-    confidence.current = conf > 0 ? conf : null;
-    setTranscript(`${transcriptRef.current} ${text}`.trim());
+    if (store.answerByVoice(said)) return;
+    void store.runAgent(said, { noiseDb: db, confidence: conf });
   };
-  // With a Groq key (and internet) speech goes to Groq Whisper; otherwise the browser's own recognizer.
-  const groqKey = effectiveGroqKey(settings);
-  const useGroqStt = groqKey !== '' && store.online;
-  const browserMic = useSpeechRecognition(settings.micLang, onFinal);
-  const groqMic = useGroqRecorder(groqKey, settings.micLang, onFinal);
-  const mic = useGroqStt && groqMic.supported ? groqMic : browserMic;
-  const transcribing = mic === groqMic && groqMic.transcribing;
-  const db = useNoiseMeter(settings.noisy, mic.listening);
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
 
+  const voice = useVoice({
+    wisprKey: settings.wisprKey,
+    groqKey: effectiveGroqKey(settings),
+    online: store.online,
+    micLang: settings.micLang,
+    onText: (text, meta) => submitRef.current(text, meta.confidence, meta),
+  });
+  const db = useNoiseMeter(settings.noisy, voice.phase === 'listening' || demo?.phase === 'listening');
+
+  // Keep the command box focused so the Wispr Flow desktop hotkey types into it - never stealing
+  // focus from another field, and never popping the keyboard on touch screens.
+  useEffect(() => {
+    if (busy || voice.phase !== 'idle') return;
+    const active = document.activeElement;
+    const typingElsewhere =
+      active instanceof HTMLElement &&
+      active !== boxRef.current &&
+      (active.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName));
+    const touch = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    if (!typingElsewhere && !touch) boxRef.current?.focus({ preventScroll: true });
+  }, [busy, voice.phase, staged?.id]);
+
+  useEffect(() => cancelAutoRun, []);
   useEffect(() => {
     if (staged) cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [staged?.id]);
 
-  const run = (): void => {
-    void store.runAgent(transcript, { noiseDb: db, confidence: confidence.current });
+  /** Plays a scenario as if spoken: listening, words appearing, then the agent runs. */
+  const playDemo = async (s: DemoScenario): Promise<void> => {
+    if (demo || busy) return;
+    if (settings.noisy !== s.noisy) store.updateSettings({ noisy: s.noisy });
+    setHeard(null);
+    setDemo({ id: s.id, phase: 'listening', shown: '' });
+    await wait(900);
+    const words = s.transcript.split(' ');
+    for (let i = 1; i <= words.length; i++) {
+      setDemo({ id: s.id, phase: 'speaking', shown: words.slice(0, i).join(' ') });
+      await wait(Math.max(45, 1400 / words.length));
+    }
+    await wait(350);
+    setDemo(null);
+    submitRef.current(s.transcript, null, 'demo');
   };
 
+  const run = (): void => submit(transcript, confidence.current, 'typed');
   const lastCommit = undoStack[undoStack.length - 1];
+  const listening = voice.phase === 'listening' || demo !== null;
+  const ring = voice.phase === 'listening' ? 1 + voice.level * 0.6 : 1;
+
+  const status =
+    demo?.phase === 'listening'
+      ? 'Listening… (demo)'
+      : demo
+        ? 'Hearing the teacher… (demo)'
+        : voice.phase === 'listening'
+          ? 'Listening… tap to stop'
+          : voice.phase === 'transcribing'
+            ? 'Wispr Flow is transcribing…'
+            : busy
+              ? 'Understanding…'
+              : staged
+                ? 'Say “confirm”, “cancel”, or answer the question'
+                : 'Tap and speak';
+
+  const heardBadge = (() => {
+    if (!heard) return null;
+    const m = heard.meta;
+    if (m === 'demo') return 'Demo script';
+    if (m === 'typed') return 'Typed / dictated';
+    if (m.engine === 'wispr') {
+      const secs = m.latencyMs !== null ? ` · ${(m.latencyMs / 1000).toFixed(2)}s` : '';
+      return `Transcribed by Wispr Flow${secs}${m.path === 'rest' ? ' · REST' : ''}`;
+    }
+    if (m.engine === 'groq') {
+      const secs = m.latencyMs !== null ? ` · ${(m.latencyMs / 1000).toFixed(2)}s` : '';
+      return `Transcribed by Groq Whisper${secs}`;
+    }
+    return 'Browser speech (mock mode)';
+  })();
+
+  const extraBlockers = store.extraPlans.reduce((n, e) => n + e.plan.blockers, 0);
+  const extraChanges = store.extraPlans.some((e) => e.plan.mutations.length + e.plan.smsDrafts.length > 0);
+
+  const modeTabs = (
+    <div className="grid grid-cols-2 gap-1 rounded-xl bg-white p-1 shadow-sm" role="tablist" aria-label="Mode">
+      {(
+        [
+          ['admin', 'Daily admin', <ClipboardList key="a" size={16} aria-hidden />],
+          ['reading', 'Reading check', <BookOpen key="r" size={16} aria-hidden />],
+        ] as const
+      ).map(([id, label, icon]) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          aria-selected={mode === id}
+          onClick={() => setMode(id)}
+          className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg text-sm font-bold ${mode === id ? 'bg-ink text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+        >
+          {icon}
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+
+  if (mode === 'reading') {
+    return (
+      <div className="mx-auto w-full max-w-[480px] space-y-3 p-3 sm:p-4">
+        {modeTabs}
+        <ReadingCheck store={store} preset={readingPreset} onOpenProfile={onOpenProfile} />
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-3 p-3 sm:p-4">
-      <section className="card p-4" aria-label="Voice agent hub">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="text-base font-bold text-ink">Voice Agent Hub</h2>
+    <div className="mx-auto w-full max-w-[480px] space-y-3 p-3 sm:p-4">
+      {modeTabs}
+      {/* ── Mic ─────────────────────────────────────────────── */}
+      <section className="card flex flex-col items-center p-5" aria-label="Voice input">
+        <div className="mb-3 flex w-full items-center justify-between gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${
+              voice.engine === 'wispr' || voice.engine === 'groq' ? 'bg-confirm-soft text-confirm-dark' : 'bg-warn-soft text-amber-900'
+            }`}
+            title={
+              voice.engine === 'wispr'
+                ? 'Speech is transcribed by the Wispr Flow API'
+                : voice.engine === 'groq'
+                  ? 'Speech is transcribed by Groq Whisper'
+                  : 'No Wispr Flow or Groq key yet - the mic uses browser speech'
+            }
+          >
+            <Sparkles size={13} aria-hidden />
+            {voice.engine === 'wispr' ? 'Wispr Flow API' : voice.engine === 'groq' ? 'Groq Whisper' : 'Mock mode · add Wispr key'}
+          </span>
           <button
             type="button"
             onClick={() => store.updateSettings({ muted: !settings.muted })}
             aria-pressed={settings.muted}
-            className="btn-ghost"
-            title={settings.muted ? 'Spoken confirmations are muted' : 'Spoken confirmations are on'}
+            className="btn-ghost min-h-9 px-2.5 text-xs"
           >
-            {settings.muted ? <VolumeX size={18} aria-hidden /> : <Volume2 size={18} aria-hidden />}
-            {settings.muted ? 'Voice muted' : 'Voice on'}
+            {settings.muted ? <VolumeX size={16} aria-hidden /> : <Volume2 size={16} aria-hidden />}
+            {settings.muted ? 'Muted' : 'Voice on'}
           </button>
         </div>
 
-        <div className="flex items-start gap-4">
-          <div className="flex shrink-0 flex-col items-center gap-1.5">
-            <button
-              type="button"
-              onClick={mic.toggle}
-              disabled={!mic.supported || transcribing}
-              aria-pressed={mic.listening}
-              className={`relative flex h-24 w-24 items-center justify-center rounded-full text-white shadow-lg transition-colors disabled:cursor-not-allowed disabled:bg-slate-400 ${
-                mic.listening ? 'bg-danger hover:bg-danger-dark' : 'bg-ink hover:bg-ink-dark'
-              }`}
-            >
-              {mic.listening && <span className="absolute inset-0 animate-micRing rounded-full bg-danger" aria-hidden />}
-              <span className="relative">
-                {transcribing ? (
-                  <LoaderCircle size={36} className="animate-spin" aria-hidden />
-                ) : mic.listening ? (
-                  <Square size={34} aria-hidden />
-                ) : (
-                  <Mic size={40} aria-hidden />
-                )}
-              </span>
-              <span className="sr-only">{mic.listening ? 'Stop listening' : 'Tap to speak'}</span>
-            </button>
-            <span className="text-xs font-bold text-slate-600" aria-live="polite">
-              {!mic.supported ? 'Mic unavailable' : transcribing ? 'Transcribing…' : mic.listening ? 'Listening… tap to stop' : 'Tap to speak'}
-            </span>
-            {mic === groqMic && <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Groq Whisper</span>}
-          </div>
-          <NoiseMeter db={db} noisy={settings.noisy} onToggleNoisy={() => store.updateSettings({ noisy: !settings.noisy })} />
-        </div>
+        <button
+          type="button"
+          onClick={voice.toggle}
+          disabled={voice.engine === 'none' || voice.phase === 'transcribing' || demo !== null}
+          aria-pressed={voice.phase === 'listening'}
+          className={`relative flex h-36 w-36 items-center justify-center rounded-full text-white shadow-xl transition-all disabled:cursor-not-allowed ${
+            listening ? 'bg-danger' : voice.phase === 'transcribing' ? 'bg-ink/70' : 'bg-ink hover:bg-ink-dark'
+          } ${voice.engine === 'none' ? 'bg-slate-400' : ''}`}
+          style={{ transform: `scale(${ring})` }}
+        >
+          {listening && <span className="absolute inset-0 animate-micRing rounded-full bg-danger" aria-hidden />}
+          <span className="relative">
+            {voice.phase === 'transcribing' ? (
+              <LoaderCircle size={52} className="animate-spin" aria-hidden />
+            ) : voice.phase === 'listening' ? (
+              <Square size={48} aria-hidden />
+            ) : (
+              <Mic size={60} aria-hidden />
+            )}
+          </span>
+          <span className="sr-only">{voice.phase === 'listening' ? 'Stop listening' : 'Tap to speak'}</span>
+        </button>
+        <p className="mt-4 text-center text-base font-bold text-slate-800" aria-live="polite">
+          {status}
+        </p>
 
-        {!mic.supported && (
-          <p className="mt-3 flex items-start gap-2 rounded-lg bg-slate-100 p-2 text-xs text-slate-600">
-            <Info size={14} className="mt-0.5 shrink-0" aria-hidden />
-            This browser has no built-in speech recognition. Dictate into the box with Wispr Flow or type your command.
-          </p>
+        {(demo?.shown || heard) && (
+          <div className="mt-3 w-full rounded-2xl rounded-tl-sm bg-slate-100 px-4 py-3">
+            <p className="text-base leading-relaxed text-slate-800">“{demo?.shown ?? heard?.text}”</p>
+            {!demo && heardBadge && <p className="mt-1 text-xs font-semibold text-slate-500">{heardBadge}</p>}
+          </div>
         )}
-        {mic.error && (
-          <p className="mt-3 flex items-start gap-2 rounded-lg bg-danger-soft p-2 text-xs font-medium text-red-900" role="alert">
+        {voice.interim && <p className="mt-2 text-center text-sm italic text-slate-500">{voice.interim}</p>}
+        {voice.error && (
+          <p className="mt-3 flex w-full items-start gap-2 rounded-lg bg-danger-soft p-2 text-xs font-medium text-red-900" role="alert">
             <TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden />
-            {mic.error}
+            {voice.error}
           </p>
         )}
-
-        <div className="mt-3">
-          <label htmlFor="transcript" className="label">
-            Live transcript · editable · Wispr Flow ready
-          </label>
-          <textarea
-            id="transcript"
-            value={mic.interim ? `${transcript} ${mic.interim}`.trim() : transcript}
-            onChange={(e) => {
-              confidence.current = null;
-              setTranscript(e.target.value);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                e.preventDefault();
-                run();
-              }
-            }}
-            readOnly={mic.listening}
-            rows={3}
-            placeholder="Bolo ya type karo… e.g. “Ravi Kumar aur Sita absent hain, 10 present, MDM 9”"
-            className="mt-1 w-full rounded-lg border-2 border-slate-300 p-3 text-base leading-relaxed focus:border-ink"
-          />
-        </div>
-        <div className="mt-2 flex gap-2">
-          <button type="button" onClick={run} disabled={busy || transcript.trim() === ''} className="btn-primary min-h-14 flex-1 text-base">
-            {busy ? <LoaderCircle size={20} className="animate-spin" aria-hidden /> : <Play size={20} aria-hidden />}
-            {busy ? 'Agent working…' : 'Run Agent'}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              confidence.current = null;
-              setTranscript('');
-            }}
-            disabled={transcript === ''}
-            className="btn-ghost min-h-14"
-          >
-            <Eraser size={18} aria-hidden />
-            <span className="hidden sm:inline">Clear</span>
-            <span className="sr-only sm:hidden">Clear transcript</span>
-          </button>
-        </div>
-
-        <div className="mt-4">
-          <p className="label mb-1.5">Tap to fill an example command</p>
-          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-            {[
-              { tag: 'Attendance', text: 'Ravi absent, 11 present, MDM 10' },
-              { tag: '+ Add Student', text: 'Add student Rahul roll 15 phone 9876543210' },
-              { tag: 'Marks', text: 'UT2 Maths: Ravi 18, Priya 20, Arjun 15' },
-              { tag: '- Remove Student', text: 'Remove student Arjun Reddy' },
-              { tag: 'Diary', text: 'Period 3: Fractions chapter, 12 present' },
-              { tag: 'SMS', text: 'Ravi ke parents ko SMS bhejo' },
-            ].map((ex) => (
-              <button
-                key={ex.tag}
-                type="button"
-                onClick={() => {
-                  confidence.current = null;
-                  setTranscript(ex.text);
-                }}
-                className="rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2 text-left text-xs text-slate-600 transition-colors hover:border-ink/40 hover:bg-ink-soft/40"
-              >
-                <span className="block font-bold text-ink">{ex.tag}</span>
-                <span className="block truncate">{ex.text}</span>
-              </button>
-            ))}
-          </div>
+        <div className="mt-4 w-full">
+          <NoiseMeter db={db} noisy={settings.noisy} onToggleNoisy={() => store.updateSettings({ noisy: !settings.noisy })} />
         </div>
       </section>
 
@@ -227,8 +329,9 @@ export function VoiceHub({ store, onOpenManage }: { store: ShikshaStore; onOpenM
         </div>
       )}
 
+      {/* ── Result card ─────────────────────────────────────── */}
       <div ref={cardRef}>
-        {staged && plan ? (
+        {staged && plan && (
           <DiffCard
             staged={staged}
             plan={plan}
@@ -236,30 +339,116 @@ export function VoiceHub({ store, onOpenManage }: { store: ShikshaStore; onOpenM
             onSmsEdit={store.updateSmsEdit}
             onConfirm={store.confirmStaged}
             onDiscard={() => store.discardStaged()}
+            extraBlockers={extraBlockers}
+            extraChanges={extraChanges}
           />
-        ) : (
-          <section className="rounded-xl border-2 border-dashed border-slate-300 p-4 text-center text-sm text-slate-500">
-            No pending changes. Speak, dictate or tap a chip - every edit is shown here for your approval before the sheet is touched.
-          </section>
         )}
+        {staged &&
+          store.extraPlans.map((e) => (
+            <div key={e.label} className="mt-3">
+              <ClassPlanCard label={e.label} staged={e.staged} plan={e.plan} onFix={(fix) => store.applyExtraFix(e.label, fix)} />
+            </div>
+          ))}
       </div>
 
-      <section className="card flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between" aria-label="Undo">
-        <div className="min-w-0 text-sm">
-          <p className="font-bold text-slate-800">
-            Undo stack · {undoStack.length} commit{undoStack.length === 1 ? '' : 's'}
-          </p>
-          <p className="truncate text-slate-600">
-            {lastCommit ? `Last: ${lastCommit.summary} · ${shortTime(lastCommit.at)}` : 'Nothing committed yet.'}
-          </p>
+      {!staged && <RiskCard store={store} onOpenProfile={onOpenProfile} />}
+
+      {/* ── One-tap demos ───────────────────────────────────── */}
+      <section className="card p-4" aria-label="Demo scenarios">
+        <p className="label mb-2">Try it · no mic needed</p>
+        {workbook.classLabel !== '6A' && <p className="mb-2 text-xs text-slate-500">The scripted demos are written for Class 6A.</p>}
+        <div className="grid grid-cols-2 gap-2">
+          {DEMO_SCENARIOS.filter((s) =>
+            s.id === 'noisy'
+              ? true
+              : workbook.classLabel === '6A' && (s.id !== 'multi-grade' || store.visibleClasses.some((c) => c.label === '3B')),
+          ).map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              disabled={demo !== null || busy}
+              onClick={() => void playDemo(s)}
+              className={`flex flex-col items-start rounded-xl border-2 px-3 py-2.5 text-left transition-colors disabled:opacity-60 ${
+                demo?.id === s.id ? 'border-danger bg-danger-soft' : 'border-slate-200 bg-white hover:border-ink hover:bg-ink-soft/40'
+              }`}
+            >
+              <span className="flex items-center gap-1.5 text-sm font-bold text-ink">
+                <Play size={14} aria-hidden />
+                {s.label}
+              </span>
+              <span className="text-xs text-slate-600">{s.hint}</span>
+            </button>
+          ))}
         </div>
-        <button type="button" onClick={store.undoLast} disabled={!lastCommit} className="btn-danger-outline shrink-0">
-          <Undo2 size={18} aria-hidden />
-          Undo Last Commit
-        </button>
       </section>
 
-      <AgentTrace steps={store.trace} />
+      {/* ── Type or dictate (Wispr Flow desktop app types here) ─ */}
+      <section className="card p-4" aria-label="Type or dictate">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label htmlFor="transcript" className="label">
+            Or type · Wispr Flow app dictates here
+          </label>
+          <button
+            type="button"
+            onClick={() => store.updateSettings({ autoRun: !settings.autoRun })}
+            aria-pressed={settings.autoRun}
+            className={`chip ${settings.autoRun ? 'border-ink bg-ink-soft text-ink' : 'border-slate-300 bg-white text-slate-600'}`}
+            title="Run the agent automatically when a dictation app finishes typing"
+          >
+            <Zap size={14} aria-hidden />
+            {settings.autoRun ? 'Auto-run on' : 'Auto-run off'}
+          </button>
+        </div>
+        <textarea
+          id="transcript"
+          ref={boxRef}
+          value={transcript}
+          onChange={(e) => {
+            const next = e.target.value;
+            const added = next.length - transcriptRef.current.length;
+            confidence.current = null;
+            setTranscript(next);
+            cancelAutoRun();
+            if (settings.autoRun && added >= DICTATION_BURST_CHARS) {
+              autoTimer.current = window.setTimeout(() => submitRef.current(transcriptRef.current, null, 'typed'), AUTO_RUN_DELAY_MS);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              run();
+            }
+          }}
+          rows={2}
+          placeholder="e.g. “Ravi absent, 39 present, MDM 39” - press Enter"
+          className="mt-1 w-full rounded-lg border-2 border-slate-300 p-3 text-base leading-relaxed focus:border-ink"
+        />
+        {heard && transcript === '' && heard.meta !== 'demo' && (
+          <button
+            type="button"
+            className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-ink hover:underline"
+            onClick={() => {
+              setTranscript(heard.text);
+              boxRef.current?.focus();
+            }}
+          >
+            <Pencil size={12} aria-hidden />
+            Edit last command
+          </button>
+        )}
+      </section>
+
+      {lastCommit && (
+        <section className="flex items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-sm shadow-sm" aria-label="Undo">
+          <p className="min-w-0 truncate text-slate-600">
+            Last saved: {lastCommit.summary} · {shortTime(lastCommit.at)}
+          </p>
+          <button type="button" onClick={store.undoLast} className="btn-danger-outline min-h-10 shrink-0 px-3 text-xs">
+            <Undo2 size={16} aria-hidden />
+            Undo
+          </button>
+        </section>
+      )}
     </div>
   );
 }
