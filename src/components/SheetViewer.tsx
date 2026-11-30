@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, CalendarDays, CheckCheck, Download, Eye, MessageSquareText, Pencil, Plus, Search, Table2, Trash2, Utensils, X } from 'lucide-react';
 import { ROLE_LABEL, inspectWorkbook, type Mutation } from '../agent';
 import { sanitizePhoneInput, validateCellEdit } from '../lib/validation';
+import { toISODate } from '../lib/dates';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { REPORTS_TAB, SMS_TAB, cellKey, type CellValue, type SheetData } from '../types';
 import { ReportsPanel } from './ReportsPanel';
@@ -424,7 +425,8 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
                   <input
                     type="date"
                     value={attendanceDate}
-                    onChange={(e) => { if (e.target.value) store.selectAttendanceDate(e.target.value); }}
+                    max={toISODate(new Date())}
+                    onChange={(e) => { if (e.target.value && e.target.value <= toISODate(new Date())) store.selectAttendanceDate(e.target.value); }}
                     className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none"
                     aria-label="Attendance date"
                   />
