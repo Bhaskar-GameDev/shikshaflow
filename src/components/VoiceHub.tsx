@@ -9,7 +9,7 @@ import { useVoice, type HeardMeta } from '../voice/useVoice';
 import { effectiveGroqKey, effectiveSarvamKey } from '../types';
 import { AttendanceScreen } from './AttendanceScreen';
 import { ClassPlanCard } from './ClassPlanCard';
-import { DiffCard } from './DiffCard';
+import { DiffCard, TraceList } from './DiffCard';
 import { ReadingCheck, type ReadingPreset } from './ReadingCheck';
 import { RiskCard } from './RiskCard';
 import { NoiseMeter } from './NoiseMeter';
@@ -390,6 +390,14 @@ export function VoiceHub({
           <div className="min-w-0 flex-1">
             <p className="text-sm font-bold">{banner.title}</p>
             <p className="text-sm">{banner.text}</p>
+            {store.lastTrace.length > 0 && (
+              <details className="mt-2">
+                <summary className="cursor-pointer text-xs font-semibold underline">How this was handled</summary>
+                <div className="mt-1 rounded-lg bg-white/70 p-2">
+                  <TraceList steps={store.lastTrace} />
+                </div>
+              </details>
+            )}
             {banner.offerNoiseOff && settings.noisy && (
               <button
                 type="button"
@@ -424,6 +432,8 @@ export function VoiceHub({
             onSmsEdit={store.updateSmsEdit}
             onConfirm={store.confirmStaged}
             onDiscard={() => store.discardStaged()}
+            onAnswerQuestion={store.answerQuestion}
+            trace={store.trace}
             extraBlockers={extraBlockers}
             extraChanges={extraChanges}
           />

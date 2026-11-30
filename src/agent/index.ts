@@ -14,3 +14,7 @@ export type { SheetRole, SheetSchema, WorkbookSchema } from './schema';
 export { assessSignal, NOISE_MESSAGE, NOISE_REJECT_DB } from './noise';
 export { composeSms } from './sms';
 export { levenshtein, similarity, matchName, phoneticKey, rosterKey } from './fuzzy';
+export { runTurn, pendingInScope, answerOpenQuestion } from './turn';
+export type { TurnInput, TurnOutcome } from './turn';
+export { detectRegisterQuery, answerRegisterQuery, resolveQueryDate } from './query';
+export { mergeIntent, summarizePending, reviseTargets, parseLocalTurn } from './followUp';
