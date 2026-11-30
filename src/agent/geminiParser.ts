@@ -37,7 +37,7 @@ export async function parseWithGemini(args: GeminiArgs): Promise<ParsedIntent> {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: buildSystemPrompt(args.schema, args.classLabel) }] },
         contents: [{ role: 'user', parts: [{ text: `Teacher said: """${args.transcript}"""\nReturn the JSON object.` }] }],
-        generationConfig: { temperature: 0, maxOutputTokens: 1024, responseMimeType: 'application/json' },
+        generationConfig: { temperature: 0, maxOutputTokens: 4096, responseMimeType: 'application/json' },
       }),
     });
     if (!res.ok) {

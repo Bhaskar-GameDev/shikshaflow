@@ -1,7 +1,7 @@
 import type { Lang } from '../types';
 import { detectLanguage } from './localParser';
 import type { WorkbookSchema } from './schema';
-import { emptyIntent, type MarkEntry, type ParsedIntent } from './types';
+import { emptyIntent, type MarkEntry, type ParsedIntent, type RegisterEdit } from './types';
 
 /**
  * Optional LLM mode. When the teacher saves a Groq API key in Settings, the
@@ -109,6 +109,25 @@ export const INTENT_JSON_SCHEMA = {
       },
       description: 'Students whose details (like parent phone) are being updated',
     },
+    edits: {
+      type: ['array', 'null'],
+      description:
+        'Any other change to the register: add / remove / rename a column, add a tab, or set one cell. Use the tab and column names from the workbook.',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['op', 'sheet'],
+        properties: {
+          op: { enum: ['addColumn', 'removeColumn', 'renameColumn', 'addSheet', 'setCell'] },
+          sheet: { type: 'string', description: 'Tab name, e.g. "Attendance"' },
+          column: { type: ['string', 'null'], description: 'Column name (addColumn, removeColumn, renameColumn, setCell)' },
+          newName: { type: ['string', 'null'], description: 'New column name (renameColumn)' },
+          columns: { type: ['array', 'null'], items: { type: 'string' }, description: 'Columns for a new tab (addSheet)' },
+          row: { type: ['string', 'null'], description: 'Student name as spoken, or a 1-based row number (setCell)' },
+          value: { type: ['string', 'number', 'null'], description: 'New cell value (setCell)' },
+        },
+      },
+    },
   },
 } as const;
 
@@ -136,6 +155,8 @@ export function buildSystemPrompt(schema: WorkbookSchema, classLabel: string): s
     '- If adding students (e.g. "Add student Rahul roll 15"): populate addStudents array with name, roll, phone if spoken.',
     '- If removing students (e.g. "Remove student Arjun" or "Roll 5 ko hatao"): populate removeStudents array with name and/or roll.',
     '- If updating student phone or details (e.g. "Prithvi phone number 9848162013"): populate updateStudents array with name and phone.',
+    '- For ANY other register change use "edits": "add a Fees column to Attendance" -> {"op":"addColumn","sheet":"Attendance","column":"Fees"}; "remove the Fees column" -> removeColumn; "rename Fees to Fees_Paid" -> renameColumn with newName; "make a Library tab with Book and Due_Date" -> addSheet with columns; "Ravi ka fees 500" -> {"op":"setCell","sheet":"<tab that has the Fees column>","row":"Ravi","column":"Fees","value":500}.',
+    '- Prefer the dedicated fields (absentees, marks, diary, mdmCount, addStudents...) when they fit; use edits only for what they cannot express. Never invent a tab or column that the teacher did not mention.',
     '- Vocabulary: absent = nahi aaya / raledu / gair haazir; present = upasthit / vacharu; MDM = mid-day meal / khana / bhojanam; aur / mariyu = and.',
     '',
     'JSON Schema:',
@@ -259,6 +280,29 @@ export function coerceIntent(raw: unknown, fallbackLang: Lang): ParsedIntent {
         };
       })
       .filter((s) => s.name || s.roll || s.phone);
+  }
+
+  if (Array.isArray(o.edits)) {
+    intent.edits = (o.edits as unknown[]).flatMap((item, i): RegisterEdit[] => {
+      const e = asObject(item, `edits[${i}]`);
+      const op = e.op;
+      const sheet = asText(e.sheet, `edits[${i}].sheet`);
+      const col = (): string => asText(e.column, `edits[${i}].column`);
+      if (!sheet) return [];
+      if (op === 'addColumn' || op === 'removeColumn') return col() ? [{ op, sheet, column: col() }] : [];
+      if (op === 'renameColumn') {
+        const newName = asText(e.newName, `edits[${i}].newName`);
+        return col() && newName ? [{ op, sheet, column: col(), newName }] : [];
+      }
+      if (op === 'addSheet') return [{ op, sheet, columns: e.columns === null || e.columns === undefined ? [] : asStringArray(e.columns, `edits[${i}].columns`) }];
+      if (op === 'setCell') {
+        const row = typeof e.row === 'number' ? String(e.row) : asText(e.row, `edits[${i}].row`);
+        const v = e.value;
+        if (v !== null && typeof v !== 'string' && !(typeof v === 'number' && Number.isFinite(v))) fail(`edits[${i}].value`, 'a string, number or null');
+        return col() && row ? [{ op, sheet, row, column: col(), value: v as string | number | null }] : [];
+      }
+      return fail(`edits[${i}].op`, 'one of addColumn, removeColumn, renameColumn, addSheet, setCell');
+    });
   }
 
   return intent;
