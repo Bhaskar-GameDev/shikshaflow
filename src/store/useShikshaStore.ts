@@ -641,10 +641,20 @@ export function useShikshaStore() {
       }
       if (result.kind === 'empty') {
         if (!staged) setPipelineTrace(result.trace);
+        // Say why the AI brain did not handle it: without it, only the built-in phrases are understood.
+        const aiKey = effectiveGeminiKey(settings) || effectiveGroqKey(settings);
+        const why =
+          result.source !== 'local'
+            ? `Understood by ${result.source === 'gemini' ? 'Gemini' : 'Groq'}, but it found no register change in that.`
+            : result.notice
+              ? `The AI brain was not used: ${result.notice}`
+              : aiKey
+                ? 'The AI brain was not used.'
+                : 'No AI key is set, so only simple commands work (attendance, MDM, marks, diary). Add a Gemini key for anything else.';
         setBanner({
-          tone: 'info',
+          tone: result.source === 'local' && (result.notice || !aiKey) ? 'amber' : 'info',
           title: 'Samajh nahi aaya - could not find an update in that',
-          text: 'Try “Ravi Kumar absent, MDM 11”, “Maths marks: Sita 18”, or tap a Simulate Voice chip.',
+          text: `${why} Try “Ravi Kumar absent, MDM 11” or “Maths marks: Sita 18”.`,
         });
         say(phrase('notUnderstood', voiceLang.current));
         return;
