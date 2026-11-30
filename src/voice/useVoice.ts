@@ -117,8 +117,10 @@ export function useVoice(opts: {
             try {
               return await viaGroq(why);
             } catch (e2) {
-              if (isHardFailure(e2 instanceof Error ? e2.message : '')) dead.push(failKey('groq', groqKey));
-              throw e2;
+              const why2 = e2 instanceof Error ? e2.message : 'Groq failed';
+              if (isHardFailure(why2)) dead.push(failKey('groq', groqKey));
+              // Lead with Sarvam's reason: that is the engine the teacher set up.
+              throw new Error(`Sarvam: ${why} Backup (Groq): ${why2}`);
             }
           }
           throw err;
