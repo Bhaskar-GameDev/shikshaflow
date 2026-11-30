@@ -42,6 +42,33 @@ describe('Gemini command parser', () => {
   });
 });
 
+describe('Gemini busy handling', () => {
+  const busy = () => new Response(JSON.stringify({ error: { message: 'The model is overloaded. Please try again later.' } }), { status: 503 });
+  const args = { transcript: 'Sita absent, MDM 30', schema, classLabel: '6A', apiKey: 'k' };
+
+  it('retries once when Gemini is busy, then succeeds', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(busy()).mockResolvedValueOnce(geminiReply(intentJson));
+    vi.stubGlobal('fetch', fetchMock);
+    expect((await parseWithGemini(args)).mdmCount).toBe(30);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('moves to the next model when the first stays busy', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(busy()).mockResolvedValueOnce(busy()).mockResolvedValueOnce(geminiReply(intentJson));
+    vi.stubGlobal('fetch', fetchMock);
+    await parseWithGemini(args);
+    const urls = (fetchMock.mock.calls as unknown as [string][]).map((c) => c[0]);
+    expect(urls[2]).toBe(GEMINI.url(GEMINI.fallbackModels[0]));
+  });
+
+  it('does not retry a rejected key', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: { message: 'API key not valid.' } }), { status: 400 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(parseWithGemini(args)).rejects.toThrow('API key rejected');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('pipeline parser order', () => {
   const input = { transcript: 'Sita absent, MDM 2', workbook: wb, noiseDb: 30, confidence: null, groqKey: '', groqModel: 'm', online: true };
 
