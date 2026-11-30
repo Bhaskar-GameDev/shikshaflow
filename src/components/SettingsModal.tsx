@@ -159,7 +159,7 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
               <p className="text-slate-700">
                 {usingAi
                   ? `Commands are understood by ${usingGemini ? 'Gemini' : 'Groq'}. If it is unreachable or answers off-schema, the on-device parser takes over automatically.`
-                  : 'Commands are parsed on this device by a deterministic parser. No API key, no internet, nothing leaves the browser.'}
+                  : 'Typed commands are understood on this phone, with no key and no internet. If an online speech service is set above, audio you speak is still sent to that service.'}
               </p>
             </div>
           </div>

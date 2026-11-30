@@ -41,7 +41,7 @@ function SmsCard({ item, store }: { item: SmsItem; store: ShikshaStore }) {
         <span
           className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${sent ? 'bg-confirm-soft text-confirm-dark' : 'bg-warn-soft text-warn-dark'}`}
         >
-          {item.status}
+          {sent ? 'Opened in SMS app' : 'Draft - not sent'}
         </span>
       </div>
       <p lang={item.lang} className="mt-2 whitespace-pre-wrap rounded-md bg-slate-50 p-2 text-sm leading-relaxed text-slate-800">
@@ -154,7 +154,7 @@ export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore
                 title="Open SMS app with all queued recipients and mark all as Sent"
               >
                 <Send size={15} aria-hidden />
-                Send All Queued ({queuedItems.length})
+                Open all {queuedItems.length} drafts in SMS app
               </a>
             )}
             <button
@@ -297,19 +297,19 @@ export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore
 
       <section className="card p-4" aria-label="Commit and sync history">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-bold text-ink">Commit &amp; sync log</h2>
+          <h2 className="text-base font-bold text-ink">Saved changes on this phone</h2>
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${
               pendingSync > 0 ? 'bg-warn-soft text-warn-dark' : 'bg-confirm-soft text-confirm-dark'
             }`}
           >
             {online ? <CloudUpload size={14} aria-hidden /> : <CloudOff size={14} aria-hidden />}
-            {pendingSync > 0 ? `Pending Sync (${pendingSync})` : 'All synced'}
+            Saved on this phone
           </span>
         </div>
         <p className="mt-1 text-xs text-slate-500">
-          Offline commits are saved on this device and queued. Sync is simulated in this build - connect your school's
-          endpoint where the queue is flushed.
+          Everything here is saved on this phone only. This build has no school server, so nothing is uploaded: the
+          "sent" mark below is a simulation of what a server sync would show.
         </p>
         {syncLog.length === 0 ? (
           <p className="mt-3 text-sm text-slate-500">No commits yet.</p>
@@ -328,7 +328,7 @@ export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore
                 <span className="shrink-0 text-xs text-slate-500">
                   {shortTime(r.at)} ·{' '}
                   <span className={r.synced ? 'font-semibold text-confirm-dark' : 'font-semibold text-warn-dark'}>
-                    {r.synced ? 'Synced' : 'Queued'}
+                    {r.synced ? 'Sync simulated' : 'On this phone'}
                   </span>
                 </span>
               </li>

@@ -17,6 +17,7 @@ import { StudentsModal } from './components/StudentProfile';
 import type { ReadingPreset } from './components/ReadingCheck';
 import { ToastView } from './components/Toast';
 import { VoiceHub } from './components/VoiceHub';
+import { inspectWorkbook } from './agent';
 import { useShikshaStore } from './store/useShikshaStore';
 import { REPORTS_TAB, SMS_TAB, type Workbook } from './types';
 
@@ -70,11 +71,13 @@ export default function App() {
   );
 
   const openPanel = useCallback(
-    (p: Panel) => {
-      setActiveTab(p === 'sms' ? SMS_TAB : p === 'reports' ? REPORTS_TAB : (workbook.sheets[0]?.name ?? SMS_TAB));
+    (p: Panel, tab?: 'marks' | 'diary') => {
+      const roles = inspectWorkbook(workbook);
+      const sheetTab = (tab === 'marks' ? roles.marks?.name : tab === 'diary' ? roles.diary?.name : undefined) ?? workbook.sheets[0]?.name ?? SMS_TAB;
+      setActiveTab(p === 'sms' ? SMS_TAB : p === 'reports' ? REPORTS_TAB : sheetTab);
       setPanel(p);
     },
-    [setActiveTab, workbook.sheets],
+    [setActiveTab, workbook],
   );
 
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
@@ -83,7 +86,6 @@ export default function App() {
   const cancelUpload = useCallback(() => setPendingUpload(null), []);
   const cancelReset = useCallback(() => setConfirmReset(false), []);
   const requestReset = useCallback(() => setConfirmReset(true), []);
-  const queuedSms = store.smsQueue.filter((m) => m.status === 'Queued').length;
 
   // Role-based access: scope the store to this user's classes and stamp their name on commits.
   const { setClassScope, setActor, switchClass, activeClassLabel, classList } = store;
@@ -104,7 +106,8 @@ export default function App() {
   }, [user?.id, user?.role]);
 
   const logout = useCallback(() => {
-    store.discardStaged(false);
+    // Shared phone: the next person must not see this person's draft, transcript or review.
+    store.clearSession();
     setMenuOpen(false);
     setPanel(null);
     setHeadteacherOpen(false);
@@ -135,14 +138,8 @@ export default function App() {
         classLabel={store.workbook.classLabel}
         classLabels={store.visibleClasses.map((c) => c.label)}
         online={store.online}
-        browserOnline={store.browserOnline}
-        onlineSetting={store.settings.online}
-        pendingSync={store.pendingSync}
-        syncing={store.syncing}
-        timeSavedSeconds={store.timeSavedSeconds}
         userName={user.name}
         onSwitchClass={store.switchClass}
-        onToggleOnline={() => store.updateSettings({ online: !store.settings.online })}
         onOpenMenu={() => setMenuOpen(true)}
       />
 
@@ -153,6 +150,9 @@ export default function App() {
             store={store}
             onOpenManage={() => setManageTab('students')}
             onOpenProfile={(name) => setProfile(name)}
+            onOpenPanel={openPanel}
+            onOpenStudents={() => setProfile(null)}
+            onBackToOverview={isHead ? () => setHeadteacherOpen(true) : null}
             readingRequest={readingRequest}
           />
         </section>
@@ -178,15 +178,12 @@ export default function App() {
 
       <MenuDrawer
         open={menuOpen}
-        queuedSms={queuedSms}
         onClose={closeMenu}
-        onOpenPanel={openPanel}
         onManage={() => setManageTab('students')}
-        onStudents={() => setProfile(null)}
         onHeadteacher={() => setHeadteacherOpen(true)}
         onStaff={() => setStaffOpen(true)}
         onActivity={() => setActivityOpen(true)}
-        onLogout={logout}
+        onLogout={() => store.guardLeave('log out', logout)}
         userName={user.name}
         isHeadteacher={isHead}
         onSettings={() => setSettingsOpen(true)}
@@ -259,6 +256,16 @@ export default function App() {
           store.resetDemo();
           setConfirmReset(false);
         }}
+      />
+
+      <ConfirmDialog
+        open={store.leavePrompt !== null}
+        title="Discard unsaved attendance?"
+        body={`You have ${store.draftChanges} attendance change${store.draftChanges === 1 ? '' : 's'} for Class ${store.workbook.classLabel} that ${store.draftChanges === 1 ? 'is' : 'are'} not saved. If you ${store.leavePrompt?.what ?? 'leave'} now, they are thrown away and the register stays as it was.`}
+        confirmLabel="Discard and continue"
+        tone="danger"
+        onCancel={store.cancelLeave}
+        onConfirm={store.confirmLeave}
       />
 
       <ToastView toast={store.toast} onClose={() => store.setToast(null)} />

@@ -12,7 +12,7 @@ npm install
 npm run dev            # http://localhost:5173
 npm run build          # strict type-check + production build in dist/
 npm run build:single   # one self-contained dist-single/index.html (works from a pen drive, no server)
-npm test               # 146 unit tests: demo flows, guardrails, day-wise attendance, multi-turn follow-ups
+npm test               # 156 unit tests: demo flows, guardrails, day-wise attendance, follow-ups, attendance drafts
 ```
 
 No API key is needed. The default parser is deterministic TypeScript and works fully offline.
@@ -173,6 +173,26 @@ Put them in `.env.local` (or Settings, headteacher login). Command parsing order
 parser. Gemini only extracts meaning into a strict JSON shape that is re-validated; name matching, guardrails and
 the diff stay deterministic, and phone numbers and marks are never sent. If a voice key is rejected or unreachable,
 the mic switches to the next engine (in the end the phone's own speech) and says so.
+
+## Daily home and manual attendance
+
+Teachers land on **Today**: the class and register date, one "Speak an update" button (with "Type instead"), and the
+real state of Attendance and Mid-day meals ("Attendance not started", "3 students unmarked", "0 meals recorded" vs
+"Meals not entered"). Everything else is one labelled list under **More**.
+
+Manual attendance is a draft (`src/lib/attendanceDraft.ts`): tapping Present / Absent and "Mark the rest present"
+write nothing. "Review changes" shows the class, date, absentees and every student who will be marked present; one
+"Save changes" writes the class through the same commit path as voice, with Undo. A draft belongs to one class and
+date; leaving with unsaved taps asks first, and logging out clears the draft, the transcript and any open review.
+
+Headteachers land on **School overview**, which leads with "Needs action today" (attendance not taken, meals not
+entered) and opens the class in one tap, with a "School overview" button to come back.
+
+Wording is deliberately literal: a save is "Saved on this phone" (there is no school server; the sync mark is a
+simulation), a parent message is a draft until the teacher sends it from their own SMS app, and with an online
+speech or AI key the audio or words spoken are sent to that service.
+
+The spreadsheet view ("Full register (Excel view)") still edits cells directly, like a spreadsheet.
 
 ## Follow-up turns
 
