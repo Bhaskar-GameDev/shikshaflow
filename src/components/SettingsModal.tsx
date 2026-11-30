@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Cpu, Eye, EyeOff, KeyRound, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { envWisprKey } from '../voice/useVoice';
-import { DEFAULT_GROQ_MODEL, LANG_LABEL, type Settings, type SmsLangSetting } from '../types';
+import { DEFAULT_GROQ_MODEL, ENV_GROQ_KEY, LANG_LABEL, type Settings, type SmsLangSetting } from '../types';
 
 interface SettingsModalProps {
   open: boolean;
@@ -49,7 +49,7 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
   }, [open, settings, onClose]);
 
   if (!open) return null;
-  const usingGroq = groqKey.trim() !== '';
+  const usingGroq = groqKey.trim() !== '' || ENV_GROQ_KEY !== '';
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 sm:items-center sm:p-4" onClick={onClose}>

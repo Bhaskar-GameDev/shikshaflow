@@ -6,6 +6,7 @@ import { useNoiseMeter } from '../hooks/useNoiseMeter';
 import { shortTime } from '../lib/dates';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { useVoice, type HeardMeta } from '../voice/useVoice';
+import { effectiveGroqKey } from '../types';
 import { ClassPlanCard } from './ClassPlanCard';
 import { DiffCard } from './DiffCard';
 import { ReadingCheck, type ReadingPreset } from './ReadingCheck';
@@ -98,6 +99,8 @@ export function VoiceHub({
 
   const voice = useVoice({
     wisprKey: settings.wisprKey,
+    groqKey: effectiveGroqKey(settings),
+    online: store.online,
     micLang: settings.micLang,
     onText: (text, meta) => submitRef.current(text, meta.confidence, meta),
   });
@@ -167,6 +170,10 @@ export function VoiceHub({
       const secs = m.latencyMs !== null ? ` · ${(m.latencyMs / 1000).toFixed(2)}s` : '';
       return `Transcribed by Wispr Flow${secs}${m.path === 'rest' ? ' · REST' : ''}`;
     }
+    if (m.engine === 'groq') {
+      const secs = m.latencyMs !== null ? ` · ${(m.latencyMs / 1000).toFixed(2)}s` : '';
+      return `Transcribed by Groq Whisper${secs}`;
+    }
     return 'Browser speech (mock mode)';
   })();
 
@@ -213,12 +220,18 @@ export function VoiceHub({
         <div className="mb-3 flex w-full items-center justify-between gap-2">
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${
-              voice.engine === 'wispr' ? 'bg-confirm-soft text-confirm-dark' : 'bg-warn-soft text-amber-900'
+              voice.engine === 'wispr' || voice.engine === 'groq' ? 'bg-confirm-soft text-confirm-dark' : 'bg-warn-soft text-amber-900'
             }`}
-            title={voice.engine === 'wispr' ? 'Speech is transcribed by the Wispr Flow API' : 'No Wispr Flow key yet - the mic uses browser speech'}
+            title={
+              voice.engine === 'wispr'
+                ? 'Speech is transcribed by the Wispr Flow API'
+                : voice.engine === 'groq'
+                  ? 'Speech is transcribed by Groq Whisper'
+                  : 'No Wispr Flow or Groq key yet - the mic uses browser speech'
+            }
           >
             <Sparkles size={13} aria-hidden />
-            {voice.engine === 'wispr' ? 'Wispr Flow API' : 'Mock mode · add Wispr key'}
+            {voice.engine === 'wispr' ? 'Wispr Flow API' : voice.engine === 'groq' ? 'Groq Whisper' : 'Mock mode · add Wispr key'}
           </span>
           <button
             type="button"
