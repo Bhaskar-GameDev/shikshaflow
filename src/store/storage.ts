@@ -192,5 +192,6 @@ export function loadSettings(): Settings {
     autoRun: pick('autoRun'),
     wisprKey: pick('wisprKey'),
     sarvamKey: pick('sarvamKey'),
+    geminiKey: pick('geminiKey'),
   };
 }
