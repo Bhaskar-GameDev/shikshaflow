@@ -149,6 +149,23 @@ name matching, guardrails and the diff are always deterministic. Only the transc
 names are sent; phone numbers and marks never leave the browser. The key is kept in this browser's
 `localStorage`, which is fine for a demo but not for a shared computer.
 
+## Groq voice transcription
+
+When there is no Wispr Flow key but there is a Groq key, the mic records with the same recorder
+(auto-stops after a pause) and sends a 16 kHz WAV to Groq Whisper (`whisper-large-v3-turbo`,
+`src/lib/groqTranscribe.ts`). Engine order: Wispr Flow -> Groq Whisper (online only) -> browser speech.
+The badge shows "Groq Whisper" and the card shows "Transcribed by Groq Whisper · 0.6s".
+
+Put the key in a local, git-ignored `.env.local` (see `.env.example`):
+
+```
+VITE_GROQ_API_KEY=gsk_...
+```
+
+A key saved in Settings overrides it. Note: `VITE_` variables are baked into the built JS, so anyone
+who opens a build made with this file can read the key. Do not deploy such a build publicly; use a small
+server-side proxy for production.
+
 ## What is simulated
 
 - **Ambient noise meter** - a simulation with a toggle, as specified; it does not read the real microphone level.
