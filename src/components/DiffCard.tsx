@@ -252,21 +252,13 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
   return (
     <section className="card animate-slideUp overflow-hidden border-2 border-ink" aria-label="Pending diff confirmation">
       <header className="flex flex-wrap items-center justify-between gap-2 bg-ink px-4 py-2.5 text-white">
-        <h3 className="text-base font-bold">Check &amp; confirm</h3>
-        <span className="rounded-md bg-white/20 px-2 py-0.5 text-xs font-semibold">
-          {staged.source === 'groq' ? 'Parsed by Groq' : 'Parsed on device'}
-        </span>
+        <h3 className="text-base font-bold">Check before saving</h3>
+        <span className="text-xs text-white/80">Nothing is saved yet</span>
       </header>
 
       <div className="space-y-3 p-4">
         <blockquote className="border-l-4 border-ink-soft pl-3 text-sm italic text-slate-600">“{staged.transcript}”</blockquote>
         <StatTiles plan={plan} />
-        {staged.notice && (
-          <p className="flex items-start gap-2 rounded-lg bg-slate-100 p-2 text-xs text-slate-600">
-            <Info size={14} className="mt-0.5 shrink-0" aria-hidden />
-            {staged.notice}
-          </p>
-        )}
 
         {plan.ambiguities.map((a) => (
           <AmbiguityBlock key={a.key} item={a} onFix={onFix} />
@@ -303,10 +295,16 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
         {cells > 0 && (
           <details className="group rounded-lg border border-slate-200 bg-white" open={cells <= 4}>
             <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm font-semibold text-slate-700">
-              Show {cells} sheet change{cells === 1 ? '' : 's'} (exact cells)
+              See exact changes in the register ({cells})
               <ChevronDown size={16} className="transition-transform group-open:rotate-180" aria-hidden />
             </summary>
             <div className="space-y-2 px-2 pb-2">
+              {staged.notice && (
+                <p className="flex items-start gap-2 rounded-lg bg-slate-100 p-2 text-xs text-slate-500">
+                  <Info size={14} className="mt-0.5 shrink-0" aria-hidden />
+                  {staged.notice}
+                </p>
+              )}
               {[...groups.entries()].map(([sheet, list]) => (
                 <ul key={sheet} className="space-y-1" aria-label={`Changes in ${sheet}`}>
                   {list.map((m) => (
@@ -345,7 +343,7 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
         {blocked && (
           <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-warn-dark" role="status">
             <TriangleAlert size={16} aria-hidden />
-            Resolve {totalBlockers} item{totalBlockers === 1 ? '' : 's'} to enable saving.
+            {totalBlockers === 1 ? 'Answer the question above to save.' : `Answer the ${totalBlockers} questions above to save.`}
           </p>
         )}
         <div className="flex flex-col gap-2 sm:flex-row">
@@ -356,16 +354,16 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
             className="btn-confirm min-h-14 flex-1 text-base"
           >
             <Check size={20} aria-hidden />
-            Confirm &amp; Save
+            Yes, save
           </button>
           <button type="button" onClick={onDiscard} className="btn-ghost min-h-14">
             <X size={18} aria-hidden />
-            Discard
+            Cancel
           </button>
         </div>
         {!blocked && !nothing && (
           <p className="mt-2 text-center text-xs text-slate-500">
-            Nothing is saved until you confirm. Or just say <span className="font-semibold">“confirm”</span>.
+            You can also say <span className="font-semibold">“confirm”</span> or <span className="font-semibold">“cancel”</span>.
           </p>
         )}
       </footer>
