@@ -12,7 +12,7 @@ npm install
 npm run dev            # http://localhost:5173
 npm run build          # strict type-check + production build in dist/
 npm run build:single   # one self-contained dist-single/index.html (works from a pen drive, no server)
-npm test               # 33 unit tests covering the five demo flows and every guardrail
+npm test               # 98 unit tests: demo flows, guardrails, day-wise attendance
 ```
 
 No API key is needed. The default parser is deterministic TypeScript and works fully offline.
@@ -47,6 +47,19 @@ First launch opens straight into **Class 6A** (40 students) and **3B** (32) with
 (menu -> *Load demo classes* restores them). The four **Try it** buttons play a full voice flow with
 no mic: Hinglish, Tenglish, *Which Ravi?* and *Noisy class*. The header's **min saved** counter is a
 conservative estimate per commit (`src/lib/timeSaved.ts`).
+
+## Day-wise register
+
+Attendance is kept per day. The register's single `Status` column shows the selected day; the dated history
+(`src/lib/dayAttendance.ts`) is the source of truth.
+
+- **Every day starts fresh.** Opening the app, switching class, or midnight passing (even with the app left open)
+  loads that day's roll call - blank if none yet. Yesterday's marks are never carried into today.
+- **First roll call of the day:** "Sita aur Arjun absent" marks everyone else present. Later commands that day
+  change only the students named. Ambiguous names ("Which Ravi?") are left alone until answered.
+- **Back-fill a missed day:** pick a date in the bar above the mic ("Saving to 28-11-2026"). Voice and taps then
+  save attendance, MDM and diary to that date. Future dates are blocked.
+- **Undo remembers its date:** undoing a change saved to another day asks you to open that day first.
 
 ## Roles: teacher and headteacher
 
