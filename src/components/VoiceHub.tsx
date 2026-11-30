@@ -199,7 +199,7 @@ export function VoiceHub({
       const secs = m.latencyMs !== null ? ` · ${(m.latencyMs / 1000).toFixed(2)}s` : '';
       return `Transcribed by Groq Whisper${secs}${m.fallbackFrom ? ' · Sarvam failed, used backup' : ''}`;
     }
-    return 'Browser speech (mock mode)';
+    return "Heard by this phone's speech";
   })();
 
   const extraBlockers = store.extraPlans.reduce((n, e) => n + e.plan.blockers, 0);
