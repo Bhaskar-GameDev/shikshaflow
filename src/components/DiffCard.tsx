@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, Check, ChevronDown, CircleHelp, Columns3, Info, MessageSquareText, Phone, Sparkles, TriangleAlert, UserCheck, UserMinus, UserX, Utensils, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, CircleHelp, Pencil, Columns3, Info, MessageSquareText, Phone, Sparkles, TriangleAlert, UserCheck, UserMinus, UserX, Utensils, X } from 'lucide-react';
 import { SKIP, type Ambiguity, type Mutation, type Plan, type PlanFix, type PlanWarning, type SmsDraft, type SmsEdit, type StagedState, type TraceStep } from '../agent';
 import { LANG_LABEL, type CellValue, type Lang } from '../types';
 
@@ -17,6 +17,69 @@ interface DiffCardProps {
   onAnswerQuestion?: (optionId: string | null) => void;
   /** Pipeline trace of the turn that produced this preview. */
   trace?: TraceStep[];
+  /** "Class 6A · Today, Mon 30 Nov 2026": where these changes will be saved. */
+  dateLabel?: string;
+  /** Puts what was said back in the typing box so it can be corrected. */
+  onEditTranscript?: () => void;
+}
+
+/**
+ * The review in plain words, grouped the way a teacher thinks about it: attendance, meals,
+ * then anything else. Cell-level detail stays available underneath.
+ */
+function PlainSummary({ plan }: { plan: Plan }) {
+  const { stats } = plan;
+  const attSheet = stats.attendance ? plan.mutations.find((m) => /^(present|absent|p|a)$/i.test(String(m.newValue ?? '')))?.sheet : undefined;
+  const mealCell = stats.mdm !== null ? plan.mutations.find((m) => /mdm|meal/i.test(m.column) && m.newValue === stats.mdm) : undefined;
+  const others = plan.mutations.filter((m) => m.sheet !== attSheet && m.sheet !== mealCell?.sheet && !m.derived);
+  const bySheet = new Map<string, Mutation[]>();
+  for (const m of others) bySheet.set(m.sheet, [...(bySheet.get(m.sheet) ?? []), m]);
+  const fresh = plan.warnings.find((w) => w.id === 'fresh-day');
+  if (!stats.attendance && !mealCell && others.length === 0) return null;
+  return (
+    <div className="space-y-3">
+      {stats.attendance && (
+        <section aria-label="Attendance" className="rounded-lg border border-slate-200 p-3">
+          <h4 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+            <UserCheck size={16} aria-hidden /> Attendance
+          </h4>
+          <p className="mt-1 text-sm text-slate-800">
+            <span className="inline-flex items-center gap-1 font-semibold text-danger-dark">
+              <UserX size={14} aria-hidden /> Absent ({stats.absent}):
+            </span>{' '}
+            {stats.absentNames.length > 0 ? stats.absentNames.join(', ') : stats.absent > 0 ? 'waiting for your answer below' : 'nobody'}
+          </p>
+          <p className="mt-0.5 text-sm text-slate-800">
+            <span className="font-semibold text-confirm-dark">Present:</span> {stats.present} of {stats.roster}
+          </p>
+          {fresh && <p className="mt-0.5 text-sm text-slate-600">Everyone else will be marked present. Only the students you named are absent.</p>}
+        </section>
+      )}
+      {mealCell && (
+        <section aria-label="Mid-day meals" className="rounded-lg border border-slate-200 p-3">
+          <h4 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+            <Utensils size={16} aria-hidden /> Mid-day meals
+          </h4>
+          <p className="mt-1 text-sm text-slate-800">
+            Meals served: <span className="text-slate-500">{mealCell.oldValue === null || mealCell.oldValue === '' ? 'not entered' : String(mealCell.oldValue)}</span> → <strong>{String(mealCell.newValue)}</strong>
+          </p>
+        </section>
+      )}
+      {[...bySheet.entries()].map(([sheet, list]) => (
+        <section key={sheet} aria-label={sheet} className="rounded-lg border border-slate-200 p-3">
+          <h4 className="text-sm font-bold text-slate-900">{sheet.replace(/_/g, ' ')}</h4>
+          <ul className="mt-1 space-y-0.5 text-sm text-slate-800">
+            {list.slice(0, 6).map((m) => (
+              <li key={m.id}>
+                {m.rowLabel} · {m.column.replace(/_/g, ' ')}: <span className="text-slate-500">{show(m.oldValue)}</span> → <strong className={m.flag === 'range' ? 'text-warn-dark' : ''}>{show(m.newValue)}</strong>
+              </li>
+            ))}
+            {list.length > 6 && <li className="text-slate-500">and {list.length - 6} more - see all changes below</li>}
+          </ul>
+        </section>
+      ))}
+    </div>
+  );
 }
 
 /** The agent's own trace, in plain words: which parser handled the turn and what went wrong, if anything. */
@@ -263,7 +326,7 @@ export function StatTiles({ plan }: { plan: Plan }) {
  * `[Tab] Row -> Column: Old -> New`, plus anything the teacher must resolve.
  * The sheet is not touched until Confirm & Update Sheet is pressed.
  */
-export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard, extraBlockers = 0, extraChanges = false, onAnswerQuestion, trace = [] }: DiffCardProps) {
+export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard, extraBlockers = 0, extraChanges = false, onAnswerQuestion, trace = [], dateLabel, onEditTranscript }: DiffCardProps) {
   const groups = new Map<string, Mutation[]>();
   for (const m of plan.mutations) groups.set(m.sheet, [...(groups.get(m.sheet) ?? []), m]);
   const cells = plan.mutations.length;
@@ -274,30 +337,31 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
   const totalBlockers = plan.blockers + extraBlockers + (question ? 1 : 0);
   const blocked = totalBlockers > 0;
   const attention = plan.warnings.filter((w) => w.tone !== 'info');
-  const infos = plan.warnings.filter((w) => w.tone === 'info');
+  const infos = plan.warnings.filter((w) => w.tone === 'info' && !(w.id === 'fresh-day' && plan.stats.attendance));
 
   return (
     <section className="card animate-slideUp overflow-hidden border-2 border-ink" aria-label="Pending diff confirmation">
-      <header className="flex flex-wrap items-center justify-between gap-2 bg-ink px-4 py-2.5 text-white">
-        <h3 className="text-base font-bold">Check before saving</h3>
-        <span className="text-xs text-white/80">Nothing is saved yet</span>
+      <header className="bg-ink px-4 py-2.5 text-white">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-bold">Review changes</h3>
+          <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs font-semibold">Not saved yet</span>
+        </div>
+        {dateLabel && <p className="text-sm text-white/90">{dateLabel}</p>}
       </header>
 
       <div className="space-y-3 p-4">
-        <blockquote className="border-l-4 border-ink-soft pl-3 text-sm italic text-slate-600">“{staged.transcript}”</blockquote>
-        <p className={`-mt-1 flex items-start gap-1.5 text-xs ${staged.source === 'local' && staged.notice ? 'text-warn-dark' : 'text-slate-500'}`}>
-          <Sparkles size={13} className="mt-0.5 shrink-0" aria-hidden />
-          <span>
-            {staged.source === 'gemini'
-              ? 'Understood by Gemini'
-              : staged.source === 'groq'
-                ? 'Understood by Groq'
-                : staged.notice
-                  ? `Understood on this phone · ${staged.notice}`
-                  : 'Understood on this phone (no AI key set)'}
-          </span>
-        </p>
-        <StatTiles plan={plan} />
+        <div className="flex items-start gap-2">
+          <p className="min-w-0 flex-1 text-sm text-slate-700">
+            <span className="font-semibold text-slate-600">You said: </span>“{staged.transcript}”
+          </p>
+          {onEditTranscript && (
+            <button type="button" onClick={onEditTranscript} className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-sm font-bold text-ink hover:bg-ink-soft">
+              <Pencil size={14} aria-hidden />
+              Edit
+            </button>
+          )}
+        </div>
+        <PlainSummary plan={plan} />
 
         {question && (
           <div className="rounded-lg border-2 border-warn bg-warn-soft p-3" role="group" aria-label="Question">
@@ -373,7 +437,7 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
         {cells > 0 && (
           <details className="group rounded-lg border border-slate-200 bg-white" open={cells <= 4}>
             <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm font-semibold text-slate-700">
-              See exact changes in the register ({cells})
+              All changes in the register ({cells})
               <ChevronDown size={16} className="transition-transform group-open:rotate-180" aria-hidden />
             </summary>
             <div className="space-y-2 px-2 pb-2">
@@ -398,7 +462,7 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
           <div>
             <p className="label mb-1.5 flex items-center gap-1.5">
               <MessageSquareText size={14} aria-hidden />
-              Parent SMS draft{plan.smsDrafts.length === 1 ? '' : 's'} · queued on confirm
+              Parent message draft{plan.smsDrafts.length === 1 ? '' : 's'} · not sent until you send {plan.smsDrafts.length === 1 ? 'it' : 'them'} from your phone
             </p>
             <div className="space-y-2">
               {plan.smsDrafts.map((d) => (
@@ -412,14 +476,24 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
           <WarningBlock key={w.id} warning={w} onFix={onFix} />
         ))}
 
-        {trace.length > 0 && (
-          <details className="rounded-lg border border-slate-200 bg-white">
-            <summary className="cursor-pointer list-none px-3 py-2 text-xs font-semibold text-slate-600">How this was handled</summary>
-            <div className="px-3 pb-2">
-              <TraceList steps={trace} />
-            </div>
-          </details>
-        )}
+        <details className="rounded-lg border border-slate-200 bg-white">
+          <summary className="cursor-pointer list-none px-3 py-2 text-xs font-semibold text-slate-600">Details for troubleshooting</summary>
+          <div className="space-y-2 px-3 pb-2">
+            <p className="flex items-start gap-1.5 text-xs text-slate-600">
+              <Sparkles size={13} className="mt-0.5 shrink-0" aria-hidden />
+              <span>
+                {staged.source === 'gemini'
+                  ? 'Understood by Gemini (online)'
+                  : staged.source === 'groq'
+                    ? 'Understood by Groq (online)'
+                    : staged.notice
+                      ? `Understood on this phone · ${staged.notice}`
+                      : 'Understood on this phone'}
+              </span>
+            </p>
+            <TraceList steps={trace} />
+          </div>
+        </details>
 
         {nothing && !blocked && (
           <p className="rounded-lg bg-slate-100 p-3 text-sm text-slate-600">Nothing to write to the sheet for this command.</p>
@@ -438,10 +512,10 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
             type="button"
             onClick={onConfirm}
             disabled={blocked || nothing}
-            className="btn-confirm min-h-14 flex-1 text-base"
+            className="btn-primary min-h-14 flex-1 text-base"
           >
             <Check size={20} aria-hidden />
-            Yes, save
+            Save changes
           </button>
           <button type="button" onClick={onDiscard} className="btn-ghost min-h-14">
             <X size={18} aria-hidden />

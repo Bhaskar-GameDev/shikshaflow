@@ -28,6 +28,16 @@ import { estimateSavedSeconds } from '../lib/timeSaved';
 import { describePlanForAudit, logEvent, type AuditDetail } from '../lib/audit';
 import { normalizeDateCell, toDisplayDate, toISODate, toTimestamp, uid } from '../lib/dates';
 import { atDate, hydrateDay, recordDay, repairCarriedOverDays } from '../lib/dayAttendance';
+import {
+  draftChangeCount,
+  draftInScope,
+  draftPlan,
+  emptyDraft,
+  markRestPresent as draftMarkRest,
+  mealsPlan,
+  setDraftMark,
+  type AttendanceDraft,
+} from '../lib/attendanceDraft';
 import { phrase, spokenPlan, type Spoken } from '../lib/phrases';
 import { speak, stopSpeaking } from '../lib/speech';
 import { exportSheetCsv, exportSmsCsv, exportWorkbookXlsx, parseWorkbookFile } from '../lib/xlsxIO';
@@ -234,6 +244,10 @@ export function useShikshaStore() {
   const [pipelineTrace, setPipelineTrace] = useState<TraceStep[]>([]);
   /** Trace of the most recent turn, including ones that changed nothing (failures, questions, lookups). */
   const [lastTrace, setLastTrace] = useState<TraceStep[]>([]);
+  /** Manual attendance taps, held as a draft until the teacher reviews and saves them. */
+  const [attDraft, setAttDraft] = useState<AttendanceDraft | null>(null);
+  /** Asked before leaving a class / date / user with unsaved attendance taps. */
+  const [leavePrompt, setLeavePrompt] = useState<{ what: string; run: () => void } | null>(null);
   const [banner, setBanner] = useState<Banner | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -377,7 +391,7 @@ export function useShikshaStore() {
       setSyncing(false);
       if (offlineBacklog.current) {
         offlineBacklog.current = false;
-        showToast(`Back online - ${count} queued change${count === 1 ? '' : 's'} synced.`, 'ok');
+        showToast(`Back online. Your ${count} change${count === 1 ? ' is' : 's are'} still saved on this phone (no school server in this build).`, 'ok');
       }
     }, 1100);
     return () => window.clearTimeout(id);
@@ -520,7 +534,7 @@ export function useShikshaStore() {
       {
         id: 'commit',
         label: 'Committed by teacher',
-        detail: `${plan.headline} · ${online ? 'syncing' : 'queued offline'} · undo available`,
+        detail: `${plan.headline} · saved on this phone · undo available`,
         status: 'ok',
       },
     ]);
@@ -534,11 +548,11 @@ export function useShikshaStore() {
       otherClasses.length > 0 ? `${otherClasses.length + 1} classes` : '',
       removals.length > 0 ? `${removals.length} student${removals.length === 1 ? '' : 's'} removed` : '',
       cells > 0 ? `${cells} cell${cells === 1 ? '' : 's'} updated` : '',
-      sms.length > 0 ? `${sms.length} SMS queued` : '',
+      sms.length > 0 ? `${sms.length} parent message draft${sms.length === 1 ? '' : 's'} ready to send` : '',
     ]
       .filter(Boolean)
       .join(' · ');
-    showToast(online ? `Saved: ${what}.` : `Saved on this device: ${what}. Will sync when online.`, online ? 'ok' : 'warn');
+    showToast(`Saved on this phone: ${what}.`, 'ok');
     say(phrase(online ? 'saved' : 'savedOffline', voiceLang.current));
   };
 
@@ -1147,13 +1161,16 @@ export function useShikshaStore() {
   // Midnight rollover: if the app stays open past midnight (or the phone wakes up the next
   // morning) while showing "today", move to the new day with a blank roll call.
   const dayRef = useRef(toISODate(new Date()));
+  /** Number of unsaved attendance taps for the class and date on screen. */
+  const dirtyRef = useRef(0);
   useEffect(() => {
     const check = (): void => {
       const now = toISODate(new Date());
       if (now === dayRef.current) return;
       const previous = dayRef.current;
       dayRef.current = now;
-      if (attendanceDate === previous) {
+      // An unsaved attendance draft keeps its day on screen; the teacher saves or discards it first.
+      if (attendanceDate === previous && dirtyRef.current === 0) {
         selectAttendanceDate(now, { quiet: true });
         showToast(`New day - fresh roll call for ${toDisplayDate(new Date())}.`, 'info');
       }
@@ -1285,6 +1302,94 @@ export function useShikshaStore() {
       details: blank.map(({ r }) => ({ text: `${String(r[nameCol])}: (empty) → Present`, student: String(r[nameCol]), attendance: true })),
     });
   }, [flash, showToast, workbook]);
+
+  // ── Manual attendance draft: taps are held here, reviewed, then saved once ──
+  const draft = draftInScope(attDraft, workbook.classLabel, attendanceDate);
+  const draftChanges = useMemo(() => (draft ? draftChangeCount(workbook, draft) : 0), [draft, workbook]);
+  dirtyRef.current = draftChanges;
+
+  const tapAttendance = useCallback(
+    (rowIndex: number, status: 'Present' | 'Absent') => {
+      setAttDraft((d) => setDraftMark(workbook, draftInScope(d, workbook.classLabel, attendanceDate) ?? emptyDraft(workbook.classLabel, attendanceDate), rowIndex, status));
+    },
+    [workbook, attendanceDate],
+  );
+  const draftRestPresent = useCallback(() => {
+    setAttDraft((d) => draftMarkRest(workbook, draftInScope(d, workbook.classLabel, attendanceDate) ?? emptyDraft(workbook.classLabel, attendanceDate)));
+  }, [workbook, attendanceDate]);
+  const discardDraft = useCallback(() => setAttDraft(null), []);
+
+  /** Writes a plan made outside the voice flow (attendance draft, meal count) through the same commit and Undo path. */
+  const commitDirect = (plan: Plan, note: string): void => {
+    const now = new Date();
+    const commitId = uid('commit');
+    const result = applyPlan(workbook, plan, commitId, now);
+    const roles = inspectWorkbook(workbook);
+    const savedSeconds = estimateSavedSeconds(plan, roles.attendance?.name ?? null, roles.mdm?.name ?? null, roles.marks?.name ?? null, roles.diary?.name ?? null);
+    addSaved(savedSeconds);
+    logEvent('commit', plan.headline, {
+      classLabel: workbook.classLabel,
+      details: [{ text: note }, ...describePlanForAudit(plan, roles.attendance?.name ?? null, roles.attendance?.cols.status ?? null)],
+    });
+    setWorkbook(result.workbook);
+    setUndoStack((st) => [...st, { ...result.undo, date: attendanceDate, smsIds: [], savedSeconds }].slice(-UNDO_LIMIT));
+    setSyncLog((log) =>
+      [{ id: commitId, at: toTimestamp(now), kind: 'commit' as const, summary: plan.headline, cellCount: plan.mutations.length, synced: false, by: actor || undefined, classLabel: workbook.classLabel || undefined }, ...log].slice(0, SYNC_LOG_LIMIT),
+    );
+    flash(result.changedKeys, 'commit');
+  };
+
+  /** Saves the reviewed attendance draft (and, if given, the meal count) in one go. */
+  const saveAttendanceDraft = (meals: number | null): boolean => {
+    if (!draft) return false;
+    const plan = draftPlan(workbook, draft, atDate(attendanceDate), meals);
+    setAttDraft(null);
+    if (!plan) {
+      showToast('Nothing to save - the register already matches.', 'info');
+      return false;
+    }
+    commitDirect(plan, 'Attendance taken by tapping, reviewed and saved');
+    showToast(`Saved on this phone: ${plan.headline}.`, 'ok');
+    return true;
+  };
+
+  /** Records the mid-day meal count for the day on screen. 0 is saved as a real value. */
+  const saveMeals = (meals: number): boolean => {
+    const plan = mealsPlan(workbook, meals, atDate(attendanceDate), settings.smsLang);
+    if (plan.mutations.length === 0) {
+      showToast(`Meals served is already ${meals} for this day.`, 'info');
+      return false;
+    }
+    commitDirect({ ...plan, headline: `Meals served: ${meals}` }, 'Meal count entered by hand');
+    showToast(`Saved on this phone: ${meals} meals served.`, 'ok');
+    return true;
+  };
+
+  /** Runs `run` now, or asks first when attendance taps are still unsaved. */
+  const guardLeave = useCallback((what: string, run: () => void) => {
+    if (dirtyRef.current > 0) setLeavePrompt({ what, run });
+    else run();
+  }, []);
+  const confirmLeave = (): void => {
+    const p = leavePrompt;
+    setLeavePrompt(null);
+    setAttDraft(null);
+    dirtyRef.current = 0;
+    p?.run();
+  };
+  const cancelLeave = useCallback(() => setLeavePrompt(null), []);
+
+  /** Shared phone: nothing the previous user was doing may stay on screen for the next one. */
+  const clearSession = useCallback(() => {
+    setStaged(null);
+    setExtraStages([]);
+    setAttDraft(null);
+    setLeavePrompt(null);
+    setBanner(null);
+    setPipelineTrace([]);
+    setLastTrace([]);
+    stopSpeaking();
+  }, []);
 
   const addSheet = useCallback(
     (rawName: string, columns: string[]) => {
@@ -1450,7 +1555,7 @@ export function useShikshaStore() {
         createdAt: toTimestamp(new Date()),
       };
       setSmsQueue((q) => [next, ...q]);
-      showToast(`SMS queued for ${item.studentName}.`, 'ok');
+      showToast(`Message draft ready for ${item.studentName}'s parent. Send it from your phone.`, 'ok');
       logEvent('sms_queued', `Queued an SMS for the parent of ${item.studentName}`, {
         classLabel: workbook.classLabel,
         details: [{ text: item.text, student: item.studentName }],
@@ -1552,7 +1657,7 @@ export function useShikshaStore() {
     markAllSmsSent,
     deleteSms,
     createClass,
-    switchClass,
+    switchClass: (label: string) => guardLeave(`switch to Class ${label}`, () => switchClass(label)),
     renameClass,
     deleteClass,
     updateCell,
@@ -1560,7 +1665,19 @@ export function useShikshaStore() {
     deleteSheetRow,
     markAllPresent,
     markRestPresent,
-    selectAttendanceDate,
+    selectAttendanceDate: (date: string, opts?: { quiet?: boolean }) => guardLeave('change the date', () => selectAttendanceDate(date, opts)),
+    draft,
+    draftChanges,
+    tapAttendance,
+    draftRestPresent,
+    discardDraft,
+    saveAttendanceDraft,
+    saveMeals,
+    guardLeave,
+    leavePrompt,
+    confirmLeave,
+    cancelLeave,
+    clearSession,
     syncMdmFromAttendance,
     toggleAttendanceStatus,
     addSheet,

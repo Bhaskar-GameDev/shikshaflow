@@ -1,15 +1,12 @@
 import { useEffect, useRef } from 'react';
-import { BarChart3, Download, History, KeyRound, LogOut, School, UsersRound, GraduationCap, MessageSquareText, Settings, Sparkles, Table2, Trash2, Upload, X } from 'lucide-react';
+import { Download, History, KeyRound, LogOut, School, GraduationCap, Settings, Sparkles, Trash2, Upload, X } from 'lucide-react';
 
 export type Panel = 'sheet' | 'reports' | 'sms';
 
 interface MenuDrawerProps {
   open: boolean;
-  queuedSms: number;
   onClose: () => void;
-  onOpenPanel: (panel: Panel) => void;
   onManage: () => void;
-  onStudents: () => void;
   onHeadteacher: () => void;
   onSettings: () => void;
   onUpload: (file: File) => void;
@@ -23,7 +20,7 @@ interface MenuDrawerProps {
   isHeadteacher: boolean;
 }
 
-/** Everything that isn't "speak and confirm" lives here, off the main screen. */
+/** Account, class set-up and files. Daily tasks live on the home screen, not here. */
 export function MenuDrawer(props: MenuDrawerProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -67,22 +64,25 @@ export function MenuDrawer(props: MenuDrawerProps) {
           </button>
         </div>
         <div className="flex-1 space-y-1 overflow-y-auto p-2">
-          {props.isHeadteacher && item(<School size={18} />, 'Headteacher view', props.onHeadteacher)}
-          {item(<UsersRound size={18} />, 'Students and their progress', props.onStudents)}
-          {item(<Table2 size={18} />, 'Full register (spreadsheet)', () => props.onOpenPanel('sheet'))}
-          {item(<MessageSquareText size={18} />, 'Parent messages', () => props.onOpenPanel('sms'), props.queuedSms > 0 ? String(props.queuedSms) : undefined)}
-          {item(<BarChart3 size={18} />, 'Reports', () => props.onOpenPanel('reports'))}
+          {props.isHeadteacher && item(<School size={18} />, 'School overview', props.onHeadteacher)}
+          {item(<GraduationCap size={18} />, props.isHeadteacher ? 'Classes and students' : 'Add or remove students', props.onManage)}
+          {props.isHeadteacher && item(<KeyRound size={18} />, 'Staff and PINs', props.onStaff)}
           {item(<History size={18} />, 'Activity log', props.onActivity)}
-          <hr className="my-2 border-slate-200" />
-          {item(<GraduationCap size={18} />, props.isHeadteacher ? 'Classes & students' : 'My students', props.onManage)}
-          {props.isHeadteacher && item(<KeyRound size={18} />, 'Staff & PINs', props.onStaff)}
+          <hr className="my-1 border-slate-200" />
           {props.isHeadteacher && item(<Upload size={18} />, 'Open an Excel register', () => fileInput.current?.click(), undefined, false, true)}
           {item(<Download size={18} />, 'Download as Excel', props.onExport)}
           {item(<Settings size={18} />, 'Settings', props.onSettings)}
-          <hr className="my-2 border-slate-200" />
-          {props.isHeadteacher && item(<Sparkles size={18} />, 'Load demo classes', props.onLoadDemo)}
-          {props.isHeadteacher && item(<Trash2 size={18} />, 'Clear register', props.onClear, undefined, true)}
+          <hr className="my-1 border-slate-200" />
           {item(<LogOut size={18} />, 'Log out / switch teacher', props.onLogout)}
+          {props.isHeadteacher && (
+            <details className="mt-3 rounded-lg border border-slate-200">
+              <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-semibold text-slate-600">Demo data and reset</summary>
+              <div className="px-1 pb-1">
+                {item(<Sparkles size={18} />, 'Load demo classes', props.onLoadDemo)}
+                {item(<Trash2 size={18} />, 'Clear the whole register…', props.onClear, undefined, true)}
+              </div>
+            </details>
+          )}
         </div>
         <input
           ref={fileInput}

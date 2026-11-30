@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, CalendarDays, UserCheck, Info, LoaderCircle, Mic, Pencil, Play, Square, TriangleAlert, Undo2, Volume2, VolumeX, X, Zap } from 'lucide-react';
+import { ArrowLeft, BarChart3, BookOpen, CalendarDays, Check, ChevronRight, ClipboardList, Info, Keyboard, LoaderCircle, MessageSquareText, Mic, NotebookPen, Pencil, Play, Square, Table2, TriangleAlert, Undo2, UserCheck, UsersRound, Utensils, Volume2, VolumeX, Wifi, WifiOff, X, Zap } from 'lucide-react';
 import { matchName, rosterKey } from '../agent';
 import { DEMO_SCENARIOS, type DemoScenario } from '../data/demoScenarios';
 import { useNoiseMeter } from '../hooks/useNoiseMeter';
-import { shortTime, toDisplayDate, toISODate } from '../lib/dates';
+import { attendanceState, hasMealsTab, mealsRecorded } from '../lib/attendanceDraft';
+import { shortTime, toISODate } from '../lib/dates';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { useVoice, type HeardMeta } from '../voice/useVoice';
 import { effectiveGroqKey, effectiveSarvamKey } from '../types';
@@ -16,8 +17,14 @@ import { NoiseMeter } from './NoiseMeter';
 import { SetupWizard } from './SetupWizard';
 
 /** One input event that adds this many characters is a dictation app (Wispr Flow desktop) or a paste, not typing. */
-/** Tappable examples on the Speak tab: each one runs like a spoken command (still needs Confirm). */
-const TRY_SAYING = ['Ravi Teja aur Sita absent', 'MDM 38', 'UT2 Maths: Priya 18, Arjun 15', 'Period 3: Fractions, 38 present'];
+/** The one example shown next to the speak button. */
+const EXAMPLE = 'Ravi aur Sita absent, MDM 38';
+
+/** "Mon 30 Nov 2026" */
+function longDate(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+}
 const DICTATION_BURST_CHARS = 8;
 /** Quiet time after a burst before the agent runs, so a multi-part dictation can finish landing. */
 const AUTO_RUN_DELAY_MS = 1200;
@@ -40,38 +47,37 @@ function parseReadingCommand(text: string, names: string[]): ReadingPreset | nul
   };
 }
 
-/** The one screen: tap the mic, speak, check the card, confirm. */
+/**
+ * The teacher's daily home: which class and day, one way to speak or type an update, and the
+ * state of today's attendance and meals. Attendance and the reading check open from here.
+ */
 export function VoiceHub({
   store,
   onOpenManage,
   onOpenProfile,
+  onOpenPanel,
+  onOpenStudents,
+  onBackToOverview,
   readingRequest,
 }: {
   store: ShikshaStore;
   onOpenManage: () => void;
   onOpenProfile: (name: string) => void;
+  /** Opens the register, parent messages or reports; `tab` picks the marks or diary sheet. */
+  onOpenPanel: (panel: 'sheet' | 'sms' | 'reports', tab?: 'marks' | 'diary') => void;
+  onOpenStudents: () => void;
+  /** Headteacher only: back to the school overview. */
+  onBackToOverview?: (() => void) | null;
   /** Set by "New reading check" in a profile; the nonce re-triggers for the same student. */
   readingRequest: (ReadingPreset & { nonce: number }) | null;
 }) {
   const { settings, staged, plan, banner, busy, undoStack, workbook } = store;
-  type Mode = 'attendance' | 'admin' | 'reading';
-  const [mode, setModeState] = useState<Mode>(() => {
-    try {
-      const saved = window.localStorage.getItem('shikshaflow.homeTab.v1');
-      if (saved === 'attendance' || saved === 'admin' || saved === 'reading') return saved;
-    } catch {
-      /* storage blocked: use the default */
-    }
-    return 'attendance';
-  });
-  const setMode = (m: Mode): void => {
-    setModeState(m);
-    try {
-      window.localStorage.setItem('shikshaflow.homeTab.v1', m);
-    } catch {
-      /* remembering the tab is only a convenience */
-    }
-  };
+  type Mode = 'home' | 'attendance' | 'reading';
+  const [mode, setMode] = useState<Mode>('home');
+  /** The typing box: open by default with a keyboard (desktop dictation types into it), behind "Type instead" on phones. */
+  const [typing, setTyping] = useState<boolean>(() => !(typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches));
+  const [mealsOpen, setMealsOpen] = useState(false);
+  const [mealsText, setMealsText] = useState('');
   const [readingPreset, setReadingPreset] = useState<ReadingPreset | null>(null);
   useEffect(() => {
     if (readingRequest) {
@@ -164,24 +170,6 @@ export function VoiceHub({
 
   const run = (): void => submit(transcript, confidence.current, 'typed');
   const lastCommit = undoStack[undoStack.length - 1];
-  const listening = voice.phase === 'listening' || demo !== null;
-  const ring = voice.phase === 'listening' ? 1 + voice.level * 0.6 : 1;
-
-  const status =
-    demo?.phase === 'listening'
-      ? 'Listening… (demo)'
-      : demo
-        ? 'Hearing the teacher… (demo)'
-        : voice.phase === 'listening'
-          ? 'Listening… tap to stop'
-          : voice.phase === 'transcribing'
-            ? 'Wispr Flow is transcribing…'
-            : busy
-              ? 'Understanding…'
-              : staged
-                ? 'Say “confirm”, “cancel”, or answer the question'
-                : 'Tap and speak';
-
   const heardBadge = (() => {
     if (!heard) return null;
     const m = heard.meta;
@@ -205,175 +193,302 @@ export function VoiceHub({
   const extraBlockers = store.extraPlans.reduce((n, e) => n + e.plan.blockers, 0);
   const extraChanges = store.extraPlans.some((e) => e.plan.mutations.length + e.plan.smsDrafts.length > 0);
 
-  const modeTabs = (
-    <div
-      className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-3 gap-1 border-t border-slate-200 bg-white px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 shadow-[0_-2px_8px_rgba(0,0,0,0.06)] lg:static lg:rounded-xl lg:border-0 lg:p-1 lg:shadow-sm"
-      role="tablist"
-      aria-label="Mode"
-    >
-      {(
-        [
-          ['attendance', 'Attendance', <UserCheck key="t" size={20} aria-hidden />],
-          ['admin', 'Speak', <Mic key="a" size={20} aria-hidden />],
-          ['reading', 'Reading', <BookOpen key="r" size={20} aria-hidden />],
-        ] as const
-      ).map(([id, label, icon]) => (
-        <button
-          key={id}
-          type="button"
-          role="tab"
-          aria-selected={mode === id}
-          onClick={() => setMode(id)}
-          className={`flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-lg text-xs font-bold lg:min-h-11 lg:flex-row lg:gap-1.5 lg:text-sm ${mode === id ? 'bg-ink text-white' : 'text-slate-600 hover:bg-slate-100'}`}
-        >
-          {icon}
-          {label}
-        </button>
-      ))}
-    </div>
-  );
+  const todayIso = toISODate(new Date());
+  const viewingPast = store.attendanceDate !== todayIso;
+  const dateWords = longDate(store.attendanceDate);
+  const dateLabel = viewingPast ? dateWords : `Today, ${dateWords}`;
+  const cls = workbook.classLabel ? `Class ${workbook.classLabel}` : 'No class yet';
 
   if (mode === 'reading') {
     return (
-      <div className="mx-auto w-full max-w-[480px] space-y-3 p-3 pb-24 sm:p-4 sm:pb-24 lg:pb-4">
-        {modeTabs}
+      <div className="mx-auto w-full max-w-[480px] space-y-3 p-3 sm:p-4">
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => setMode('home')} className="btn-ghost min-h-11 shrink-0 px-3">
+            <ArrowLeft size={18} aria-hidden />
+            Home
+          </button>
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold leading-tight text-slate-900">Reading check</h2>
+            <p className="truncate text-sm text-slate-600">{cls}</p>
+          </div>
+        </div>
         <ReadingCheck store={store} preset={readingPreset} onOpenProfile={onOpenProfile} />
       </div>
     );
   }
 
-  const todayIso = toISODate(new Date());
-  const viewingPast = store.attendanceDate !== todayIso;
-  const [vy, vm, vd] = store.attendanceDate.split('-').map(Number);
-  const shownDate = toDisplayDate(new Date(vy, vm - 1, vd));
-  const dayBar = (
-    <div
-      className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-sm ${
-        viewingPast ? 'border-warn bg-warn-soft text-amber-900' : 'border-slate-200 bg-white text-slate-700'
-      }`}
-      role={viewingPast ? 'status' : undefined}
-    >
-      <CalendarDays size={16} className="shrink-0" aria-hidden />
-      <label htmlFor="day-picker" className="min-w-0 flex-1 truncate font-semibold">
-        {viewingPast ? `Saving to ${shownDate} (past day)` : `Today · ${shownDate}`}
-      </label>
-      <input
-        id="day-picker"
-        type="date"
-        value={store.attendanceDate}
-        max={todayIso}
-        onChange={(e) => e.target.value && e.target.value <= todayIso && store.selectAttendanceDate(e.target.value)}
-        className="h-9 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-800"
-        aria-label="Change the day you are filling in"
-      />
-      {viewingPast && (
-        <button type="button" onClick={() => store.selectAttendanceDate(todayIso)} className="btn-amber h-9 px-2 text-xs">
-          Today
-        </button>
-      )}
-    </div>
-  );
-
   if (mode === 'attendance') {
     return (
-      <div className="mx-auto w-full max-w-[480px] space-y-3 p-3 pb-24 sm:p-4 sm:pb-24 lg:pb-4">
-        {modeTabs}
-        {dayBar}
-        <AttendanceScreen store={store} onSpeak={() => setMode('admin')} onOpenManage={onOpenManage} />
+      <div className="mx-auto w-full max-w-[480px] p-3 sm:p-4">
+        <AttendanceScreen store={store} dateLabel={dateLabel} onBack={() => setMode('home')} onOpenManage={onOpenManage} />
       </div>
     );
   }
 
-  return (
-    <div className="mx-auto w-full max-w-[480px] space-y-3 p-3 pb-24 sm:p-4 sm:pb-24 lg:pb-4">
-      {modeTabs}
-      {dayBar}
-      {/* ── Mic ─────────────────────────────────────────────── */}
-      <section className="card flex flex-col items-center p-5" aria-label="Voice input">
-        <div className="mb-3 flex w-full items-center justify-between gap-2">
-          <span className="text-sm font-bold text-slate-800">Speak your update</span>
-          <button
-            type="button"
-            onClick={() => store.updateSettings({ muted: !settings.muted })}
-            aria-pressed={settings.muted}
-            className="btn-ghost min-h-9 px-2.5 text-xs"
-          >
-            {settings.muted ? <VolumeX size={16} aria-hidden /> : <Volume2 size={16} aria-hidden />}
-            {settings.muted ? 'Muted' : 'Voice on'}
-          </button>
-        </div>
+  // ── Today's two daily jobs, from the register itself ──
+  const att = attendanceState(workbook);
+  const meals = mealsRecorded(workbook, store.attendanceDate);
+  const mealsTab = hasMealsTab(workbook);
+  const attDone = att.state === 'done' && store.draftChanges === 0;
+  const attStatus =
+    store.draftChanges > 0
+      ? `${store.draftChanges} change${store.draftChanges === 1 ? '' : 's'} not saved yet`
+      : att.state === 'no-students'
+        ? 'No students in this class yet'
+        : att.state === 'not-started'
+          ? 'Attendance not started'
+          : att.state === 'partial'
+            ? `${att.unmarked} student${att.unmarked === 1 ? '' : 's'} unmarked · ${att.present} present, ${att.absent} absent`
+            : `Done · ${att.present} present, ${att.absent} absent`;
+  const attAction =
+    store.draftChanges > 0 ? 'Continue' : att.state === 'no-students' ? 'Add students' : att.state === 'not-started' ? 'Take attendance' : att.state === 'partial' ? 'Finish' : 'View or change';
+  const mealsNum = mealsText.trim() === '' ? null : Number(mealsText);
+  const mealsBad = mealsNum === null || !Number.isInteger(mealsNum) || mealsNum < 0 || (att.roster > 0 && mealsNum > att.roster);
+  const queuedSms = store.smsQueue.filter((m) => m.status === 'Queued').length;
 
-        <button
-          type="button"
-          onClick={voice.toggle}
-          disabled={voice.engine === 'none' || voice.phase === 'transcribing' || demo !== null}
-          aria-pressed={voice.phase === 'listening'}
-          className={`relative flex h-36 w-36 items-center justify-center rounded-full text-white shadow-xl transition-all disabled:cursor-not-allowed ${
-            listening ? 'bg-danger' : voice.phase === 'transcribing' ? 'bg-ink/70' : 'bg-ink hover:bg-ink-dark'
-          } ${voice.engine === 'none' ? 'bg-slate-400' : ''}`}
-          style={{ transform: `scale(${ring})` }}
+  const attendanceTask = (
+    <TaskRow
+      key="attendance"
+      icon={<UserCheck size={20} aria-hidden />}
+      title="Attendance"
+      status={attStatus}
+      done={attDone}
+      warn={store.draftChanges > 0}
+      action={attAction}
+      onAction={() => (att.state === 'no-students' ? onOpenManage() : setMode('attendance'))}
+    />
+  );
+  const mealsTask = mealsTab ? (
+    <section key="meals" className="card p-3" aria-label="Mid-day meals">
+      <TaskRow
+        bare
+        icon={<Utensils size={20} aria-hidden />}
+        title="Mid-day meals"
+        status={meals === null ? 'Meals not entered' : `${meals} meal${meals === 1 ? '' : 's'} recorded`}
+        done={meals !== null}
+        action={mealsOpen ? 'Close' : meals === null ? 'Enter meals' : 'Change'}
+        onAction={() => {
+          setMealsText(meals !== null ? String(meals) : '');
+          setMealsOpen((o) => !o);
+        }}
+      />
+      {mealsOpen && (
+        <form
+          className="mt-3 border-t border-slate-100 pt-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (mealsBad || mealsNum === null) return;
+            store.saveMeals(mealsNum);
+            setMealsOpen(false);
+          }}
         >
-          {listening && <span className="absolute inset-0 animate-micRing rounded-full bg-danger" aria-hidden />}
-          <span className="relative">
-            {voice.phase === 'transcribing' ? (
-              <LoaderCircle size={52} className="animate-spin" aria-hidden />
-            ) : voice.phase === 'listening' ? (
-              <Square size={48} aria-hidden />
-            ) : (
-              <Mic size={60} aria-hidden />
-            )}
-          </span>
-          <span className="sr-only">{voice.phase === 'listening' ? 'Stop listening' : 'Tap to speak'}</span>
-        </button>
-        <p className="mt-4 text-center text-base font-bold text-slate-800" aria-live="polite">
-          {status}
-        </p>
-
-        {(demo?.shown || heard) && (
-          <div className="mt-3 w-full rounded-2xl rounded-tl-sm bg-slate-100 px-4 py-3">
-            <p className="text-base leading-relaxed text-slate-800">“{demo?.shown ?? heard?.text}”</p>
-            {!demo && heardBadge && <p className="mt-1 text-xs font-semibold text-slate-500">{heardBadge}</p>}
+          <label htmlFor="meals-served" className="text-sm font-bold text-slate-800">
+            Meals served on {dateWords}
+          </label>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <input
+              id="meals-served"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              value={mealsText}
+              onChange={(e) => setMealsText(e.target.value)}
+              className="h-12 w-24 rounded-lg border-2 border-slate-300 px-3 text-lg font-bold focus:border-ink"
+            />
+            <button type="submit" disabled={mealsBad} className="btn-primary min-h-12 flex-1">
+              Save meals
+            </button>
           </div>
-        )}
-        {voice.interim && <p className="mt-2 text-center text-sm italic text-slate-500">{voice.interim}</p>}
-        {voice.error && (
-          <p className="mt-3 flex w-full items-start gap-2 rounded-lg bg-danger-soft p-2 text-xs font-medium text-red-900" role="alert">
-            <TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden />
-            {voice.error}
+          {att.state === 'done' && mealsText.trim() === '' && (
+            <button type="button" onClick={() => setMealsText(String(att.present))} className="chip mt-2 border-slate-300 bg-white text-slate-700">
+              Use {att.present} (present today)
+            </button>
+          )}
+          <p className="mt-1.5 text-xs text-slate-500">
+            {mealsText.trim() !== '' && mealsBad ? `Enter a whole number from 0 to ${att.roster}.` : 'Enter 0 if no meal was served. Leave it for later if you don’t know yet.'}
           </p>
-        )}
-        {!heard && !demo && voice.phase === 'idle' && !voice.error && (
-          <div className="mt-4 w-full">
-            <p className="mb-2 text-center text-xs font-bold uppercase tracking-wide text-slate-500">Try saying · tap one to try it</p>
-            <div className="flex flex-wrap justify-center gap-2">
-              {TRY_SAYING.map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => submitRef.current(t, null, 'typed')}
-                  className="rounded-full border-2 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-ink hover:text-ink"
-                >
-                  “{t}”
-                </button>
-              ))}
-            </div>
+        </form>
+      )}
+    </section>
+  ) : null;
+  // The unfinished job comes first.
+  const tasks = attDone && meals === null ? [mealsTask, attendanceTask] : [attendanceTask, mealsTask];
+
+  const more: Array<[React.ReactNode, string, string, () => void]> = [
+    [<ClipboardList key="i" size={18} aria-hidden />, 'Marks', 'Say “Ravi Kumar 18 in Maths UT2”, or open the marks sheet', () => onOpenPanel('sheet', 'marks')],
+    [<NotebookPen key="i" size={18} aria-hidden />, 'Teaching diary', 'Say “Period 3, fractions”, or open the diary sheet', () => onOpenPanel('sheet', 'diary')],
+    [<BookOpen key="i" size={18} aria-hidden />, 'Reading check', 'A child reads aloud; speed and accuracy are saved', () => setMode('reading')],
+    [<UsersRound key="i" size={18} aria-hidden />, 'Students and progress', 'Attendance, marks and reading for each child', onOpenStudents],
+    [<MessageSquareText key="i" size={18} aria-hidden />, 'Parent messages', queuedSms > 0 ? `${queuedSms} draft${queuedSms === 1 ? '' : 's'} waiting - you send them from your phone` : 'Drafts you send from your own phone', () => onOpenPanel('sms')],
+    [<BarChart3 key="i" size={18} aria-hidden />, 'Reports', 'Monthly attendance and summaries', () => onOpenPanel('reports')],
+    [<Table2 key="i" size={18} aria-hidden />, 'Full register (Excel view)', 'Every sheet, cell by cell', () => onOpenPanel('sheet')],
+  ];
+
+  const working = busy || voice.phase === 'transcribing';
+  const openTyping = (): void => {
+    setTyping(true);
+    window.setTimeout(() => boxRef.current?.focus(), 0);
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-[480px] space-y-3 p-3 sm:p-4">
+      {onBackToOverview && (
+        <button type="button" onClick={onBackToOverview} className="btn-ghost min-h-11 px-3">
+          <ArrowLeft size={18} aria-hidden />
+          School overview
+        </button>
+      )}
+
+      {/* ── Which class, which day ─────────────────────────── */}
+      <section aria-label="Class and date" className={viewingPast ? 'rounded-xl border-2 border-warn bg-warn-soft p-3' : ''}>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-2xl font-extrabold leading-tight text-slate-900">{viewingPast ? dateWords : 'Today'}</h2>
+            <p className="text-sm font-semibold text-slate-700">
+              {cls}
+              {viewingPast ? ' · earlier day' : ` · ${dateWords}`}
+            </p>
+          </div>
+          <label className="relative inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 focus-within:outline focus-within:outline-[3px] focus-within:outline-amber-500">
+            <CalendarDays size={16} aria-hidden />
+            <span>Change date</span>
+            <input
+              id="day-picker"
+              type="date"
+              value={store.attendanceDate}
+              max={todayIso}
+              onChange={(e) => e.target.value && e.target.value <= todayIso && store.selectAttendanceDate(e.target.value)}
+              onClick={(e) => {
+                try {
+                  e.currentTarget.showPicker?.();
+                } catch {
+                  /* the native control still opens on its own */
+                }
+              }}
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              aria-label="Register date"
+            />
+          </label>
+        </div>
+        {viewingPast && (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <p className="min-w-0 flex-1 text-sm font-semibold text-amber-900">Anything you save now goes to {dateWords}, not today.</p>
+            <button type="button" onClick={() => store.selectAttendanceDate(todayIso)} className="btn-amber min-h-11 px-3">
+              Back to today
+            </button>
           </div>
         )}
-        <p className="mt-3 text-center text-[11px] text-slate-400">
-          {voice.engine === 'wispr'
-            ? 'Voice: Wispr Flow'
-            : voice.engine === 'sarvam'
-              ? 'Voice: Sarvam AI'
-              : voice.engine === 'groq'
-                ? 'Voice: Groq Whisper'
-                : voice.engine === 'browser'
-                  ? 'Voice: this phone (offline)'
-                  : 'Voice is not available in this browser - type below'}
-        </p>
       </section>
 
-      {!hasStudents && <SetupWizard store={store} onOpenManage={onOpenManage} />}
+      {/* ── Speak or type an update ────────────────────────── */}
+      <section className="card p-3" aria-label="Speak or type an update">
+        {voice.phase === 'listening' || demo !== null ? (
+          <button type="button" onClick={voice.toggle} disabled={demo !== null} className="btn min-h-14 w-full bg-danger text-base text-white" aria-pressed>
+            <Square size={20} aria-hidden />
+            {demo ? 'Playing a demo…' : 'Listening… Tap to finish'}
+          </button>
+        ) : (
+          <button type="button" onClick={voice.toggle} disabled={voice.engine === 'none' || working} className="btn-primary min-h-14 w-full text-base">
+            {working ? <LoaderCircle size={20} className="animate-spin" aria-hidden /> : <Mic size={20} aria-hidden />}
+            {working ? 'Working…' : 'Speak an update'}
+          </button>
+        )}
+        <div className="mt-2 flex items-center gap-2">
+        <p className="min-w-0 flex-1 text-sm text-slate-600" aria-live="polite">
+          {voice.phase === 'listening'
+            ? 'Speak now. It also stops by itself when you pause.'
+            : working
+              ? 'Understanding what you said…'
+              : staged
+                ? 'Check the review below. You can also say “confirm”, “cancel”, or a correction.'
+                : `For example: “${EXAMPLE}”`}
+        </p>
+          {!typing && voice.phase !== 'listening' && !demo && (
+            <button type="button" onClick={openTyping} className="btn-ghost min-h-11 shrink-0 px-3">
+              <Keyboard size={16} aria-hidden />
+              Type instead
+            </button>
+          )}
+        </div>
+        {voice.interim && <p className="mt-1 text-sm italic text-slate-500">{voice.interim}</p>}
+        {(demo?.shown || heard) && (
+          <div className="mt-2 flex items-start gap-2 rounded-lg bg-slate-100 px-3 py-2">
+            <p className="min-w-0 flex-1 text-sm text-slate-800">
+              <span className="font-semibold text-slate-600">You said: </span>“{demo?.shown ?? heard?.text}”
+            </p>
+            {heard && !demo && (
+              <button
+                type="button"
+                className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-sm font-bold text-ink hover:bg-white"
+                onClick={() => {
+                  setTranscript(heard.text);
+                  openTyping();
+                }}
+              >
+                <Pencil size={14} aria-hidden />
+                Edit
+              </button>
+            )}
+          </div>
+        )}
+        {voice.error && (
+          <div className="mt-2 rounded-lg border-2 border-danger/40 bg-danger-soft p-3" role="alert">
+            <p className="flex items-start gap-2 text-sm font-semibold text-red-900">
+              <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
+              The microphone didn’t work. You can still do it another way.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" onClick={openTyping} className="btn-ghost min-h-11">
+                <Keyboard size={16} aria-hidden />
+                Type instead
+              </button>
+              <button type="button" onClick={() => setMode('attendance')} className="btn-ghost min-h-11">
+                <UserCheck size={16} aria-hidden />
+                Take attendance
+              </button>
+            </div>
+            <details className="mt-2 text-xs text-red-900">
+              <summary className="cursor-pointer font-semibold">Details</summary>
+              <p className="mt-1">{voice.error}</p>
+            </details>
+          </div>
+        )}
+        {typing && (
+          <div className="mt-3 border-t border-slate-100 pt-3">
+            <label htmlFor="transcript" className="text-sm font-bold text-slate-800">
+              Type or correct your update
+            </label>
+            <textarea
+              id="transcript"
+              ref={boxRef}
+              value={transcript}
+              onChange={(e) => {
+                const next = e.target.value;
+                const added = next.length - transcriptRef.current.length;
+                confidence.current = null;
+                setTranscript(next);
+                cancelAutoRun();
+                if (settings.autoRun && added >= DICTATION_BURST_CHARS) {
+                  autoTimer.current = window.setTimeout(() => submitRef.current(transcriptRef.current, null, 'typed'), AUTO_RUN_DELAY_MS);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  run();
+                }
+              }}
+              rows={2}
+              placeholder={EXAMPLE}
+              className="mt-1 w-full rounded-lg border-2 border-slate-300 p-3 text-base leading-relaxed focus:border-ink"
+            />
+            <button type="button" onClick={run} disabled={working || transcript.trim() === ''} className="btn-primary mt-2 min-h-12 w-full">
+              {working ? <LoaderCircle size={18} className="animate-spin" aria-hidden /> : <Check size={18} aria-hidden />}
+              {working ? 'Working…' : 'Review changes'}
+            </button>
+          </div>
+        )}
+      </section>
 
       {banner && (
         <div
@@ -390,9 +505,21 @@ export function VoiceHub({
           <div className="min-w-0 flex-1">
             <p className="text-sm font-bold">{banner.title}</p>
             <p className="text-sm">{banner.text}</p>
+            {banner.tone === 'amber' && !staged && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button type="button" onClick={openTyping} className="btn-ghost min-h-11">
+                  <Keyboard size={16} aria-hidden />
+                  Type instead
+                </button>
+                <button type="button" onClick={() => setMode('attendance')} className="btn-ghost min-h-11">
+                  <UserCheck size={16} aria-hidden />
+                  Take attendance
+                </button>
+              </div>
+            )}
             {store.lastTrace.length > 0 && (
               <details className="mt-2">
-                <summary className="cursor-pointer text-xs font-semibold underline">How this was handled</summary>
+                <summary className="cursor-pointer text-xs font-semibold underline">Details for troubleshooting</summary>
                 <div className="mt-1 rounded-lg bg-white/70 p-2">
                   <TraceList steps={store.lastTrace} />
                 </div>
@@ -407,7 +534,7 @@ export function VoiceHub({
                   store.setBanner(null);
                 }}
               >
-                Classroom is quiet now - turn noise off
+                Turn the noise simulation off
               </button>
             )}
           </div>
@@ -422,17 +549,22 @@ export function VoiceHub({
         </div>
       )}
 
-      {/* ── Result card ─────────────────────────────────────── */}
+      {/* ── Review: nothing is written until Save changes ──── */}
       <div ref={cardRef}>
         {staged && plan && (
           <DiffCard
             staged={staged}
             plan={plan}
+            dateLabel={`${cls} · ${dateLabel}`}
             onFix={store.applyPlanFix}
             onSmsEdit={store.updateSmsEdit}
             onConfirm={store.confirmStaged}
             onDiscard={() => store.discardStaged()}
             onAnswerQuestion={store.answerQuestion}
+            onEditTranscript={() => {
+              setTranscript(staged.transcript.split(' → ').pop() ?? staged.transcript);
+              openTyping();
+            }}
             trace={store.trace}
             extraBlockers={extraBlockers}
             extraChanges={extraChanges}
@@ -446,114 +578,161 @@ export function VoiceHub({
           ))}
       </div>
 
-      {!staged && <RiskCard store={store} onOpenProfile={onOpenProfile} />}
-
-      {/* ── Type or dictate (Wispr Flow desktop app types here) ─ */}
-      <section className="card p-4" aria-label="Type or dictate">
-        <label htmlFor="transcript" className="text-sm font-bold text-slate-800">
-          Or type it
-        </label>
-        <textarea
-          id="transcript"
-          ref={boxRef}
-          value={transcript}
-          onChange={(e) => {
-            const next = e.target.value;
-            const added = next.length - transcriptRef.current.length;
-            confidence.current = null;
-            setTranscript(next);
-            cancelAutoRun();
-            if (settings.autoRun && added >= DICTATION_BURST_CHARS) {
-              autoTimer.current = window.setTimeout(() => submitRef.current(transcriptRef.current, null, 'typed'), AUTO_RUN_DELAY_MS);
-            }
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              run();
-            }
-          }}
-          rows={2}
-          placeholder="e.g. Ravi absent, MDM 39"
-          className="mt-1 w-full rounded-lg border-2 border-slate-300 p-3 text-base leading-relaxed focus:border-ink"
-        />
-        <button type="button" onClick={run} disabled={busy || transcript.trim() === ''} className="btn-primary mt-2 min-h-12 w-full">
-          {busy ? <LoaderCircle size={18} className="animate-spin" aria-hidden /> : <Play size={18} aria-hidden />}
-          {busy ? 'Checking…' : 'Check it'}
-        </button>
-        {heard && transcript === '' && heard.meta !== 'demo' && (
-          <button
-            type="button"
-            className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-ink hover:underline"
-            onClick={() => {
-              setTranscript(heard.text);
-              boxRef.current?.focus();
-            }}
-          >
-            <Pencil size={12} aria-hidden />
-            Edit last command
-          </button>
-        )}
-      </section>
-
-      {lastCommit && (
-        <section className="flex items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-sm shadow-sm" aria-label="Undo">
-          <p className="min-w-0 truncate text-slate-600">
-            Last saved: {lastCommit.summary} · {shortTime(lastCommit.at)}
+      {lastCommit && !staged && (
+        <section className="flex items-center gap-2 rounded-xl border border-confirm/40 bg-confirm-soft px-3 py-2" aria-label="Last saved">
+          <Check size={18} className="shrink-0 text-confirm-dark" aria-hidden />
+          <p className="min-w-0 flex-1 text-sm text-slate-800">
+            <span className="font-bold">Saved on this phone</span> · {shortTime(lastCommit.at)}
+            <span className="block truncate text-slate-600">{lastCommit.summary}</span>
           </p>
-          <button type="button" onClick={store.undoLast} className="btn-danger-outline min-h-11 shrink-0 px-3 text-sm">
+          <button type="button" onClick={store.undoLast} className="btn-ghost min-h-11 shrink-0 px-3">
             <Undo2 size={16} aria-hidden />
             Undo
           </button>
         </section>
       )}
 
-      {/* ── Demo tools: kept out of the teacher's way ─────────── */}
-      <details className="card p-4" open={demo !== null || settings.noisy}>
-        <summary className="cursor-pointer select-none text-sm font-bold text-slate-700">Demo tools</summary>
-        <div className="mt-3 space-y-4">
-      {/* ── One-tap demos ───────────────────────────────────── */}
-        <div>
-        <p className="label mb-2">Play a scripted demo · no mic needed</p>
-        {workbook.classLabel !== '6A' && <p className="mb-2 text-xs text-slate-500">The scripted demos are written for Class 6A.</p>}
-        <div className="grid grid-cols-2 gap-2">
-          {DEMO_SCENARIOS.filter((s) =>
-            s.id === 'noisy'
-              ? true
-              : workbook.classLabel === '6A' && (s.id !== 'multi-grade' || store.visibleClasses.some((c) => c.label === '3B')),
-          ).map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              disabled={demo !== null || busy}
-              onClick={() => void playDemo(s)}
-              className={`flex flex-col items-start rounded-xl border-2 px-3 py-2.5 text-left transition-colors disabled:opacity-60 ${
-                demo?.id === s.id ? 'border-danger bg-danger-soft' : 'border-slate-200 bg-white hover:border-ink hover:bg-ink-soft/40'
-              }`}
-            >
-              <span className="flex items-center gap-1.5 text-sm font-bold text-ink">
-                <Play size={14} aria-hidden />
-                {s.label}
-              </span>
-              <span className="text-xs text-slate-600">{s.hint}</span>
-            </button>
-          ))}
-        </div>
-        </div>
+      {!hasStudents && <SetupWizard store={store} onOpenManage={onOpenManage} />}
 
+      {/* ── Today's daily jobs ─────────────────────────────── */}
+      {hasStudents && tasks}
+
+      {!staged && <RiskCard store={store} onOpenProfile={onOpenProfile} />}
+
+      {/* ── Everything else, one labelled place ─────────────── */}
+      <section className="card overflow-hidden" aria-label="More">
+        <h3 className="border-b border-slate-100 px-3 py-2 text-sm font-bold text-slate-700">More</h3>
+        <ul className="divide-y divide-slate-100">
+          {more.map(([icon, label, hint, go]) => (
+            <li key={label}>
+              <button type="button" onClick={go} className="flex min-h-12 w-full items-center gap-3 px-3 py-2 text-left hover:bg-slate-50">
+                <span className="shrink-0 text-ink">{icon}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold text-slate-900">{label}</span>
+                  <span className="block truncate text-xs text-slate-500">{hint}</span>
+                </span>
+                <ChevronRight size={16} className="shrink-0 text-slate-400" aria-hidden />
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      {/* ── Demo and troubleshooting: out of the teacher's way ─ */}
+      <details className="rounded-xl border border-slate-200 bg-white p-3" open={demo !== null}>
+        <summary className="cursor-pointer select-none text-sm font-semibold text-slate-600">Demo and troubleshooting</summary>
+        <div className="mt-3 space-y-4">
+          <div className="text-xs text-slate-600">
+            <p>
+              <span className="font-semibold">Speech-to-text:</span>{' '}
+              {voice.engine === 'wispr'
+                ? 'Wispr Flow (online)'
+                : voice.engine === 'sarvam'
+                  ? 'Sarvam AI (online)'
+                  : voice.engine === 'groq'
+                    ? 'Groq Whisper (online)'
+                    : voice.engine === 'browser'
+                      ? 'this browser’s speech recognition'
+                      : 'not available in this browser'}
+            </p>
+            {heardBadge && <p>Last update: {heardBadge}</p>}
+            <p className="mt-1">With an online speech or AI service, the audio or the words you say are sent to that service. Phone numbers and marks in the register are not.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => store.updateSettings({ muted: !settings.muted })}
+              aria-pressed={!settings.muted}
+              className="chip border-slate-300 bg-white text-slate-700"
+            >
+              {settings.muted ? <VolumeX size={14} aria-hidden /> : <Volume2 size={14} aria-hidden />}
+              {settings.muted ? 'Spoken replies off' : 'Spoken replies on'}
+            </button>
+            <button
+              type="button"
+              onClick={() => store.updateSettings({ online: !settings.online })}
+              aria-pressed={!settings.online}
+              className="chip border-slate-300 bg-white text-slate-700"
+            >
+              {settings.online ? <Wifi size={14} aria-hidden /> : <WifiOff size={14} aria-hidden />}
+              {settings.online ? 'Simulate offline' : 'Offline simulated - go online'}
+            </button>
+            <button
+              type="button"
+              onClick={() => store.updateSettings({ autoRun: !settings.autoRun })}
+              aria-pressed={settings.autoRun}
+              className={`chip ${settings.autoRun ? 'border-ink bg-ink-soft text-ink' : 'border-slate-300 bg-white text-slate-600'}`}
+              title="Run automatically when a dictation app finishes typing into the box"
+            >
+              <Zap size={14} aria-hidden />
+              {settings.autoRun ? 'Dictation auto-run on' : 'Dictation auto-run off'}
+            </button>
+          </div>
+          <div>
+            <p className="label mb-2">Scripted demos · no mic needed</p>
+            {workbook.classLabel !== '6A' && <p className="mb-2 text-xs text-slate-500">The scripted demos are written for Class 6A.</p>}
+            <div className="grid grid-cols-2 gap-2">
+              {DEMO_SCENARIOS.filter((sc) =>
+                sc.id === 'noisy' ? true : workbook.classLabel === '6A' && (sc.id !== 'multi-grade' || store.visibleClasses.some((c) => c.label === '3B')),
+              ).map((sc) => (
+                <button
+                  key={sc.id}
+                  type="button"
+                  disabled={demo !== null || busy}
+                  onClick={() => void playDemo(sc)}
+                  className={`flex flex-col items-start rounded-xl border-2 px-3 py-2.5 text-left transition-colors disabled:opacity-60 ${
+                    demo?.id === sc.id ? 'border-danger bg-danger-soft' : 'border-slate-200 bg-white hover:border-ink hover:bg-ink-soft/40'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 text-sm font-bold text-ink">
+                    <Play size={14} aria-hidden />
+                    {sc.label}
+                  </span>
+                  <span className="text-xs text-slate-600">{sc.hint}</span>
+                </button>
+              ))}
+            </div>
+          </div>
           <NoiseMeter db={db} noisy={settings.noisy} onToggleNoisy={() => store.updateSettings({ noisy: !settings.noisy })} />
-          <button
-            type="button"
-            onClick={() => store.updateSettings({ autoRun: !settings.autoRun })}
-            aria-pressed={settings.autoRun}
-            className={`chip ${settings.autoRun ? 'border-ink bg-ink-soft text-ink' : 'border-slate-300 bg-white text-slate-600'}`}
-            title="Run automatically when a dictation app (Wispr Flow) finishes typing into the box"
-          >
-            <Zap size={14} aria-hidden />
-            {settings.autoRun ? 'Dictation auto-run on' : 'Dictation auto-run off'}
-          </button>
         </div>
       </details>
     </div>
   );
+}
+
+/** One daily job: what state it is in, and the one next action. */
+function TaskRow({
+  icon,
+  title,
+  status,
+  done,
+  warn = false,
+  action,
+  onAction,
+  bare = false,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  status: string;
+  done: boolean;
+  warn?: boolean;
+  action: string;
+  onAction: () => void;
+  bare?: boolean;
+}) {
+  const row = (
+    <div className="flex items-center gap-3">
+      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${done ? 'bg-confirm-soft text-confirm-dark' : warn ? 'bg-warn-soft text-amber-900' : 'bg-slate-100 text-slate-600'}`}>
+        {done ? <Check size={20} aria-hidden /> : icon}
+      </span>
+      <div className="min-w-0 flex-1">
+        <h3 className="text-base font-bold leading-tight text-slate-900">{title}</h3>
+        <p className={`text-sm ${done ? 'text-confirm-dark' : warn ? 'font-semibold text-amber-900' : 'text-slate-600'}`}>{status}</p>
+      </div>
+      <button type="button" onClick={onAction} className={`btn min-h-12 shrink-0 border-2 bg-white px-3 ${done ? 'border-slate-300 text-slate-700' : 'border-ink text-ink hover:bg-ink-soft'}`}>
+        {action}
+      </button>
+    </div>
+  );
+  return bare ? row : <section className="card p-3" aria-label={title}>{row}</section>;
 }
