@@ -13,6 +13,7 @@ import {
   type SmsDraft,
   type StagedState,
   type StudentRemoval,
+  type StructuralChange,
 } from './types';
 
 /**
@@ -735,6 +736,109 @@ export function buildPlan(
     }
   }
 
+  // ── 7b. General register edits from the AI brain (columns, tabs, any cell) ──
+  const structural: StructuralChange[] = [];
+  if (intent.edits && intent.edits.length > 0) {
+    const findSheet = (spoken: string): SheetData | undefined => {
+      const n = normHeader(spoken);
+      return (
+        workbook.sheets.find((x) => normHeader(x.name) === n) ??
+        workbook.sheets.find((x) => n.length >= 3 && (normHeader(x.name).includes(n) || n.includes(normHeader(x.name))))
+      );
+    };
+    const findColumn = (sheet: SheetData, spoken: string, extra: string[] = []): string | undefined => {
+      const n = normHeader(spoken);
+      const cols = [...sheet.columns, ...extra];
+      return cols.find((c) => normHeader(c) === n) ?? cols.find((c) => n.length >= 3 && normHeader(c).includes(n));
+    };
+    const cleanName = (spoken: string): string => spoken.trim().replace(/\s+/g, '_').replace(/[^A-Za-z0-9_\u0900-\u0D7F-]/g, '');
+    // Columns the app itself depends on: removing or renaming them would break the register.
+    const protectedCols = new Map<string, Set<string>>();
+    for (const sh of schema.sheets) {
+      if (sh.role === 'unknown') continue;
+      const keep = [sh.cols.name, sh.cols.roll, sh.cols.status, sh.cols.date, sh.cols.mdm].filter((c): c is string => !!c);
+      protectedCols.set(sh.name, new Set(keep));
+    }
+    const added = new Map<string, string[]>();
+    intent.edits.forEach((e, i) => {
+      const id = `edit|${i}`;
+      if (e.op === 'addSheet') {
+        const name = cleanName(e.sheet);
+        if (!name) return;
+        if (findSheet(name)) {
+          info(id, `Tab “${name}” already exists`, 'No new tab was added.');
+          return;
+        }
+        const columns = (e.columns.length > 0 ? e.columns : ['Item', 'Notes']).map(cleanName).filter(Boolean);
+        structural.push({ op: 'addSheet', sheet: name, columns, label: `Add tab “${name}” (${columns.join(', ')})` });
+        return;
+      }
+      const sheet = findSheet(e.sheet);
+      if (!sheet) {
+        warn({ id, kind: 'schema', tone: 'red', title: `No tab called “${e.sheet}”`, message: `Tabs in this register: ${workbook.sheets.map((x) => x.name).join(', ')}. Nothing was changed for this part.`, blocking: false, fixes: [] });
+        return;
+      }
+      const isProtected = (col: string): boolean => protectedCols.get(sheet.name)?.has(col) ?? false;
+      if (e.op === 'addColumn') {
+        const name = cleanName(e.column);
+        if (!name) return;
+        if (findColumn(sheet, name, added.get(sheet.name))) {
+          info(id, `“${name}” is already a column in ${sheet.name}`, 'No new column was added.');
+          return;
+        }
+        added.set(sheet.name, [...(added.get(sheet.name) ?? []), name]);
+        structural.push({ op: 'addColumn', sheet: sheet.name, column: name, label: `Add column “${name}” to ${sheet.name}` });
+      } else if (e.op === 'removeColumn' || e.op === 'renameColumn') {
+        const col = findColumn(sheet, e.column);
+        if (!col) {
+          warn({ id, kind: 'schema', tone: 'red', title: `No column “${e.column}” in ${sheet.name}`, message: `Columns: ${sheet.columns.join(', ')}.`, blocking: false, fixes: [] });
+          return;
+        }
+        if (isProtected(col)) {
+          warn({ id, kind: 'schema', tone: 'red', title: `“${col}” can't be ${e.op === 'removeColumn' ? 'removed' : 'renamed'}`, message: `ShikshaFlow needs this column to read the ${sheet.name} tab, so it was left as it is.`, blocking: false, fixes: [] });
+          return;
+        }
+        if (e.op === 'removeColumn') {
+          const filled = sheet.rows.filter((r) => r[col] !== null && r[col] !== undefined && r[col] !== '').length;
+          structural.push({ op: 'removeColumn', sheet: sheet.name, column: col, label: `Remove column “${col}” from ${sheet.name}${filled > 0 ? ` (${filled} filled cell${filled === 1 ? '' : 's'} will be deleted)` : ''}` });
+        } else {
+          const newName = cleanName(e.newName);
+          if (!newName || findColumn(sheet, newName)) {
+            warn({ id, kind: 'schema', tone: 'red', title: `Can't rename “${col}” to “${e.newName}”`, message: newName ? 'A column with that name already exists.' : 'The new name is empty.', blocking: false, fixes: [] });
+            return;
+          }
+          structural.push({ op: 'renameColumn', sheet: sheet.name, column: col, newName, label: `Rename column “${col}” to “${newName}” in ${sheet.name}` });
+        }
+      } else if (e.op === 'setCell') {
+        const col = findColumn(sheet, e.column, added.get(sheet.name));
+        if (!col) {
+          warn({ id, kind: 'schema', tone: 'red', title: `No column “${e.column}” in ${sheet.name}`, message: `Columns: ${sheet.columns.join(', ')}. Ask to add the column first.`, blocking: false, fixes: [] });
+          return;
+        }
+        const sheetSchema = schema.sheets.find((x) => x.name === sheet.name);
+        const roster = sheetSchema ? buildRoster(sheet, sheetSchema) : [];
+        let rowIndex = -1;
+        let label = '';
+        const asNumber = /^\d+$/.test(e.row.trim()) ? Number(e.row.trim()) : NaN;
+        if (roster.length > 0 && !Number.isFinite(asNumber)) {
+          const r = resolve(e.row, roster, `${sheet.name} → ${col}`);
+          if (r.status !== 'resolved') return;
+          rowIndex = r.entry.rowIndex;
+          label = rowLabel(r.entry);
+        } else if (Number.isFinite(asNumber) && asNumber >= 1 && asNumber <= sheet.rows.length) {
+          rowIndex = asNumber - 1;
+          label = `Row ${asNumber}`;
+        } else {
+          warn({ id, kind: 'schema', tone: 'red', title: `Couldn't find row “${e.row}” in ${sheet.name}`, message: 'Say the student name as written in the register, or a row number.', blocking: false, fixes: [] });
+          return;
+        }
+        const raw = e.value;
+        const value: CellValue = typeof raw === 'string' && /^-?\d+(\.\d+)?$/.test(raw.trim()) ? Number(raw.trim()) : raw;
+        stage(sheet, rowIndex, label, col, value);
+      }
+    });
+  }
+
   // ── 8. Cross-checks that apply to every command ──────────────────────────
   if (intent.classLabel && cls && normClass(intent.classLabel) !== normClass(cls)) {
     warn({
@@ -770,7 +874,10 @@ export function buildPlan(
 
   const cellText = `${list.length} cell${list.length === 1 ? '' : 's'}`;
   let headline = 'No changes';
-  if (studentRemovedCount > 0) {
+  if (structural.length > 0) {
+    headline = structural.length === 1 ? structural[0].label : `${structural.length} register changes`;
+    if (list.length > 0) headline += ` + ${cellText}`;
+  } else if (studentRemovedCount > 0) {
     const names = studentRemovals.map((r) => r.name).join(', ');
     headline = `Remove ${studentRemovedCount} student${studentRemovedCount === 1 ? '' : 's'} (${names})`;
   } else if (studentAddedCount > 0 && list.length > 0) {
@@ -796,6 +903,7 @@ export function buildPlan(
   return {
     stats,
     mutations: list,
+    structural: structural.length > 0 ? structural : undefined,
     studentRemovals: studentRemovals.length > 0 ? studentRemovals : undefined,
     ambiguities,
     warnings,
@@ -803,7 +911,7 @@ export function buildPlan(
     routedTabs,
     blockers,
     headline,
-    spokenSummary: speakable(
+    spokenSummary: structural.length > 0 && ambiguities.length === 0 ? `${headline}. Confirm?` : speakable(
       list.length,
       tabs,
       smsDrafts.length,

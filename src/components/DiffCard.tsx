@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, Check, ChevronDown, CircleHelp, Info, MessageSquareText, Phone, TriangleAlert, UserMinus, Utensils, UserCheck, UserX, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, CircleHelp, Columns3, Info, MessageSquareText, Phone, Sparkles, TriangleAlert, UserCheck, UserMinus, UserX, Utensils, X } from 'lucide-react';
 import { SKIP, type Ambiguity, type Mutation, type Plan, type PlanFix, type PlanWarning, type SmsDraft, type SmsEdit, type StagedState } from '../agent';
 import { LANG_LABEL, type CellValue, type Lang } from '../types';
 
@@ -243,7 +243,8 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
   for (const m of plan.mutations) groups.set(m.sheet, [...(groups.get(m.sheet) ?? []), m]);
   const cells = plan.mutations.length;
   const removals = plan.studentRemovals ?? [];
-  const nothing = cells === 0 && plan.smsDrafts.length === 0 && removals.length === 0 && !extraChanges;
+  const structural = plan.structural ?? [];
+  const nothing = cells === 0 && structural.length === 0 && plan.smsDrafts.length === 0 && removals.length === 0 && !extraChanges;
   const totalBlockers = plan.blockers + extraBlockers;
   const blocked = totalBlockers > 0;
   const attention = plan.warnings.filter((w) => w.tone !== 'info');
@@ -258,6 +259,18 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
 
       <div className="space-y-3 p-4">
         <blockquote className="border-l-4 border-ink-soft pl-3 text-sm italic text-slate-600">“{staged.transcript}”</blockquote>
+        <p className={`-mt-1 flex items-start gap-1.5 text-xs ${staged.source === 'local' && staged.notice ? 'text-warn-dark' : 'text-slate-500'}`}>
+          <Sparkles size={13} className="mt-0.5 shrink-0" aria-hidden />
+          <span>
+            {staged.source === 'gemini'
+              ? 'Understood by Gemini'
+              : staged.source === 'groq'
+                ? 'Understood by Groq'
+                : staged.notice
+                  ? `Understood on this phone · ${staged.notice}`
+                  : 'Understood on this phone (no AI key set)'}
+          </span>
+        </p>
         <StatTiles plan={plan} />
 
         {plan.ambiguities.map((a) => (
@@ -266,6 +279,26 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
         {attention.map((w) => (
           <WarningBlock key={w.id} warning={w} onFix={onFix} />
         ))}
+
+        {structural.length > 0 && (
+          <div className="rounded-lg border-2 border-ink/30 bg-ink-soft/40 p-3">
+            <p className="flex items-center gap-2 text-sm font-bold text-ink">
+              <Columns3 size={18} className="shrink-0" aria-hidden />
+              Register change{structural.length === 1 ? '' : 's'}
+            </p>
+            <ul className="mt-2 space-y-1.5">
+              {structural.map((c, i) => (
+                <li
+                  key={i}
+                  className={`rounded border bg-white px-2.5 py-1.5 text-sm font-medium ${c.op === 'removeColumn' ? 'border-danger/40 text-red-900' : 'border-slate-200 text-slate-800'}`}
+                >
+                  {c.label}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-xs text-slate-600">Undo puts the tab back exactly as it was.</p>
+          </div>
+        )}
 
         {removals.length > 0 && (
           <div className="rounded-lg border-2 border-danger bg-danger-soft p-3">
