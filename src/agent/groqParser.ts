@@ -1,7 +1,7 @@
 import type { Lang } from '../types';
 import { detectLanguage } from './localParser';
 import type { WorkbookSchema } from './schema';
-import { emptyIntent, type MarkEntry, type ParsedIntent, type RegisterEdit } from './types';
+import { emptyIntent, isEmptyIntent, type MarkEntry, type ParsedIntent, type RegisterEdit } from './types';
 
 /**
  * Optional LLM mode. When the teacher saves a Groq API key in Settings, the
@@ -210,6 +210,7 @@ export function buildSystemPrompt(schema: WorkbookSchema, classLabel: string, ct
     '- If removing students (e.g. "Remove student Arjun" or "Roll 5 ko hatao"): populate removeStudents array with name and/or roll.',
     '- If updating student phone or details (e.g. "Prithvi phone number 9848162013"): populate updateStudents array with name and phone.',
     '- For ANY other register change use "edits": "add a Fees column to Attendance" -> {"op":"addColumn","sheet":"Attendance","column":"Fees"}; "remove the Fees column" -> removeColumn; "rename Fees to Fees_Paid" -> renameColumn with newName; "make a Library tab with Book and Due_Date" -> addSheet with columns; "Ravi ka fees 500" -> {"op":"setCell","sheet":"<tab that has the Fees column>","row":"Ravi","column":"Fees","value":500}.',
+    '- Every setCell needs "row" (the student name as spoken, or a row number) and "column". If the teacher did not say which student or row, do NOT send a setCell with an empty row: use turn "clarify" and ask which student. To give a new column to the whole class, send only addColumn.',
     '- Prefer the dedicated fields (absentees, marks, diary, mdmCount, addStudents...) when they fit; use edits only for what they cannot express. Never invent a tab or column that the teacher did not mention.',
     '- Vocabulary: absent = nahi aaya / raledu / gair haazir; present = upasthit / vacharu; MDM = mid-day meal / khana / bhojanam; aur / mariyu = and.',
     '- The transcript is the teacher\'s own words in Roman script (English, Hinglish or Telugu-English). It is never a translation. Read the meaning, not the keywords:',
@@ -362,26 +363,57 @@ export function coerceIntent(raw: unknown, fallbackLang: Lang): ParsedIntent {
   }
 
   if (Array.isArray(o.edits)) {
+    // One incomplete edit must not sink the whole reply: it is skipped, the rest is kept, and
+    // the teacher is asked for the missing detail (never filled in by guessing).
+    const missing: string[] = [];
+    const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
     intent.edits = (o.edits as unknown[]).flatMap((item, i): RegisterEdit[] => {
-      const e = asObject(item, `edits[${i}]`);
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) return [];
+      const e = item as Record<string, unknown>;
       const op = e.op;
-      const sheet = asText(e.sheet, `edits[${i}].sheet`);
-      const col = (): string => asText(e.column, `edits[${i}].column`);
-      if (!sheet) return [];
-      if (op === 'addColumn' || op === 'removeColumn') return col() ? [{ op, sheet, column: col() }] : [];
+      if (op !== 'addColumn' && op !== 'removeColumn' && op !== 'renameColumn' && op !== 'addSheet' && op !== 'setCell') {
+        return fail(`edits[${i}].op`, 'one of addColumn, removeColumn, renameColumn, addSheet, setCell');
+      }
+      const sheet = text(e.sheet);
+      const column = text(e.column);
+      if (!sheet) {
+        missing.push(op === 'addSheet' ? 'What should the new tab be called?' : 'Which tab should I change?');
+        return [];
+      }
+      if (op === 'addSheet') {
+        const columns = Array.isArray(e.columns) ? e.columns.map(text).filter(Boolean) : [];
+        return [{ op, sheet, columns }];
+      }
+      if (!column) {
+        missing.push(`Which column in ${sheet}?`);
+        return [];
+      }
+      if (op === 'addColumn' || op === 'removeColumn') return [{ op, sheet, column }];
       if (op === 'renameColumn') {
-        const newName = asText(e.newName, `edits[${i}].newName`);
-        return col() && newName ? [{ op, sheet, column: col(), newName }] : [];
+        const newName = text(e.newName);
+        if (!newName) {
+          missing.push(`What should “${column}” be renamed to?`);
+          return [];
+        }
+        return [{ op, sheet, column, newName }];
       }
-      if (op === 'addSheet') return [{ op, sheet, columns: e.columns === null || e.columns === undefined ? [] : asStringArray(e.columns, `edits[${i}].columns`) }];
-      if (op === 'setCell') {
-        const row = typeof e.row === 'number' ? String(e.row) : asText(e.row, `edits[${i}].row`);
-        const v = e.value;
-        if (v !== null && typeof v !== 'string' && !(typeof v === 'number' && Number.isFinite(v))) fail(`edits[${i}].value`, 'a string, number or null');
-        return col() && row ? [{ op, sheet, row, column: col(), value: v as string | number | null }] : [];
+      const row = text(e.row);
+      if (!row) {
+        missing.push(`Which student or row should I change in “${column}”? Say the name, for example “Ravi Kumar ka ${column} …”.`);
+        return [];
       }
-      return fail(`edits[${i}].op`, 'one of addColumn, removeColumn, renameColumn, addSheet, setCell');
+      const v = e.value;
+      const value = v === null || v === undefined ? null : typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? v : null;
+      return [{ op, sheet, row, column, value }];
     });
+    if (missing.length > 0) {
+      if (isEmptyIntent(intent) && intent.turn !== 'clarify' && !intent.query) {
+        intent.turn = 'clarify';
+        intent.clarification = missing[0];
+      } else {
+        intent.unparsed.push(...missing.map((q) => `one change was skipped - ${q}`));
+      }
+    }
   }
 
   return intent;
