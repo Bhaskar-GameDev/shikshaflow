@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, CalendarDays, UserCheck, Info, LoaderCircle, Mic, Pencil, Play, Sparkles, Square, TriangleAlert, Undo2, Volume2, VolumeX, X, Zap } from 'lucide-react';
+import { BookOpen, CalendarDays, UserCheck, Info, LoaderCircle, Mic, Pencil, Play, Square, TriangleAlert, Undo2, Volume2, VolumeX, X, Zap } from 'lucide-react';
 import { matchName, rosterKey } from '../agent';
 import { DEMO_SCENARIOS, type DemoScenario } from '../data/demoScenarios';
 import { useNoiseMeter } from '../hooks/useNoiseMeter';
@@ -16,6 +16,8 @@ import { NoiseMeter } from './NoiseMeter';
 import { SetupWizard } from './SetupWizard';
 
 /** One input event that adds this many characters is a dictation app (Wispr Flow desktop) or a paste, not typing. */
+/** Tappable examples on the Speak tab: each one runs like a spoken command (still needs Confirm). */
+const TRY_SAYING = ['Ravi Teja aur Sita absent', 'MDM 38', 'UT2 Maths: Priya 18, Arjun 15', 'Period 3: Fractions, 38 present'];
 const DICTATION_BURST_CHARS = 8;
 /** Quiet time after a burst before the agent runs, so a multi-part dictation can finish landing. */
 const AUTO_RUN_DELAY_MS = 1200;
@@ -204,12 +206,16 @@ export function VoiceHub({
   const extraChanges = store.extraPlans.some((e) => e.plan.mutations.length + e.plan.smsDrafts.length > 0);
 
   const modeTabs = (
-    <div className="grid grid-cols-3 gap-1 rounded-xl bg-white p-1 shadow-sm" role="tablist" aria-label="Mode">
+    <div
+      className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-3 gap-1 border-t border-slate-200 bg-white px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 shadow-[0_-2px_8px_rgba(0,0,0,0.06)] lg:static lg:rounded-xl lg:border-0 lg:p-1 lg:shadow-sm"
+      role="tablist"
+      aria-label="Mode"
+    >
       {(
         [
-          ['attendance', 'Attendance', <UserCheck key="t" size={16} aria-hidden />],
-          ['admin', 'Speak', <Mic key="a" size={16} aria-hidden />],
-          ['reading', 'Reading', <BookOpen key="r" size={16} aria-hidden />],
+          ['attendance', 'Attendance', <UserCheck key="t" size={20} aria-hidden />],
+          ['admin', 'Speak', <Mic key="a" size={20} aria-hidden />],
+          ['reading', 'Reading', <BookOpen key="r" size={20} aria-hidden />],
         ] as const
       ).map(([id, label, icon]) => (
         <button
@@ -218,7 +224,7 @@ export function VoiceHub({
           role="tab"
           aria-selected={mode === id}
           onClick={() => setMode(id)}
-          className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg text-sm font-bold ${mode === id ? 'bg-ink text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+          className={`flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-lg text-xs font-bold lg:min-h-11 lg:flex-row lg:gap-1.5 lg:text-sm ${mode === id ? 'bg-ink text-white' : 'text-slate-600 hover:bg-slate-100'}`}
         >
           {icon}
           {label}
@@ -229,7 +235,7 @@ export function VoiceHub({
 
   if (mode === 'reading') {
     return (
-      <div className="mx-auto w-full max-w-[480px] space-y-3 p-3 sm:p-4">
+      <div className="mx-auto w-full max-w-[480px] space-y-3 p-3 pb-24 sm:p-4 sm:pb-24 lg:pb-4">
         {modeTabs}
         <ReadingCheck store={store} preset={readingPreset} onOpenProfile={onOpenProfile} />
       </div>
@@ -270,7 +276,7 @@ export function VoiceHub({
 
   if (mode === 'attendance') {
     return (
-      <div className="mx-auto w-full max-w-[480px] space-y-3 p-3 sm:p-4">
+      <div className="mx-auto w-full max-w-[480px] space-y-3 p-3 pb-24 sm:p-4 sm:pb-24 lg:pb-4">
         {modeTabs}
         {dayBar}
         <AttendanceScreen store={store} onSpeak={() => setMode('admin')} onOpenManage={onOpenManage} />
@@ -279,35 +285,13 @@ export function VoiceHub({
   }
 
   return (
-    <div className="mx-auto w-full max-w-[480px] space-y-3 p-3 sm:p-4">
+    <div className="mx-auto w-full max-w-[480px] space-y-3 p-3 pb-24 sm:p-4 sm:pb-24 lg:pb-4">
       {modeTabs}
       {dayBar}
       {/* ── Mic ─────────────────────────────────────────────── */}
       <section className="card flex flex-col items-center p-5" aria-label="Voice input">
         <div className="mb-3 flex w-full items-center justify-between gap-2">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${
-              voice.engine === 'browser' || voice.engine === 'none' ? 'bg-warn-soft text-amber-900' : 'bg-confirm-soft text-confirm-dark'
-            }`}
-            title={
-              voice.engine === 'wispr'
-                ? 'Speech is transcribed by the Wispr Flow API'
-                : voice.engine === 'sarvam'
-                  ? 'Speech is transcribed by Sarvam AI (Groq Whisper is the backup)'
-                  : voice.engine === 'groq'
-                    ? 'Speech is transcribed by Groq Whisper'
-                    : 'No speech-to-text key (or offline) - the mic uses browser speech'
-            }
-          >
-            <Sparkles size={13} aria-hidden />
-            {voice.engine === 'wispr'
-              ? 'Wispr Flow API'
-              : voice.engine === 'sarvam'
-                ? 'Sarvam AI'
-                : voice.engine === 'groq'
-                  ? 'Groq Whisper'
-                  : 'Browser speech · add Sarvam key'}
-          </span>
+          <span className="text-sm font-bold text-slate-800">Speak your update</span>
           <button
             type="button"
             onClick={() => store.updateSettings({ muted: !settings.muted })}
@@ -358,9 +342,35 @@ export function VoiceHub({
             {voice.error}
           </p>
         )}
-        <div className="mt-4 w-full">
-          <NoiseMeter db={db} noisy={settings.noisy} onToggleNoisy={() => store.updateSettings({ noisy: !settings.noisy })} />
-        </div>
+        {!heard && !demo && voice.phase === 'idle' && !voice.error && (
+          <div className="mt-4 w-full">
+            <p className="mb-2 text-center text-xs font-bold uppercase tracking-wide text-slate-500">Try saying · tap one to try it</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              {TRY_SAYING.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => submitRef.current(t, null, 'typed')}
+                  className="rounded-full border-2 border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-ink hover:text-ink"
+                >
+                  “{t}”
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <p className="mt-3 text-center text-[11px] text-slate-400">
+          {voice.engine === 'wispr'
+            ? 'Voice: Wispr Flow'
+            : voice.engine === 'sarvam'
+              ? 'Voice: Sarvam AI'
+              : voice.engine === 'groq'
+                ? 'Voice: Groq Whisper'
+                : voice.engine === 'browser'
+                  ? 'Voice: this phone (offline)'
+                  : 'Voice is not available in this browser - type below'}
+        </p>
       </section>
 
       {!hasStudents && <SetupWizard store={store} onOpenManage={onOpenManage} />}
@@ -428,9 +438,73 @@ export function VoiceHub({
 
       {!staged && <RiskCard store={store} onOpenProfile={onOpenProfile} />}
 
+      {/* ── Type or dictate (Wispr Flow desktop app types here) ─ */}
+      <section className="card p-4" aria-label="Type or dictate">
+        <label htmlFor="transcript" className="text-sm font-bold text-slate-800">
+          Or type it
+        </label>
+        <textarea
+          id="transcript"
+          ref={boxRef}
+          value={transcript}
+          onChange={(e) => {
+            const next = e.target.value;
+            const added = next.length - transcriptRef.current.length;
+            confidence.current = null;
+            setTranscript(next);
+            cancelAutoRun();
+            if (settings.autoRun && added >= DICTATION_BURST_CHARS) {
+              autoTimer.current = window.setTimeout(() => submitRef.current(transcriptRef.current, null, 'typed'), AUTO_RUN_DELAY_MS);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              run();
+            }
+          }}
+          rows={2}
+          placeholder="e.g. Ravi absent, MDM 39"
+          className="mt-1 w-full rounded-lg border-2 border-slate-300 p-3 text-base leading-relaxed focus:border-ink"
+        />
+        <button type="button" onClick={run} disabled={busy || transcript.trim() === ''} className="btn-primary mt-2 min-h-12 w-full">
+          {busy ? <LoaderCircle size={18} className="animate-spin" aria-hidden /> : <Play size={18} aria-hidden />}
+          {busy ? 'Checking…' : 'Check it'}
+        </button>
+        {heard && transcript === '' && heard.meta !== 'demo' && (
+          <button
+            type="button"
+            className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-ink hover:underline"
+            onClick={() => {
+              setTranscript(heard.text);
+              boxRef.current?.focus();
+            }}
+          >
+            <Pencil size={12} aria-hidden />
+            Edit last command
+          </button>
+        )}
+      </section>
+
+      {lastCommit && (
+        <section className="flex items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-sm shadow-sm" aria-label="Undo">
+          <p className="min-w-0 truncate text-slate-600">
+            Last saved: {lastCommit.summary} · {shortTime(lastCommit.at)}
+          </p>
+          <button type="button" onClick={store.undoLast} className="btn-danger-outline min-h-11 shrink-0 px-3 text-sm">
+            <Undo2 size={16} aria-hidden />
+            Undo
+          </button>
+        </section>
+      )}
+
+      {/* ── Demo tools: kept out of the teacher's way ─────────── */}
+      <details className="card p-4" open={demo !== null || settings.noisy}>
+        <summary className="cursor-pointer select-none text-sm font-bold text-slate-700">Demo tools</summary>
+        <div className="mt-3 space-y-4">
       {/* ── One-tap demos ───────────────────────────────────── */}
-      <section className="card p-4" aria-label="Demo scenarios">
-        <p className="label mb-2">Try it · no mic needed</p>
+        <div>
+        <p className="label mb-2">Play a scripted demo · no mic needed</p>
         {workbook.classLabel !== '6A' && <p className="mb-2 text-xs text-slate-500">The scripted demos are written for Class 6A.</p>}
         <div className="grid grid-cols-2 gap-2">
           {DEMO_SCENARIOS.filter((s) =>
@@ -455,75 +529,21 @@ export function VoiceHub({
             </button>
           ))}
         </div>
-      </section>
+        </div>
 
-      {/* ── Type or dictate (Wispr Flow desktop app types here) ─ */}
-      <section className="card p-4" aria-label="Type or dictate">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label htmlFor="transcript" className="label">
-            Or type · Wispr Flow app dictates here
-          </label>
+          <NoiseMeter db={db} noisy={settings.noisy} onToggleNoisy={() => store.updateSettings({ noisy: !settings.noisy })} />
           <button
             type="button"
             onClick={() => store.updateSettings({ autoRun: !settings.autoRun })}
             aria-pressed={settings.autoRun}
             className={`chip ${settings.autoRun ? 'border-ink bg-ink-soft text-ink' : 'border-slate-300 bg-white text-slate-600'}`}
-            title="Run the agent automatically when a dictation app finishes typing"
+            title="Run automatically when a dictation app (Wispr Flow) finishes typing into the box"
           >
             <Zap size={14} aria-hidden />
-            {settings.autoRun ? 'Auto-run on' : 'Auto-run off'}
+            {settings.autoRun ? 'Dictation auto-run on' : 'Dictation auto-run off'}
           </button>
         </div>
-        <textarea
-          id="transcript"
-          ref={boxRef}
-          value={transcript}
-          onChange={(e) => {
-            const next = e.target.value;
-            const added = next.length - transcriptRef.current.length;
-            confidence.current = null;
-            setTranscript(next);
-            cancelAutoRun();
-            if (settings.autoRun && added >= DICTATION_BURST_CHARS) {
-              autoTimer.current = window.setTimeout(() => submitRef.current(transcriptRef.current, null, 'typed'), AUTO_RUN_DELAY_MS);
-            }
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              run();
-            }
-          }}
-          rows={2}
-          placeholder="e.g. “Ravi absent, 39 present, MDM 39” - press Enter"
-          className="mt-1 w-full rounded-lg border-2 border-slate-300 p-3 text-base leading-relaxed focus:border-ink"
-        />
-        {heard && transcript === '' && heard.meta !== 'demo' && (
-          <button
-            type="button"
-            className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-ink hover:underline"
-            onClick={() => {
-              setTranscript(heard.text);
-              boxRef.current?.focus();
-            }}
-          >
-            <Pencil size={12} aria-hidden />
-            Edit last command
-          </button>
-        )}
-      </section>
-
-      {lastCommit && (
-        <section className="flex items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-sm shadow-sm" aria-label="Undo">
-          <p className="min-w-0 truncate text-slate-600">
-            Last saved: {lastCommit.summary} · {shortTime(lastCommit.at)}
-          </p>
-          <button type="button" onClick={store.undoLast} className="btn-danger-outline min-h-10 shrink-0 px-3 text-xs">
-            <Undo2 size={16} aria-hidden />
-            Undo
-          </button>
-        </section>
-      )}
+      </details>
     </div>
   );
 }
