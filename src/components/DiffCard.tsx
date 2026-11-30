@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowRight, Check, ChevronDown, CircleHelp, Columns3, Info, MessageSquareText, Phone, Sparkles, TriangleAlert, UserCheck, UserMinus, UserX, Utensils, X } from 'lucide-react';
-import { SKIP, type Ambiguity, type Mutation, type Plan, type PlanFix, type PlanWarning, type SmsDraft, type SmsEdit, type StagedState } from '../agent';
+import { SKIP, type Ambiguity, type Mutation, type Plan, type PlanFix, type PlanWarning, type SmsDraft, type SmsEdit, type StagedState, type TraceStep } from '../agent';
 import { LANG_LABEL, type CellValue, type Lang } from '../types';
 
 interface DiffCardProps {
@@ -13,6 +13,31 @@ interface DiffCardProps {
   /** Multi-grade: blockers and changes in the other classes confirmed with this card. */
   extraBlockers?: number;
   extraChanges?: boolean;
+  /** Answers a "which value?" question; null keeps the preview as it is. */
+  onAnswerQuestion?: (optionId: string | null) => void;
+  /** Pipeline trace of the turn that produced this preview. */
+  trace?: TraceStep[];
+}
+
+/** The agent's own trace, in plain words: which parser handled the turn and what went wrong, if anything. */
+export function TraceList({ steps }: { steps: TraceStep[] }) {
+  if (steps.length === 0) return null;
+  return (
+    <ol className="space-y-1" aria-label="How this was handled">
+      {steps.map((t, i) => (
+        <li key={`${t.id}-${i}`} className="flex items-start gap-2 text-xs text-slate-600">
+          <span
+            className={`mt-1 inline-block h-2 w-2 shrink-0 rounded-full ${t.status === 'ok' ? 'bg-confirm' : t.status === 'warn' ? 'bg-warn' : 'bg-danger'}`}
+            aria-hidden
+          />
+          <span>
+            <span className="font-semibold text-slate-800">{t.label}</span>
+            <span className="sr-only"> ({t.status === 'ok' ? 'ok' : t.status === 'warn' ? 'warning' : 'failed'})</span> · {t.detail}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
 }
 
 function show(v: CellValue): string {
@@ -238,14 +263,15 @@ export function StatTiles({ plan }: { plan: Plan }) {
  * `[Tab] Row -> Column: Old -> New`, plus anything the teacher must resolve.
  * The sheet is not touched until Confirm & Update Sheet is pressed.
  */
-export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard, extraBlockers = 0, extraChanges = false }: DiffCardProps) {
+export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard, extraBlockers = 0, extraChanges = false, onAnswerQuestion, trace = [] }: DiffCardProps) {
   const groups = new Map<string, Mutation[]>();
   for (const m of plan.mutations) groups.set(m.sheet, [...(groups.get(m.sheet) ?? []), m]);
   const cells = plan.mutations.length;
   const removals = plan.studentRemovals ?? [];
   const structural = plan.structural ?? [];
   const nothing = cells === 0 && structural.length === 0 && plan.smsDrafts.length === 0 && removals.length === 0 && !extraChanges;
-  const totalBlockers = plan.blockers + extraBlockers;
+  const question = staged.question ?? null;
+  const totalBlockers = plan.blockers + extraBlockers + (question ? 1 : 0);
   const blocked = totalBlockers > 0;
   const attention = plan.warnings.filter((w) => w.tone !== 'info');
   const infos = plan.warnings.filter((w) => w.tone === 'info');
@@ -273,6 +299,25 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
         </p>
         <StatTiles plan={plan} />
 
+        {question && (
+          <div className="rounded-lg border-2 border-warn bg-warn-soft p-3" role="group" aria-label="Question">
+            <p className="flex items-start gap-2 text-sm font-bold text-amber-900">
+              <CircleHelp size={18} className="mt-0.5 shrink-0" aria-hidden />
+              {question.prompt}
+            </p>
+            <p className="mt-1 pl-6 text-xs text-amber-900/80">Nothing below has changed yet. Tap one, or just say it.</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {(question.options ?? []).map((o) => (
+                <button key={o.id} type="button" className="chip border-ink bg-white text-ink hover:bg-ink-soft" onClick={() => onAnswerQuestion?.(o.id)}>
+                  {o.label}
+                </button>
+              ))}
+              <button type="button" className="chip border-slate-300 bg-white text-slate-600 hover:bg-slate-100" onClick={() => onAnswerQuestion?.(null)}>
+                Leave it as it is
+              </button>
+            </div>
+          </div>
+        )}
         {plan.ambiguities.map((a) => (
           <AmbiguityBlock key={a.key} item={a} onFix={onFix} />
         ))}
@@ -366,6 +411,15 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
         {infos.map((w) => (
           <WarningBlock key={w.id} warning={w} onFix={onFix} />
         ))}
+
+        {trace.length > 0 && (
+          <details className="rounded-lg border border-slate-200 bg-white">
+            <summary className="cursor-pointer list-none px-3 py-2 text-xs font-semibold text-slate-600">How this was handled</summary>
+            <div className="px-3 pb-2">
+              <TraceList steps={trace} />
+            </div>
+          </details>
+        )}
 
         {nothing && !blocked && (
           <p className="rounded-lg bg-slate-100 p-3 text-sm text-slate-600">Nothing to write to the sheet for this command.</p>

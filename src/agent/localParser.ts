@@ -72,6 +72,8 @@ const STOP = new Set([
   'school', 'section', 'roll', 'no', 'hello', 'hey', 'ok', 'okay', 'agent', 'shikshaflow', 'meal', 'meals',
   'their', 'his', 'her', 'has', 'have', 'had', 'got', 'it', 'only', 'just', 'them', 'him',
   'register', 'sheet', 'tab', 'excel', 'boys', 'girls', 'i', 'we', 'my', 'our',
+  'give', 'gave', 'gets', 'put', 'make', 'ivala', 'ivvala', 'nedu', 'here', 'came', 'come', 'did', 'not',
+  'sorry', 'oops', 'actually', 'correction', 'wait',
 ]);
 
 const MARKS_STOP = new Set([
@@ -571,8 +573,29 @@ function extractRemoveStudent(segment: string, rosterNames: string[]): StudentRe
   };
 }
 
+const CORRECTION_CUE = '(?:sorry|oops|no|nahi|nahin|kaadu|kadu|i mean|i meant|actually|correction|wait|galti se|matlab)';
+/** Digits only: number words such as "do" are too ambiguous next to a correction cue. */
+const NUM = '(\\d+(?:\\.\\d+)?)';
+/** "... 18 — sorry, 16": a number, a correction cue, then the number the teacher really meant, at the end. */
+const SELF_CORRECTION_RE = new RegExp(
+  `\\b${NUM}((?:\\s+(?:in|for|mein|me|lo|ko|ki)\\s+[a-z0-9 ]{1,24})?)\\s*[-–—,.;:]*\\s*\\b${CORRECTION_CUE}\\b[\\s,:-]*(?:make\\s+(?:that|it)\\s+|its\\s+|it\\s+is\\s+|not\\s+${NUM}\\s*[,;]?\\s*)?${NUM}\\s*[.!]*\\s*$`,
+  'i',
+);
+
+/**
+ * A teacher who corrects themselves mid-sentence means the last value: "Give Ravi 18 in Maths
+ * UT2 — sorry, 16" is 16. Only the plain "number … cue … number" shape is rewritten.
+ */
+export function applySelfCorrection(transcript: string): string {
+  const m = SELF_CORRECTION_RE.exec(transcript);
+  if (!m) return transcript;
+  const corrected = m[4] ?? '';
+  return `${transcript.slice(0, m.index)}${corrected}${m[2] ?? ''}`.trim();
+}
+
 /** Parses one spoken command into a structured intent. Pure and synchronous. */
-export function parseLocal(transcript: string, ctx: ParserContext = EMPTY_CONTEXT): ParsedIntent {
+export function parseLocal(rawTranscript: string, ctx: ParserContext = EMPTY_CONTEXT): ParsedIntent {
+  const transcript = applySelfCorrection(rawTranscript);
   const intent = emptyIntent(detectLanguage(transcript));
   let text = canonicalize(transcript, ctx.nameTokens);
 

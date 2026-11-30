@@ -12,7 +12,7 @@ npm install
 npm run dev            # http://localhost:5173
 npm run build          # strict type-check + production build in dist/
 npm run build:single   # one self-contained dist-single/index.html (works from a pen drive, no server)
-npm test               # 98 unit tests: demo flows, guardrails, day-wise attendance
+npm test               # 146 unit tests: demo flows, guardrails, day-wise attendance, multi-turn follow-ups
 ```
 
 No API key is needed. The default parser is deterministic TypeScript and works fully offline.
@@ -173,6 +173,18 @@ Put them in `.env.local` (or Settings, headteacher login). Command parsing order
 parser. Gemini only extracts meaning into a strict JSON shape that is re-validated; name matching, guardrails and
 the diff stay deterministic, and phone numbers and marks are never sent. If a voice key is rejected or unreachable,
 the mic switches to the next engine (in the end the phone's own speech) and says so.
+
+## Follow-up turns
+
+Each turn is read together with the edit that is waiting for Confirm (`src/agent/turn.ts`). The parser is told the
+class, the register date, a short summary of the pending preview and any open question - never the whole workbook.
+
+- "Sorry, make that 16" revises the pending value; if it could be several values the app asks which.
+- "Also mark Sita absent" adds to the preview and keeps what is there.
+- "Ravi Teja" answers "Which Ravi?" without repeating the command.
+- "Who was absent yesterday?" is answered from the attendance saved on this phone and changes nothing.
+- If the AI fails mid-correction the preview is kept and a recovery message is shown. The card's
+  "How this was handled" list shows which parser handled the turn (Gemini, Groq or on-device) and what failed.
 
 ## Sarvam AI voice (recommended)
 

@@ -109,6 +109,23 @@ export const INTENT_JSON_SCHEMA = {
       },
       description: 'Students whose details (like parent phone) are being updated',
     },
+    turn: {
+      enum: ['new', 'add', 'correct', 'clarify', 'answer'],
+      description:
+        'How this turn relates to the PENDING preview. new = a fresh command. add = adds to the pending preview. correct = revises part of it. clarify = you must ask one question. answer = the teacher is answering the open question. With no pending preview use new (or clarify).',
+    },
+    clarification: { type: ['string', 'null'], description: 'turn = clarify only: the one short question to ask the teacher' },
+    answer: { type: ['string', 'null'], description: 'turn = answer only: the option the teacher chose, copied from the open question' },
+    query: {
+      type: ['object', 'null'],
+      additionalProperties: false,
+      required: ['type', 'day'],
+      description: 'A read-only question about the register instead of a change. All change fields stay empty.',
+      properties: {
+        type: { enum: ['absentees'] },
+        day: { type: 'string', description: '"today", "yesterday", "day-before-yesterday", an explicit YYYY-MM-DD, or "" if no day was said' },
+      },
+    },
     edits: {
       type: ['array', 'null'],
       description:
@@ -131,7 +148,44 @@ export const INTENT_JSON_SCHEMA = {
   },
 } as const;
 
-export function buildSystemPrompt(schema: WorkbookSchema, classLabel: string): string {
+/** What the parser is told about the conversation so far. Compact on purpose: no workbook rows, no chat history. */
+export interface ParserTurnContext {
+  /** Register date the teacher is filling in (YYYY-MM-DD). */
+  date: string;
+  /** The real current date (YYYY-MM-DD). */
+  today: string;
+  /** The preview waiting for Confirm, as a few summary lines; null when nothing is pending. */
+  pending: string[] | null;
+  /** The question the preview is waiting on, with its options; null when there is none. */
+  question: string | null;
+}
+
+/** How the transcript is labelled for the model. There is one transcript: speech-to-text output, never a translation. */
+export function userMessage(transcript: string): string {
+  return `Teacher said (original transcript from speech-to-text or typing; no translation exists): """${transcript}"""\nReturn the JSON object.`;
+}
+
+function contextLines(ctx: ParserTurnContext | undefined): string[] {
+  if (!ctx) return [];
+  return [
+    '',
+    `Register date being filled in: ${ctx.date}. Today is ${ctx.today}. Changes go to the register date unless the teacher is asking a question about another day.`,
+    ctx.pending && ctx.pending.length > 0
+      ? `PENDING preview (not saved yet, waiting for the teacher to confirm):\n${ctx.pending.map((l) => `  - ${l}`).join('\n')}`
+      : 'PENDING preview: none. This turn cannot be "add", "correct" or "answer".',
+    ctx.question ? `OPEN question shown to the teacher: ${ctx.question}` : 'OPEN question: none.',
+    '',
+    'Follow-up rules (use the PENDING preview above):',
+    '- "Sorry, make that 16" / "nahi, 16 karo" / "kaadu, 16": turn = "correct". Return ONLY the item that changes, with the same student name and subject/test as in the pending preview, e.g. marks {"subject":"Maths","test":"UT2","entries":[{"name":"Ravi Kumar","value":16}]}. Do not repeat the other pending items; the app keeps them.',
+    '- If "that" could be more than one pending value (two students\' marks, or a mark and an MDM count): turn = "clarify", clarification = one short question naming the choices, and every change field empty.',
+    '- "Also mark Sita absent" / "aur Sita bhi absent" / "Sita kuda raledu": turn = "add". Return ONLY the new item.',
+    '- "Ravi is present, not absent" after Ravi was staged absent: turn = "correct" with presentNames ["Ravi"] and absentees [].',
+    '- If there is an OPEN question and the teacher\'s reply picks one option ("Ravi Teja", "pehla wala", "second one"): turn = "answer" and answer = that option\'s text. Do not create a new command.',
+    '- A complete command about something else is turn = "new".',
+  ];
+}
+
+export function buildSystemPrompt(schema: WorkbookSchema, classLabel: string, ctx?: ParserTurnContext): string {
   const tabs = schema.sheets.map((s) => ({
     tab: s.name,
     role: s.role,
@@ -158,6 +212,14 @@ export function buildSystemPrompt(schema: WorkbookSchema, classLabel: string): s
     '- For ANY other register change use "edits": "add a Fees column to Attendance" -> {"op":"addColumn","sheet":"Attendance","column":"Fees"}; "remove the Fees column" -> removeColumn; "rename Fees to Fees_Paid" -> renameColumn with newName; "make a Library tab with Book and Due_Date" -> addSheet with columns; "Ravi ka fees 500" -> {"op":"setCell","sheet":"<tab that has the Fees column>","row":"Ravi","column":"Fees","value":500}.',
     '- Prefer the dedicated fields (absentees, marks, diary, mdmCount, addStudents...) when they fit; use edits only for what they cannot express. Never invent a tab or column that the teacher did not mention.',
     '- Vocabulary: absent = nahi aaya / raledu / gair haazir; present = upasthit / vacharu; MDM = mid-day meal / khana / bhojanam; aur / mariyu = and.',
+    '- The transcript is the teacher\'s own words in Roman script (English, Hinglish or Telugu-English). It is never a translation. Read the meaning, not the keywords:',
+    '  "Ravi didn\'t come today" = "Ravi aaj nahi aaya" = "Ravi ivala raledu" -> absentees ["Ravi"]. All three are the same change.',
+    '  "Ravi is present, not absent" / "Ravi absent nahi hai, aaya hai" -> presentNames ["Ravi"], absentees []. A negated word does not count.',
+    '  "Give Ravi 18 in Maths UT2 — sorry, 16" / "Ravi ko 18... nahi nahi 16" -> one mark entry with value 16. When the teacher corrects themselves, keep only the final value.',
+    '  "Sita aur Arjun nahi aaye, baaki sab present" -> absentees ["Sita","Arjun"] only; "the rest present" is implied and allPresent stays false.',
+    '- Never fill in a missing detail. No student named -> do not pick one. No subject or test said -> leave it null. No mark said -> no entry. No day said for a question -> day "". If the command cannot be carried out without the missing detail, use turn = "clarify" and ask for exactly that detail.',
+    '- A question such as "Who was absent yesterday?" / "kal kaun absent tha?" / "ninna evaru raledu?" is NOT a change: set query {"type":"absentees","day":"yesterday"} and leave every change field empty.',
+    ...contextLines(ctx),
     '',
     'JSON Schema:',
     JSON.stringify(INTENT_JSON_SCHEMA),
@@ -282,6 +344,23 @@ export function coerceIntent(raw: unknown, fallbackLang: Lang): ParsedIntent {
       .filter((s) => s.name || s.roll || s.phone);
   }
 
+  if (o.turn !== undefined && o.turn !== null) {
+    if (o.turn !== 'new' && o.turn !== 'add' && o.turn !== 'correct' && o.turn !== 'clarify' && o.turn !== 'answer') fail('turn', 'one of new, add, correct, clarify, answer');
+    intent.turn = o.turn;
+  }
+  intent.clarification = asNullableText(o.clarification, 'clarification');
+  intent.answer = asNullableText(o.answer, 'answer');
+  if (intent.turn === 'clarify' && !intent.clarification) fail('clarification', 'a question when turn is "clarify"');
+  if (o.query !== null && o.query !== undefined) {
+    const q = asObject(o.query, 'query');
+    if (q.type !== 'absentees') fail('query.type', '"absentees"');
+    const day = typeof q.day === 'string' ? q.day.trim().toLowerCase() : fail('query.day', 'a string');
+    if (day !== '' && day !== 'today' && day !== 'yesterday' && day !== 'day-before-yesterday' && !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+      fail('query.day', '"today", "yesterday", "day-before-yesterday", YYYY-MM-DD or ""');
+    }
+    intent.query = { type: 'absentees', day };
+  }
+
   if (Array.isArray(o.edits)) {
     intent.edits = (o.edits as unknown[]).flatMap((item, i): RegisterEdit[] => {
       const e = asObject(item, `edits[${i}]`);
@@ -314,6 +393,7 @@ export interface GroqArgs {
   classLabel: string;
   apiKey: string;
   model: string;
+  context?: ParserTurnContext;
 }
 
 export async function parseWithGroq(args: GroqArgs): Promise<ParsedIntent> {
@@ -333,8 +413,8 @@ export async function parseWithGroq(args: GroqArgs): Promise<ParsedIntent> {
         max_tokens: 900,
         response_format: { type: 'json_object' },
         messages: [
-          { role: 'system', content: buildSystemPrompt(args.schema, args.classLabel) },
-          { role: 'user', content: `Teacher said: """${args.transcript}"""\nReturn the JSON object.` },
+          { role: 'system', content: buildSystemPrompt(args.schema, args.classLabel, args.context) },
+          { role: 'user', content: userMessage(args.transcript) },
         ],
       }),
     });
