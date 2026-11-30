@@ -2,18 +2,21 @@ import { useCallback, useRef, useState } from 'react';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 import { useRecorder } from './useRecorder';
 import { transcribeWithGroq } from '../lib/groqTranscribe';
+import { transcribeWithSarvam } from '../lib/sarvamTranscribe';
 import { concatChunks, encodeWav, resample, toWisprWavBase64 } from './wav';
 import { transcribeWithWispr, type WisprPath } from './wisprFlow';
 
 /**
  * One push-to-talk mic for the whole app.
  * - Wispr Flow API when a key is configured (settings or VITE_WISPR_API_KEY).
+ * - Else Sarvam AI (Roman-script output for Hindi / Telugu / Hinglish) when a Sarvam key is set and online;
+ *   if a Sarvam call fails, the same recording is retried on Groq Whisper when a Groq key is set.
  * - Else Groq Whisper when a Groq key is configured (settings or VITE_GROQ_API_KEY) and the app is online.
  * - Otherwise "mock mode": the browser's built-in speech recognition, clearly labelled,
  *   so the mic still works in a demo before the Wispr key is approved.
  */
 
-export type VoiceEngine = 'wispr' | 'groq' | 'browser' | 'none';
+export type VoiceEngine = 'wispr' | 'sarvam' | 'groq' | 'browser' | 'none';
 export type VoicePhase = 'idle' | 'listening' | 'transcribing';
 
 export interface HeardMeta {
@@ -24,6 +27,8 @@ export interface HeardMeta {
   confidence: number | null;
   /** How long the teacher/child spoke, ms (recording length, or tap-to-result for browser speech). */
   audioMs: number | null;
+  /** Set when this engine stepped in because another one failed (the reason). */
+  fallbackFrom?: string | null;
 }
 
 export interface VoiceState {
@@ -43,6 +48,8 @@ export function envWisprKey(): string {
 
 export function useVoice(opts: {
   wisprKey: string;
+  /** Effective Sarvam key (settings or env); empty disables Sarvam transcription. */
+  sarvamKey?: string;
   /** Effective Groq key (settings or env); empty disables Groq transcription. */
   groqKey?: string;
   /** Groq needs the network; when offline the browser recognizer is used instead. */
@@ -52,6 +59,7 @@ export function useVoice(opts: {
 }): VoiceState {
   const key = opts.wisprKey.trim() || envWisprKey();
   const groqKey = (opts.groqKey ?? '').trim();
+  const sarvamKey = (opts.sarvamKey ?? '').trim();
   const [transcribing, setTranscribing] = useState(false);
   const [wisprError, setWisprError] = useState<string | null>(null);
   const [lastMeta, setLastMeta] = useState<HeardMeta | null>(null);
@@ -69,15 +77,31 @@ export function useVoice(opts: {
     }
     setTranscribing(true);
     const audioMs = (rec.chunks.reduce((n, c) => n + c.length, 0) / rec.sampleRate) * 1000;
-    if (engineRef.current === 'groq') {
+    if (engineRef.current === 'sarvam' || engineRef.current === 'groq') {
       const wav = encodeWav(resample(concatChunks(rec.chunks), rec.sampleRate));
-      const sentAt = performance.now();
-      transcribeWithGroq({ audio: new Blob([wav as Uint8Array<ArrayBuffer>], { type: 'audio/wav' }), apiKey: groqKey, lang: opts.micLang })
-        .then((r) => {
+      const audio = new Blob([wav as Uint8Array<ArrayBuffer>], { type: 'audio/wav' });
+      const viaGroq = async (fallbackFrom: string | null): Promise<void> => {
+        const sentAt = performance.now();
+        const r = await transcribeWithGroq({ audio, apiKey: groqKey, lang: opts.micLang });
+        if (!r.text) throw new Error('No speech heard. Tap the mic and try again.');
+        emit(r.text, { engine: 'groq', latencyMs: performance.now() - sentAt, path: null, confidence: r.confidence > 0 ? r.confidence : null, audioMs, fallbackFrom });
+      };
+      const run = async (): Promise<void> => {
+        if (engineRef.current !== 'sarvam') return viaGroq(null);
+        const sentAt = performance.now();
+        try {
+          const r = await transcribeWithSarvam({ audio, apiKey: sarvamKey, micLang: opts.micLang });
           if (!r.text) throw new Error('No speech heard. Tap the mic and try again.');
-          emit(r.text, { engine: 'groq', latencyMs: performance.now() - sentAt, path: null, confidence: r.confidence > 0 ? r.confidence : null, audioMs });
-        })
-        .catch((err: unknown) => setWisprError(err instanceof Error ? err.message : 'Groq transcription failed'))
+          emit(r.text, { engine: 'sarvam', latencyMs: performance.now() - sentAt, path: null, confidence: null, audioMs });
+        } catch (err) {
+          const why = err instanceof Error ? err.message : 'Sarvam failed';
+          // Same recording, second engine: the teacher doesn't have to repeat themselves.
+          if (groqKey && !/No speech heard/.test(why)) return viaGroq(why);
+          throw err;
+        }
+      };
+      run()
+        .catch((err: unknown) => setWisprError(err instanceof Error ? err.message : 'Transcription failed'))
         .finally(() => setTranscribing(false));
       return;
     }
@@ -92,10 +116,19 @@ export function useVoice(opts: {
     emit(text, { engine: 'browser', latencyMs: null, path: null, confidence: conf > 0 ? conf : null, audioMs: performance.now() - startedAt.current });
   });
 
-  const engine: VoiceEngine = key ? 'wispr' : groqKey && opts.online !== false ? 'groq' : browser.supported ? 'browser' : 'none';
+  const cloud = opts.online !== false;
+  const engine: VoiceEngine = key
+    ? 'wispr'
+    : sarvamKey && cloud
+      ? 'sarvam'
+      : groqKey && cloud
+        ? 'groq'
+        : browser.supported
+          ? 'browser'
+          : 'none';
   const engineRef = useRef(engine);
   engineRef.current = engine;
-  const recorded = engine === 'wispr' || engine === 'groq';
+  const recorded = engine === 'wispr' || engine === 'sarvam' || engine === 'groq';
 
   const toggle = useCallback(() => {
     setWisprError(null);
