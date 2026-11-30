@@ -68,6 +68,33 @@ export type StructuralChange =
   | { op: 'addSheet'; sheet: string; columns: string[]; label: string };
 
 /**
+ * How one spoken turn relates to the edit that is waiting for Confirm:
+ * - new      a fresh command (replaces any pending preview)
+ * - add      "also mark Sita absent" - adds to the pending preview, keeping what is there
+ * - correct  "sorry, make that 16" - revises part of the pending preview
+ * - clarify  the parser cannot tell what is meant and asks one question
+ * - answer   the teacher is answering the question the preview is waiting on
+ */
+export type TurnKind = 'new' | 'add' | 'correct' | 'clarify' | 'answer';
+
+/** A read-only question about the register. Nothing is staged or written for it. */
+export interface RegisterQuery {
+  type: 'absentees';
+  /** "today", "yesterday", "day-before-yesterday", or an explicit YYYY-MM-DD. */
+  day: string;
+}
+
+/** A question the preview is waiting on that is not a student-name choice. */
+export interface PendingQuestion {
+  /** value: "make that 16" could mean several pending numbers. model: the AI asked. */
+  kind: 'value' | 'model';
+  prompt: string;
+  /** value questions: the number the teacher gave, and what it could replace. */
+  value?: number;
+  options?: { id: string; label: string }[];
+}
+
+/**
  * The structured meaning of one spoken command. Both parsers (local and Groq)
  * produce exactly this shape; everything downstream is deterministic.
  */
@@ -89,6 +116,16 @@ export interface ParsedIntent {
   updateStudents?: StudentUpdateIntent[];
   /** General register edits (AI brain only). */
   edits?: RegisterEdit[];
+  /** Follow-up handling; absent or "new" for a fresh command. */
+  turn?: TurnKind;
+  /** turn = clarify: the one question to ask the teacher. */
+  clarification?: string | null;
+  /** turn = answer: the option the teacher chose, in their words. */
+  answer?: string | null;
+  /** A bare corrected number ("make that 16") whose target is worked out from the pending edit. */
+  reviseValue?: number | null;
+  /** A read-only question instead of a change. */
+  query?: RegisterQuery | null;
   unparsed: string[];
 }
 
@@ -215,6 +252,10 @@ export interface StagedState {
   /** spoken-name key -> chosen roster key, or SKIP. */
   resolutions: Record<string, string>;
   smsEdits: Record<string, SmsEdit>;
+  /** Class and register date this pending edit belongs to; follow-ups only apply inside it. */
+  scope?: { classLabel: string; date: string };
+  /** An open question other than a name choice; the preview stays as it is until answered. */
+  question?: PendingQuestion | null;
 }
 
 export interface Plan {
