@@ -111,7 +111,7 @@ export function isEmptyIntent(i: ParsedIntent): boolean {
 }
 
 export type AgentCommand = 'confirm' | 'undo' | 'cancel';
-export type ParserSource = 'local' | 'groq';
+export type ParserSource = 'local' | 'groq' | 'gemini';
 
 /** One staged cell edit. Nothing here touches the workbook until the teacher confirms. */
 export interface Mutation {

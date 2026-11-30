@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Cpu, Eye, EyeOff, KeyRound, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { envWisprKey } from '../voice/useVoice';
-import { DEFAULT_GROQ_MODEL, ENV_GROQ_KEY, ENV_SARVAM_KEY, LANG_LABEL, type Settings, type SmsLangSetting } from '../types';
+import { DEFAULT_GROQ_MODEL, ENV_GEMINI_KEY, ENV_GROQ_KEY, ENV_SARVAM_KEY, LANG_LABEL, type Settings, type SmsLangSetting } from '../types';
 
 interface SettingsModalProps {
   open: boolean;
@@ -28,6 +28,7 @@ const SMS_LANGS: { value: SmsLangSetting; label: string }[] = [
 export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = true }: SettingsModalProps) {
   const [wisprKey, setWisprKey] = useState(settings.wisprKey);
   const [sarvamKey, setSarvamKey] = useState(settings.sarvamKey);
+  const [geminiKey, setGeminiKey] = useState(settings.geminiKey);
   const [groqKey, setGroqKey] = useState(settings.groqKey);
   const [groqModel, setGroqModel] = useState(settings.groqModel);
   const [micLang, setMicLang] = useState(settings.micLang);
@@ -38,6 +39,7 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
     if (!open) return undefined;
     setWisprKey(settings.wisprKey);
     setSarvamKey(settings.sarvamKey);
+    setGeminiKey(settings.geminiKey);
     setGroqKey(settings.groqKey);
     setGroqModel(settings.groqModel);
     setMicLang(settings.micLang);
@@ -51,7 +53,9 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
   }, [open, settings, onClose]);
 
   if (!open) return null;
-  const usingGroq = groqKey.trim() !== '' || ENV_GROQ_KEY !== '';
+  const usingGemini = geminiKey.trim() !== '' || ENV_GEMINI_KEY !== '';
+  const usingGroq = !usingGemini && (groqKey.trim() !== '' || ENV_GROQ_KEY !== '');
+  const usingAi = usingGemini || usingGroq;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 sm:items-center sm:p-4" onClick={onClose}>
@@ -63,7 +67,7 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
-          onSave({ wisprKey: wisprKey.trim(), sarvamKey: sarvamKey.trim(), groqKey: groqKey.trim(), groqModel: groqModel.trim() || DEFAULT_GROQ_MODEL, micLang, smsLang });
+          onSave({ wisprKey: wisprKey.trim(), sarvamKey: sarvamKey.trim(), geminiKey: geminiKey.trim(), groqKey: groqKey.trim(), groqModel: groqModel.trim() || DEFAULT_GROQ_MODEL, micLang, smsLang });
           onClose();
         }}
       >
@@ -101,6 +105,27 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
           </div>
 
           <div>
+            <label htmlFor="gemini-key" className="flex items-center gap-2 text-sm font-bold text-slate-800">
+              <KeyRound size={16} aria-hidden />
+              Google Gemini key <span className="font-normal text-slate-500">(AI brain)</span>
+            </label>
+            <input
+              id="gemini-key"
+              type={reveal ? 'text' : 'password'}
+              value={geminiKey}
+              onChange={(e) => setGeminiKey(e.target.value)}
+              placeholder={ENV_GEMINI_KEY ? 'Using the key from VITE_GEMINI_API_KEY' : 'From aistudio.google.com → Get API key'}
+              autoComplete="off"
+              spellCheck={false}
+              className="mt-1 h-12 w-full rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              Gemini turns what the teacher said into register changes. Only the words spoken and tab/column names are sent; phone
+              numbers and marks are not. Stored only in this browser.
+            </p>
+          </div>
+
+          <div>
             <label htmlFor="wispr-key" className="flex items-center gap-2 text-sm font-bold text-slate-800">
               <KeyRound size={16} aria-hidden />
               Wispr Flow API key
@@ -125,15 +150,15 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
 
           <div
             className={`flex items-start gap-3 rounded-lg border-2 p-3 ${
-              usingGroq ? 'border-indigo-300 bg-ink-soft/50' : 'border-confirm bg-confirm-soft/60'
+              usingAi ? 'border-indigo-300 bg-ink-soft/50' : 'border-confirm bg-confirm-soft/60'
             }`}
           >
-            {usingGroq ? <Sparkles size={20} className="mt-0.5 shrink-0 text-ink" aria-hidden /> : <Cpu size={20} className="mt-0.5 shrink-0 text-confirm-dark" aria-hidden />}
+            {usingAi ? <Sparkles size={20} className="mt-0.5 shrink-0 text-ink" aria-hidden /> : <Cpu size={20} className="mt-0.5 shrink-0 text-confirm-dark" aria-hidden />}
             <div className="text-sm">
-              <p className="font-bold text-slate-900">{usingGroq ? 'LLM mode: Groq' : 'Zero-key local mode (default)'}</p>
+              <p className="font-bold text-slate-900">{usingGemini ? 'AI brain: Google Gemini' : usingGroq ? 'AI brain: Groq' : 'On-device mode (no key needed)'}</p>
               <p className="text-slate-700">
-                {usingGroq
-                  ? 'Transcripts are parsed by Groq. If Groq is unreachable or returns anything off-schema, the on-device parser takes over automatically.'
+                {usingAi
+                  ? `Commands are understood by ${usingGemini ? 'Gemini' : 'Groq'}. If it is unreachable or answers off-schema, the on-device parser takes over automatically.`
                   : 'Commands are parsed on this device by a deterministic parser. No API key, no internet, nothing leaves the browser.'}
               </p>
             </div>
