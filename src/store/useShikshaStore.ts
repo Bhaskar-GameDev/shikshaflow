@@ -25,7 +25,7 @@ import type { ReadingCheck } from '../lib/reading';
 import { estimateSavedSeconds } from '../lib/timeSaved';
 import { describePlanForAudit, logEvent, type AuditDetail } from '../lib/audit';
 import { normalizeDateCell, toDisplayDate, toISODate, toTimestamp, uid } from '../lib/dates';
-import { atDate, hydrateDay, recordDay } from '../lib/dayAttendance';
+import { atDate, hydrateDay, recordDay, repairCarriedOverDays } from '../lib/dayAttendance';
 import { phrase, spokenPlan, type Spoken } from '../lib/phrases';
 import { speak, stopSpeaking } from '../lib/speech';
 import { exportSheetCsv, exportSmsCsv, exportWorkbookXlsx, parseWorkbookFile } from '../lib/xlsxIO';
@@ -136,7 +136,29 @@ function recordDayFor(label: string, wb: Workbook, date: string): void {
 /** A class's register showing `date` from its dated history (blank if that day has no roll call yet). */
 function loadClassForDay(label: string, date: string): Workbook | null {
   const wb = loadClassWorkbook(label);
-  return wb ? hydrateDay(wb, loadAttendanceHistory(label), date) : null;
+  if (!wb) return null;
+  return hydrateDay(wb, repairOnce(label, wb), date);
+}
+
+/** Runs the carried-over-days repair once per class (data saved before day-wise attendance). */
+function repairOnce(label: string, wb: Workbook): AttendanceHistory {
+  const history = loadAttendanceHistory(label);
+  const flag = `shikshaflow.dayRepair.${label}.v1`;
+  try {
+    if (window.localStorage.getItem(flag)) return history;
+    const { history: fixed, removed } = repairCarriedOverDays(history, wb);
+    if (removed.length > 0) {
+      saveAttendanceHistory(label, fixed);
+      logEvent('settings', `Removed ${removed.length} copied attendance day(s) from before day-wise attendance`, {
+        classLabel: label,
+        details: removed.map((d) => ({ text: `${d}: was a copy of the previous day; nobody marked attendance that day` })),
+      });
+    }
+    window.localStorage.setItem(flag, '1');
+    return fixed;
+  } catch {
+    return history;
+  }
 }
 
 /** Writes the ready-made demo classes (6A, 3B) to storage and makes 6A active. */
