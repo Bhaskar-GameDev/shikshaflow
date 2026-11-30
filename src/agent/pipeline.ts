@@ -35,7 +35,7 @@ export interface PipelineInput {
 export type PipelineResult =
   | { kind: 'noise'; trace: TraceStep[] }
   | { kind: 'command'; command: AgentCommand; trace: TraceStep[] }
-  | { kind: 'empty'; trace: TraceStep[] }
+  | { kind: 'empty'; trace: TraceStep[]; source: ParserSource; notice: string | null }
   | { kind: 'staged'; intent: ParsedIntent; source: ParserSource; notice: string | null; trace: TraceStep[] };
 
 export function buildParserContext(workbook: Workbook, schema: WorkbookSchema): ParserContext {
@@ -121,7 +121,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     status: notice ? 'warn' : isEmptyIntent(intent) ? 'fail' : 'ok',
   });
 
-  if (isEmptyIntent(intent)) return { kind: 'empty', trace };
+  if (isEmptyIntent(intent)) return { kind: 'empty', trace, source, notice };
   return { kind: 'staged', intent, source, notice, trace };
 }
 
