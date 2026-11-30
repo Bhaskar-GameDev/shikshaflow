@@ -162,6 +162,13 @@ name matching, guardrails and the diff are always deterministic. Only the transc
 names are sent; phone numbers and marks never leave the browser. The key is kept in this browser's
 `localStorage`, which is fine for a demo but not for a shared computer.
 
+## Sarvam AI voice (recommended)
+
+With `VITE_SARVAM_API_KEY` in `.env.local` (or Settings -> Sarvam AI speech key), the mic sends audio to Sarvam AI
+(`saaras:v3`, `mode: translit`, `src/lib/sarvamTranscribe.ts`). Sarvam writes Hindi, Telugu and Hinglish in Roman
+script, which the on-device parser reads. If a Sarvam call fails, the same recording is retried on Groq Whisper.
+Engine order: Wispr Flow -> Sarvam AI -> Groq Whisper -> browser speech (cloud engines only when online).
+
 ## Groq voice transcription
 
 When there is no Wispr Flow key but there is a Groq key, the mic records with the same recorder

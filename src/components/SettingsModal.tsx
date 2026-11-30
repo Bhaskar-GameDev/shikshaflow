@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Cpu, Eye, EyeOff, KeyRound, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { envWisprKey } from '../voice/useVoice';
-import { DEFAULT_GROQ_MODEL, ENV_GROQ_KEY, LANG_LABEL, type Settings, type SmsLangSetting } from '../types';
+import { DEFAULT_GROQ_MODEL, ENV_GROQ_KEY, ENV_SARVAM_KEY, LANG_LABEL, type Settings, type SmsLangSetting } from '../types';
 
 interface SettingsModalProps {
   open: boolean;
@@ -27,6 +27,7 @@ const SMS_LANGS: { value: SmsLangSetting; label: string }[] = [
 
 export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = true }: SettingsModalProps) {
   const [wisprKey, setWisprKey] = useState(settings.wisprKey);
+  const [sarvamKey, setSarvamKey] = useState(settings.sarvamKey);
   const [groqKey, setGroqKey] = useState(settings.groqKey);
   const [groqModel, setGroqModel] = useState(settings.groqModel);
   const [micLang, setMicLang] = useState(settings.micLang);
@@ -36,6 +37,7 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
   useEffect(() => {
     if (!open) return undefined;
     setWisprKey(settings.wisprKey);
+    setSarvamKey(settings.sarvamKey);
     setGroqKey(settings.groqKey);
     setGroqModel(settings.groqModel);
     setMicLang(settings.micLang);
@@ -61,7 +63,7 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
-          onSave({ wisprKey: wisprKey.trim(), groqKey: groqKey.trim(), groqModel: groqModel.trim() || DEFAULT_GROQ_MODEL, micLang, smsLang });
+          onSave({ wisprKey: wisprKey.trim(), sarvamKey: sarvamKey.trim(), groqKey: groqKey.trim(), groqModel: groqModel.trim() || DEFAULT_GROQ_MODEL, micLang, smsLang });
           onClose();
         }}
       >
@@ -77,6 +79,27 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
 
         <div className="space-y-5 p-4">
           {canEditKeys && (<>
+          <div>
+            <label htmlFor="sarvam-key" className="flex items-center gap-2 text-sm font-bold text-slate-800">
+              <KeyRound size={16} aria-hidden />
+              Sarvam AI speech key <span className="font-normal text-slate-500">(recommended)</span>
+            </label>
+            <input
+              id="sarvam-key"
+              type={reveal ? 'text' : 'password'}
+              value={sarvamKey}
+              onChange={(e) => setSarvamKey(e.target.value)}
+              placeholder={ENV_SARVAM_KEY ? 'Using the key from VITE_SARVAM_API_KEY' : 'From dashboard.sarvam.ai → API keys'}
+              autoComplete="off"
+              spellCheck={false}
+              className="mt-1 h-12 w-full rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              The mic sends audio to Sarvam AI, which writes Hindi, Telugu and Hinglish in Roman script. If Sarvam fails, the same
+              recording goes to Groq Whisper (when a Groq key is set). Stored only in this browser.
+            </p>
+          </div>
+
           <div>
             <label htmlFor="wispr-key" className="flex items-center gap-2 text-sm font-bold text-slate-800">
               <KeyRound size={16} aria-hidden />
