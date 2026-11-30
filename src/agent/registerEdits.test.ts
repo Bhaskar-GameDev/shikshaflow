@@ -81,4 +81,18 @@ describe('AI register edits', () => {
     ]);
     expect(() => coerceIntent({ ...base, edits: [{ op: 'dropTable', sheet: 'Attendance' }] }, 'en')).toThrow();
   });
+
+  it('skips an incomplete edit instead of rejecting the whole reply, and asks for the missing detail', () => {
+    const base = { language: 'en', classLabel: null, absentees: [], presentNames: [], allPresent: false, presentCount: null, absentCount: null, mdmCount: null, marks: null, diary: null, smsTargets: [], smsAllAbsent: false };
+    // Seen live from Gemini: a setCell with row null.
+    const alone = coerceIntent({ ...base, edits: [{ op: 'setCell', sheet: 'Attendance', row: null, column: 'Fees', value: 500 }] }, 'en');
+    expect(alone.edits).toEqual([]);
+    expect(alone.turn).toBe('clarify');
+    expect(alone.clarification).toContain('Which student or row');
+    // With a valid edit beside it, the valid one is kept and the gap is reported.
+    const mixed = coerceIntent({ ...base, edits: [{ op: 'addColumn', sheet: 'Attendance', column: 'Fees' }, { op: 'setCell', sheet: 'Attendance', row: null, column: 'Fees', value: 500 }] }, 'en');
+    expect(mixed.edits).toEqual([{ op: 'addColumn', sheet: 'Attendance', column: 'Fees' }]);
+    expect(mixed.turn).toBeUndefined();
+    expect(mixed.unparsed[0]).toContain('Which student or row');
+  });
 });
