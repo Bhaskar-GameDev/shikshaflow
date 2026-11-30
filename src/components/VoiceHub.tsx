@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, ClipboardList, Info, LoaderCircle, Mic, Pencil, Play, Sparkles, Square, TriangleAlert, Undo2, Volume2, VolumeX, X, Zap } from 'lucide-react';
+import { BookOpen, CalendarDays, ClipboardList, Info, LoaderCircle, Mic, Pencil, Play, Sparkles, Square, TriangleAlert, Undo2, Volume2, VolumeX, X, Zap } from 'lucide-react';
 import { matchName, rosterKey } from '../agent';
 import { DEMO_SCENARIOS, type DemoScenario } from '../data/demoScenarios';
 import { useNoiseMeter } from '../hooks/useNoiseMeter';
-import { shortTime } from '../lib/dates';
+import { shortTime, toDisplayDate, toISODate } from '../lib/dates';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { useVoice, type HeardMeta } from '../voice/useVoice';
 import { effectiveGroqKey } from '../types';
@@ -212,9 +212,42 @@ export function VoiceHub({
     );
   }
 
+  const todayIso = toISODate(new Date());
+  const viewingPast = store.attendanceDate !== todayIso;
+  const [vy, vm, vd] = store.attendanceDate.split('-').map(Number);
+  const shownDate = toDisplayDate(new Date(vy, vm - 1, vd));
+  const dayBar = (
+    <div
+      className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-sm ${
+        viewingPast ? 'border-warn bg-warn-soft text-amber-900' : 'border-slate-200 bg-white text-slate-700'
+      }`}
+      role={viewingPast ? 'status' : undefined}
+    >
+      <CalendarDays size={16} className="shrink-0" aria-hidden />
+      <label htmlFor="day-picker" className="min-w-0 flex-1 truncate font-semibold">
+        {viewingPast ? `Saving to ${shownDate} (past day)` : `Today · ${shownDate}`}
+      </label>
+      <input
+        id="day-picker"
+        type="date"
+        value={store.attendanceDate}
+        max={todayIso}
+        onChange={(e) => e.target.value && e.target.value <= todayIso && store.selectAttendanceDate(e.target.value)}
+        className="h-9 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-800"
+        aria-label="Change the day you are filling in"
+      />
+      {viewingPast && (
+        <button type="button" onClick={() => store.selectAttendanceDate(todayIso)} className="btn-amber h-9 px-2 text-xs">
+          Today
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div className="mx-auto w-full max-w-[480px] space-y-3 p-3 sm:p-4">
       {modeTabs}
+      {dayBar}
       {/* ── Mic ─────────────────────────────────────────────── */}
       <section className="card flex flex-col items-center p-5" aria-label="Voice input">
         <div className="mb-3 flex w-full items-center justify-between gap-2">
