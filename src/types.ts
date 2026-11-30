@@ -96,6 +96,8 @@ export interface Settings {
   wisprKey: string;
   /** Sarvam AI speech-to-text key. Empty -> VITE_SARVAM_API_KEY. */
   sarvamKey: string;
+  /** Google Gemini key for understanding commands. Empty -> VITE_GEMINI_API_KEY. */
+  geminiKey: string;
 }
 
 export const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
@@ -109,6 +111,13 @@ export function effectiveGroqKey(settings: Pick<Settings, 'groqKey'>): string {
 
 /** Build-time Sarvam key from `.env.local` (VITE_SARVAM_API_KEY). A key saved in Settings wins. */
 export const ENV_SARVAM_KEY: string = (import.meta.env?.VITE_SARVAM_API_KEY ?? '').trim();
+
+/** Build-time Gemini key from `.env.local` (VITE_GEMINI_API_KEY). A key saved in Settings wins. */
+export const ENV_GEMINI_KEY: string = (import.meta.env?.VITE_GEMINI_API_KEY ?? '').trim();
+
+export function effectiveGeminiKey(settings: Pick<Settings, 'geminiKey'>): string {
+  return settings.geminiKey.trim() || ENV_GEMINI_KEY;
+}
 
 export function effectiveSarvamKey(settings: Pick<Settings, 'sarvamKey'>): string {
   return settings.sarvamKey.trim() || ENV_SARVAM_KEY;
@@ -125,6 +134,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoRun: true,
   wisprKey: '',
   sarvamKey: '',
+  geminiKey: '',
 };
 
 export const SMS_TAB = 'SMS Queue';
