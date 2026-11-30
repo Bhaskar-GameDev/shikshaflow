@@ -96,6 +96,13 @@ export interface Settings {
 
 export const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
 
+/** Build-time Groq key from `.env.local` (VITE_GROQ_API_KEY). A key saved in Settings wins. */
+export const ENV_GROQ_KEY: string = (import.meta.env?.VITE_GROQ_API_KEY ?? '').trim();
+
+export function effectiveGroqKey(settings: Pick<Settings, 'groqKey'>): string {
+  return settings.groqKey.trim() || ENV_GROQ_KEY;
+}
+
 export const DEFAULT_SETTINGS: Settings = {
   groqKey: '',
   groqModel: DEFAULT_GROQ_MODEL,
