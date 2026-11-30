@@ -162,6 +162,18 @@ name matching, guardrails and the diff are always deterministic. Only the transc
 names are sent; phone numbers and marks never leave the browser. The key is kept in this browser's
 `localStorage`, which is fine for a demo but not for a shared computer.
 
+## Recommended keys: Sarvam for voice, Gemini for the brain
+
+```
+VITE_SARVAM_API_KEY=...   # speech to text (Hindi / Telugu / Hinglish in Roman script)
+VITE_GEMINI_API_KEY=...   # understands the command (src/agent/geminiParser.ts)
+```
+
+Put them in `.env.local` (or Settings, headteacher login). Command parsing order: Gemini -> Groq -> on-device
+parser. Gemini only extracts meaning into a strict JSON shape that is re-validated; name matching, guardrails and
+the diff stay deterministic, and phone numbers and marks are never sent. If a voice key is rejected or unreachable,
+the mic switches to the next engine (in the end the phone's own speech) and says so.
+
 ## Sarvam AI voice (recommended)
 
 With `VITE_SARVAM_API_KEY` in `.env.local` (or Settings -> Sarvam AI speech key), the mic sends audio to Sarvam AI

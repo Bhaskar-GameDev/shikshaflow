@@ -1,5 +1,6 @@
 import type { Workbook } from '../types';
 import { normName } from './fuzzy';
+import { parseWithGemini } from './geminiParser';
 import { parseWithGroq } from './groqParser';
 import { detectCommand, parseLocal, type ParserContext } from './localParser';
 import { assessSignal } from './noise';
@@ -26,6 +27,8 @@ export interface PipelineInput {
   confidence: number | null;
   groqKey: string;
   groqModel: string;
+  /** Google Gemini key; when set (and online) Gemini is the first parser tried. */
+  geminiKey?: string;
   online: boolean;
 }
 
@@ -79,28 +82,41 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   let intent: ParsedIntent | null = null;
   let source: ParserSource = 'local';
   let notice: string | null = null;
+  const geminiKey = (input.geminiKey ?? '').trim();
   const key = input.groqKey.trim();
-  if (key && input.online) {
-    try {
-      intent = await parseWithGroq({
-        transcript,
-        schema,
-        classLabel: input.workbook.classLabel,
-        apiKey: key,
-        model: input.groqModel.trim(),
-      });
-      source = 'groq';
-    } catch (err) {
-      notice = `Groq ${err instanceof Error ? err.message : 'failed'} - used the offline parser instead.`;
+  const problems: string[] = [];
+  if ((geminiKey || key) && !input.online) {
+    notice = 'Offline - used the on-device parser.';
+  } else {
+    if (geminiKey) {
+      try {
+        intent = await parseWithGemini({ transcript, schema, classLabel: input.workbook.classLabel, apiKey: geminiKey });
+        source = 'gemini';
+      } catch (err) {
+        problems.push(`Gemini ${err instanceof Error ? err.message : 'failed'}`);
+      }
     }
-  } else if (key && !input.online) {
-    notice = 'Offline - used the on-device parser instead of Groq.';
+    if (!intent && key) {
+      try {
+        intent = await parseWithGroq({
+          transcript,
+          schema,
+          classLabel: input.workbook.classLabel,
+          apiKey: key,
+          model: input.groqModel.trim(),
+        });
+        source = 'groq';
+      } catch (err) {
+        problems.push(`Groq ${err instanceof Error ? err.message : 'failed'}`);
+      }
+    }
+    if (problems.length > 0) notice = `${problems.join('; ')}${intent ? '' : ' - used the offline parser instead.'}`;
   }
   if (!intent) intent = parseLocal(transcript, buildParserContext(input.workbook, schema));
 
   trace.push({
     id: 'parse',
-    label: source === 'groq' ? `Parse · Groq ${input.groqModel}` : 'Parse · local (zero-key)',
+    label: source === 'gemini' ? 'Parse · Gemini' : source === 'groq' ? `Parse · Groq ${input.groqModel}` : 'Parse · local (zero-key)',
     detail: notice ?? describeIntent(intent),
     status: notice ? 'warn' : isEmptyIntent(intent) ? 'fail' : 'ok',
   });
