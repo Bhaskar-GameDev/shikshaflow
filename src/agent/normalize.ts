@@ -51,6 +51,9 @@ const ABSENT_RE = phraseRegex([
   'nahi aaya hai', 'nahi aayi hai', 'nahi aaye hain', 'ra ledu', 'raledu', 'raaledu', 'raaleedu',
   'gair haazir', 'gair hazir', 'gairhaazir', 'gairhazir', 'anupasthit', 'not present', 'did not come',
   'not come', 'on leave', 'chutti par', 'chhutti par', 'chutti pe', 'absentu',
+  'didnt come', 'didnt come in', 'did not come in', 'hasnt come', 'has not come', 'havent come', 'have not come',
+  'didnt turn up', 'did not turn up', 'is not here', 'isnt here', 'not here', 'not in class', 'not in school',
+  'nahi hai', 'nahin hai', 'nahi aa paya', 'nahi aa payi', 'ledu', 'raaledhu', 'raledhu', 'raledu ivala',
 ]);
 const PRESENT_RE = phraseRegex(['upasthit', 'haazir', 'hazir', 'vacharu', 'vachadu', 'vachindi', 'presentu']);
 const MDM_RE = phraseRegex([
@@ -70,6 +73,10 @@ export function canonicalize(raw: string, nameTokens: ReadonlySet<string> = new 
     .replace(/[‘’`']s\b/g, '')
     .replace(/[‘’`']/g, '')
     .replace(/[“”"]/g, ' ')
+    // Negation that flips the meaning: "present, not absent" is present; "not absent" alone is present.
+    .replace(/\b(present|here)\b[\s,;.-]*\bnot\s+absent\b/g, 'present')
+    .replace(/\babsent\b[\s,;.-]*\bnot\s+present\b/g, 'absent')
+    .replace(/\b(?:is|was|are|were)?\s*not\s+absent\b/g, ' present')
     .replace(ABSENT_RE, 'absent')
     .replace(PRESENT_RE, 'present')
     .replace(MDM_RE, 'mdm')

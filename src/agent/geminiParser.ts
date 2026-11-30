@@ -1,5 +1,5 @@
 import { detectLanguage } from './localParser';
-import { buildSystemPrompt, coerceIntent, IntentSchemaError } from './groqParser';
+import { buildSystemPrompt, coerceIntent, IntentSchemaError, userMessage, type ParserTurnContext } from './groqParser';
 import type { WorkbookSchema } from './schema';
 import type { ParsedIntent } from './types';
 
@@ -40,6 +40,7 @@ export interface GeminiArgs {
   classLabel: string;
   apiKey: string;
   model?: string;
+  context?: ParserTurnContext;
 }
 
 /**
@@ -84,8 +85,8 @@ async function callGemini(args: GeminiArgs, model: string): Promise<ParsedIntent
       signal: controller.signal,
       headers: { 'Content-Type': 'application/json', [GEMINI.keyHeader]: args.apiKey },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: buildSystemPrompt(args.schema, args.classLabel) }] },
-        contents: [{ role: 'user', parts: [{ text: `Teacher said: """${args.transcript}"""\nReturn the JSON object.` }] }],
+        systemInstruction: { parts: [{ text: buildSystemPrompt(args.schema, args.classLabel, args.context) }] },
+        contents: [{ role: 'user', parts: [{ text: userMessage(args.transcript) }] }],
         generationConfig: { temperature: 0, maxOutputTokens: 4096, responseMimeType: 'application/json' },
       }),
     });
