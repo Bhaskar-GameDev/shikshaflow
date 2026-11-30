@@ -6,3 +6,6 @@ dist-single
 .DS_Store
 Dockerfile
 .dockerignore
+.env
+.env.local
+.env.*.local

@@ -105,17 +105,23 @@ export interface Settings {
 export const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
 
 /** Build-time Groq key from `.env.local` (VITE_GROQ_API_KEY). A key saved in Settings wins. */
-export const ENV_GROQ_KEY: string = (import.meta.env?.VITE_GROQ_API_KEY ?? '').trim();
+/** A key from the build environment; the unedited placeholders from .env.example count as "not set". */
+export function envKey(value: string | undefined): string {
+  const v = (value ?? '').trim();
+  return /^your_.*_here$/i.test(v) || /^(changeme|placeholder|xxx+)$/i.test(v) ? '' : v;
+}
+
+export const ENV_GROQ_KEY: string = envKey(import.meta.env?.VITE_GROQ_API_KEY);
 
 export function effectiveGroqKey(settings: Pick<Settings, 'groqKey'>): string {
   return settings.groqKey.trim() || ENV_GROQ_KEY;
 }
 
 /** Build-time Sarvam key from `.env.local` (VITE_SARVAM_API_KEY). A key saved in Settings wins. */
-export const ENV_SARVAM_KEY: string = (import.meta.env?.VITE_SARVAM_API_KEY ?? '').trim();
+export const ENV_SARVAM_KEY: string = envKey(import.meta.env?.VITE_SARVAM_API_KEY);
 
 /** Build-time Gemini key from `.env.local` (VITE_GEMINI_API_KEY). A key saved in Settings wins. */
-export const ENV_GEMINI_KEY: string = (import.meta.env?.VITE_GEMINI_API_KEY ?? '').trim();
+export const ENV_GEMINI_KEY: string = envKey(import.meta.env?.VITE_GEMINI_API_KEY);
 
 export function effectiveGeminiKey(settings: Pick<Settings, 'geminiKey'>): string {
   return settings.geminiKey.trim() || ENV_GEMINI_KEY;
