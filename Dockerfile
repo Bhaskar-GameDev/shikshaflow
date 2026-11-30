@@ -4,14 +4,21 @@ WORKDIR /app
 
 # Install dependencies first (cached unless package files change)
 COPY package.json package-lock.json ./
-RUN npm ci
+# Fail loudly if the install did not complete (npm can exit 0 after a network error).
+RUN npm ci && test -x node_modules/.bin/tsc && test -x node_modules/.bin/vite
 
 # Copy source and build the production bundle into /app/dist.
-# Optional: docker build --build-arg VITE_WISPR_API_KEY=... (empty = mock mode).
+# All keys are optional and default to empty: the app builds and starts without any.
 # Note: a key baked in at build time is visible to anyone who loads the page.
 COPY . .
+ARG VITE_SARVAM_API_KEY=""
+ARG VITE_GEMINI_API_KEY=""
+ARG VITE_GROQ_API_KEY=""
 ARG VITE_WISPR_API_KEY=""
-ENV VITE_WISPR_API_KEY=$VITE_WISPR_API_KEY
+ENV VITE_SARVAM_API_KEY=$VITE_SARVAM_API_KEY \
+    VITE_GEMINI_API_KEY=$VITE_GEMINI_API_KEY \
+    VITE_GROQ_API_KEY=$VITE_GROQ_API_KEY \
+    VITE_WISPR_API_KEY=$VITE_WISPR_API_KEY
 RUN npm run build
 
 # ---- Serve stage ----

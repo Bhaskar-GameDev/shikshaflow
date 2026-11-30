@@ -5,7 +5,22 @@ Excel workbook a school already uses. The teacher speaks in Hinglish, Tenglish o
 inspects the workbook, routes the update to the right tab, validates it, shows a cell-by-cell diff,
 and writes **only after the teacher confirms**.
 
-## Run it
+## Start with Docker (one command, no keys needed)
+
+```bash
+docker compose up --build
+```
+
+Open **http://localhost:8080**. The app starts on its login screen with ready-made demo classes.
+Demo logins: Lakshmi Ma'am (teacher) PIN `1111` · Ramesh Sir (teacher) PIN `2222` · Rao Sir (headteacher) PIN `9999`.
+
+- **No secret keys and no `.env` file are required.** Attendance, meals, typed commands, review / save / undo and
+  Excel import / export all work without any key. Typed commands are understood on the device.
+- **Optional keys** (voice transcription and the AI brain): copy `.env.example` to `.env`, fill in what you have, and
+  run the command again. Without a key the app says so ("No AI key is set…") and keeps working.
+- Placeholder values left in `.env` are ignored, so an unedited copy of `.env.example` is safe.
+
+## Run it without Docker
 
 ```bash
 npm install

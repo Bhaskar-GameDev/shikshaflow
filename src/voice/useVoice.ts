@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { envKey } from '../types';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 import { useRecorder } from './useRecorder';
 import { transcribeWithGroq } from '../lib/groqTranscribe';
@@ -42,8 +43,7 @@ export interface VoiceState {
 }
 
 export function envWisprKey(): string {
-  const v = (import.meta.env as Record<string, string | undefined>).VITE_WISPR_API_KEY;
-  return typeof v === 'string' ? v.trim() : '';
+  return envKey((import.meta.env as Record<string, string | undefined>).VITE_WISPR_API_KEY);
 }
 
 export function useVoice(opts: {
