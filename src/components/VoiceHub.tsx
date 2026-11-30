@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, CalendarDays, ClipboardList, Info, LoaderCircle, Mic, Pencil, Play, Sparkles, Square, TriangleAlert, Undo2, Volume2, VolumeX, X, Zap } from 'lucide-react';
+import { BookOpen, CalendarDays, UserCheck, Info, LoaderCircle, Mic, Pencil, Play, Sparkles, Square, TriangleAlert, Undo2, Volume2, VolumeX, X, Zap } from 'lucide-react';
 import { matchName, rosterKey } from '../agent';
 import { DEMO_SCENARIOS, type DemoScenario } from '../data/demoScenarios';
 import { useNoiseMeter } from '../hooks/useNoiseMeter';
@@ -7,6 +7,7 @@ import { shortTime, toDisplayDate, toISODate } from '../lib/dates';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { useVoice, type HeardMeta } from '../voice/useVoice';
 import { effectiveGroqKey, effectiveSarvamKey } from '../types';
+import { AttendanceScreen } from './AttendanceScreen';
 import { ClassPlanCard } from './ClassPlanCard';
 import { DiffCard } from './DiffCard';
 import { ReadingCheck, type ReadingPreset } from './ReadingCheck';
@@ -51,7 +52,24 @@ export function VoiceHub({
   readingRequest: (ReadingPreset & { nonce: number }) | null;
 }) {
   const { settings, staged, plan, banner, busy, undoStack, workbook } = store;
-  const [mode, setMode] = useState<'admin' | 'reading'>('admin');
+  type Mode = 'attendance' | 'admin' | 'reading';
+  const [mode, setModeState] = useState<Mode>(() => {
+    try {
+      const saved = window.localStorage.getItem('shikshaflow.homeTab.v1');
+      if (saved === 'attendance' || saved === 'admin' || saved === 'reading') return saved;
+    } catch {
+      /* storage blocked: use the default */
+    }
+    return 'attendance';
+  });
+  const setMode = (m: Mode): void => {
+    setModeState(m);
+    try {
+      window.localStorage.setItem('shikshaflow.homeTab.v1', m);
+    } catch {
+      /* remembering the tab is only a convenience */
+    }
+  };
   const [readingPreset, setReadingPreset] = useState<ReadingPreset | null>(null);
   useEffect(() => {
     if (readingRequest) {
@@ -186,11 +204,12 @@ export function VoiceHub({
   const extraChanges = store.extraPlans.some((e) => e.plan.mutations.length + e.plan.smsDrafts.length > 0);
 
   const modeTabs = (
-    <div className="grid grid-cols-2 gap-1 rounded-xl bg-white p-1 shadow-sm" role="tablist" aria-label="Mode">
+    <div className="grid grid-cols-3 gap-1 rounded-xl bg-white p-1 shadow-sm" role="tablist" aria-label="Mode">
       {(
         [
-          ['admin', 'Daily admin', <ClipboardList key="a" size={16} aria-hidden />],
-          ['reading', 'Reading check', <BookOpen key="r" size={16} aria-hidden />],
+          ['attendance', 'Attendance', <UserCheck key="t" size={16} aria-hidden />],
+          ['admin', 'Speak', <Mic key="a" size={16} aria-hidden />],
+          ['reading', 'Reading', <BookOpen key="r" size={16} aria-hidden />],
         ] as const
       ).map(([id, label, icon]) => (
         <button
@@ -248,6 +267,16 @@ export function VoiceHub({
       )}
     </div>
   );
+
+  if (mode === 'attendance') {
+    return (
+      <div className="mx-auto w-full max-w-[480px] space-y-3 p-3 sm:p-4">
+        {modeTabs}
+        {dayBar}
+        <AttendanceScreen store={store} onSpeak={() => setMode('admin')} onOpenManage={onOpenManage} />
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto w-full max-w-[480px] space-y-3 p-3 sm:p-4">
