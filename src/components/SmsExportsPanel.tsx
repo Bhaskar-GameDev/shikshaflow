@@ -14,13 +14,17 @@ function smsHref(item: SmsItem): string {
   return `sms:${formatPhone(item.phone)}?body=${encodeURIComponent(item.text)}`;
 }
 
+/**
+ * One sms: link sends one body to every recipient, so bulk send is only offered when every
+ * queued message is identical. Otherwise each parent would receive other children's names and details.
+ */
+function canBulkSend(items: SmsItem[]): boolean {
+  return items.length > 0 && items.every((i) => i.text === items[0].text);
+}
+
 function bulkSmsHref(items: SmsItem[]): string {
   const phones = [...new Set(items.map((i) => formatPhone(i.phone)).filter(Boolean))].join(',');
-  const body =
-    items.length === 1
-      ? items[0].text
-      : items.map((i) => `${i.studentName}: ${i.text}`).join('\n\n');
-  return `sms:${phones}?body=${encodeURIComponent(body)}`;
+  return `sms:${phones}?body=${encodeURIComponent(items[0]?.text ?? '')}`;
 }
 
 function SmsCard({ item, store }: { item: SmsItem; store: ShikshaStore }) {
@@ -142,7 +146,7 @@ export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore
             SMS Queue · {smsQueue.length}
           </h2>
           <div className="flex flex-wrap items-center gap-2">
-            {queuedItems.length > 0 && (
+            {canBulkSend(queuedItems) && (
               <a
                 href={bulkSmsHref(queuedItems)}
                 onClick={() => store.markAllSmsSent()}

@@ -29,6 +29,90 @@ Tap the five **Simulate voice** chips in order:
 
 Then press **Undo Last Commit**, flip the **Online** toggle to see commits queue, or upload your own `.xlsx`.
 
+## Voice: Wispr Flow API
+
+The big mic records the teacher, converts the audio to base64 16 kHz 16-bit mono WAV
+(`src/voice/wav.ts`) and sends it to the **Wispr Flow API**: WebSocket first, REST if the socket
+fails (`src/voice/wisprFlow.ts`). The card shows "Transcribed by Wispr Flow · 0.42s".
+
+- **Key:** Settings -> Wispr Flow API key, or at build time `VITE_WISPR_API_KEY`
+  (`.env`, or `VITE_WISPR_API_KEY=... docker compose up -d --build`).
+- **No key = mock mode:** the mic falls back to the browser's speech recognition and the badge says so.
+- **Verify the protocol** once the developer account is approved: every endpoint and message field
+  is in the `WISPR` block at the top of `src/voice/wisprFlow.ts`.
+
+## Demo
+
+First launch opens straight into **Class 6A** (40 students) and **3B** (32) with two weeks of history
+(menu -> *Load demo classes* restores them). The four **Try it** buttons play a full voice flow with
+no mic: Hinglish, Tenglish, *Which Ravi?* and *Noisy class*. The header's **min saved** counter is a
+conservative estimate per commit (`src/lib/timeSaved.ts`).
+
+## Roles: teacher and headteacher
+
+The app opens on a **"Who is using the phone?"** screen: pick your profile, enter a 4-digit PIN
+(5 wrong tries = 30 s lockout). Demo staff: **Lakshmi Ma'am** 1111 (teacher, 6A + 3B, multi-grade),
+**Ramesh Sir** 2222 (teacher, 3B), **Rao Sir** 9999 (headteacher).
+
+| | Teacher | Headteacher |
+| --- | --- | --- |
+| Classes | only their assigned classes | all classes |
+| Voice, reading check, profiles, needs attention | ✓ | ✓ |
+| Own students / subjects / tabs | ✓ | ✓ |
+| Headteacher view, Staff & PINs | | ✓ |
+| Create / rename / delete classes, upload, clear, demo data, API keys | | ✓ |
+
+Every commit is stamped with who confirmed it ("Updated by Lakshmi Ma'am · 09:12" in the headteacher view).
+Profiles and salted-hash PINs live only on the device (`src/auth/`): they keep colleagues out of each
+other's registers on a shared phone, but they are not online accounts - that needs a server.
+
+## Activity log: who did what
+
+Menu -> **Activity log** records every action with who, when (to the second), class and the exact change:
+voice saves broken down per student ("Ravi Kumar: (empty) → Absent", with what was said), undos, manual
+cell edits and attendance taps, mark-all-present, rows and students added or removed, SMS queued / sent /
+deleted, reading checks, class and staff changes, uploads, exports, API-key changes (never the key itself),
+logins, logouts, wrong PINs and lockouts.
+
+- Filter by class, person or type; **Marked absent** answers "who marked Ravi absent?" in one tap.
+- Each student's profile has a **History** section with the changes made to them.
+- Teachers see their own classes; the headteacher sees everything and can export it as CSV.
+- The log survives *Clear register* (`src/lib/audit.ts`, last 3,000 events on the device).
+
+## Beyond the register
+
+- **Reading check** (home -> *Reading check*, or say "start reading check for Arjun level 2"): the child
+  reads a graded passage aloud, words light up green / yellow / red, and words-per-minute and accuracy
+  are saved to the child's profile with a spoken "बहुत अच्छा Arjun!" (`src/lib/reading.ts`).
+- **Replies in the teacher's language**: Hinglish gets Hindi, Tenglish gets Telugu, with an English
+  fallback when the device has no such voice (`src/lib/phrases.ts`).
+- **Student profiles** (menu -> *Students & profiles*): attendance %, a 14-day strip, marks, reading
+  history, and one-tap call / WhatsApp to the parent.
+- **Needs attention**: flags 3+ days absent in a row, attendance under 75%, weak or slipping reading,
+  and below-pass marks (`src/lib/insights.ts`).
+- **Headteacher view** (menu): every class on one screen - today's attendance, meals logged, classes whose
+  roll call is missing, and the children who need follow-up - with a spoken school summary (`src/lib/school.ts`).
+- **Multi-grade**: "6A mein Ravi absent, 3B mein Aarav absent" plans each class against its own register,
+  saves both with one Confirm, and Undo reverts both (`src/agent/multiClass.ts`).
+
+## Hands-free with Wispr Flow
+
+ShikshaFlow does not do its own speech recognition for this: [Wispr Flow](https://wisprflow.ai) types what the
+teacher says into the command box, and the app takes it from there. Wispr Flow needs internet.
+
+1. Install Wispr Flow and set it to dictate in **English / Roman script** (the local parser reads Roman script).
+2. Open ShikshaFlow. The command box keeps focus, so the Wispr hotkey always types into it.
+3. Hold the hotkey and speak, e.g. "Ravi absent, 11 present, MDM 10". With **Auto-run on** (the default), the agent
+   runs by itself about a second after Wispr finishes typing and reads the summary aloud.
+4. Keep talking to the card:
+   - "confirm" / "haan theek hai" saves, "cancel" discards, "undo" reverts the last commit.
+   - When it asks "Which Ravi?", answer with the name ("Ravi Teja"), an ordinal ("pehla wala", "second one",
+     "rendava"), or "skip".
+
+Auto-run triggers only when a whole phrase lands at once (dictation or paste); typing by hand never auto-runs.
+The last auto-run phrase is shown under the box with an **Edit** link. Answers are matched in
+`src/agent/voiceReply.ts`.
+
 ## How a command flows
 
 | Step | Module | What it does |
@@ -67,9 +151,10 @@ names are sent; phone numbers and marks never leave the browser. The key is kept
 
 ## Groq voice transcription
 
-With a Groq key, the mic records with `MediaRecorder` and sends the clip to Groq Whisper
-(`whisper-large-v3-turbo`, `src/lib/groqTranscribe.ts`) instead of the browser's Web Speech API.
-Tap once to start, tap again to stop (30 s max). Without a key, or when offline, the browser recognizer is used.
+When there is no Wispr Flow key but there is a Groq key, the mic records with the same recorder
+(auto-stops after a pause) and sends a 16 kHz WAV to Groq Whisper (`whisper-large-v3-turbo`,
+`src/lib/groqTranscribe.ts`). Engine order: Wispr Flow -> Groq Whisper (online only) -> browser speech.
+The badge shows "Groq Whisper" and the card shows "Transcribed by Groq Whisper · 0.6s".
 
 Put the key in a local, git-ignored `.env.local` (see `.env.example`):
 
@@ -99,3 +184,20 @@ server-side proxy for production.
   Wispr Flow or type; the agent itself needs no connection.
 - The local parser reads Roman-script Hinglish/Tenglish. Native-script (Devanagari/Telugu) transcripts
   need Groq mode.
+
+## Docker
+
+Build and run the production build served by nginx:
+
+```bash
+docker build -t shikshaflow .
+docker run -p 8080:80 shikshaflow
+```
+
+Or with Docker Compose:
+
+```bash
+docker compose up -d --build
+```
+
+Then open http://localhost:8080.
