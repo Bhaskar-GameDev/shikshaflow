@@ -140,6 +140,7 @@ export default function App() {
         pendingSync={store.pendingSync}
         syncing={store.syncing}
         timeSavedSeconds={store.timeSavedSeconds}
+        userName={user.name}
         onSwitchClass={store.switchClass}
         onToggleOnline={() => store.updateSettings({ online: !store.settings.online })}
         onOpenMenu={() => setMenuOpen(true)}
