@@ -9,13 +9,11 @@
  */
 export const SARVAM = {
   /**
-   * Through the local dev/preview server's proxy (vite.config.ts) when running there, so the
-   * browser makes no cross-site call; direct to Sarvam in a static build (single HTML file).
+   * Every hosted form of the app (dev server, Docker/nginx, Vercel) forwards /sarvam-api to
+   * Sarvam, so the browser never makes a cross-site call. Only the single-file build opened
+   * from disk (file://) has no server and calls Sarvam directly.
    */
-  url:
-    typeof window !== 'undefined' && /^https?:$/.test(window.location.protocol) && (import.meta.env.DEV || /^(localhost|127\.|192\.168\.|10\.)/.test(window.location.hostname))
-      ? '/sarvam-api/speech-to-text'
-      : 'https://api.sarvam.ai/speech-to-text',
+  url: typeof window !== 'undefined' && /^https?:$/.test(window.location.protocol) ? '/sarvam-api/speech-to-text' : 'https://api.sarvam.ai/speech-to-text',
   keyHeader: 'api-subscription-key',
   model: ((import.meta.env as Record<string, string | undefined>).VITE_SARVAM_MODEL ?? '').trim() || 'saaras:v3',
   mode: 'translit',
