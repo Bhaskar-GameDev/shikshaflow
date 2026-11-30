@@ -82,7 +82,8 @@ export function LoginScreen({ auth }: { auth: Auth }) {
         <LoaderCircle size={32} className="mt-16 animate-spin" aria-label="Loading" />
       ) : !picked ? (
         <section className="mt-8 w-full max-w-sm" aria-label="Choose your profile">
-          <p className="mb-3 text-center text-base font-semibold">Who is using the phone?</p>
+          <p className="text-center text-base font-semibold">Who is using the phone?</p>
+          <p className="mb-3 text-center text-sm text-white/80">फ़ोन कौन इस्तेमाल कर रहा है? · Tap your name</p>
           <ul className="space-y-2">
             {auth.users.map((u) => (
               <li key={u.id}>

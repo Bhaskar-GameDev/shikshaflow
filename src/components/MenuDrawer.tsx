@@ -68,21 +68,21 @@ export function MenuDrawer(props: MenuDrawerProps) {
         </div>
         <div className="flex-1 space-y-1 overflow-y-auto p-2">
           {props.isHeadteacher && item(<School size={18} />, 'Headteacher view', props.onHeadteacher)}
-          {item(<UsersRound size={18} />, 'Students & profiles', props.onStudents)}
-          {item(<Table2 size={18} />, 'Live register', () => props.onOpenPanel('sheet'))}
+          {item(<UsersRound size={18} />, 'Students and their progress', props.onStudents)}
+          {item(<Table2 size={18} />, 'Full register (spreadsheet)', () => props.onOpenPanel('sheet'))}
           {item(<MessageSquareText size={18} />, 'Parent messages', () => props.onOpenPanel('sms'), props.queuedSms > 0 ? String(props.queuedSms) : undefined)}
           {item(<BarChart3 size={18} />, 'Reports', () => props.onOpenPanel('reports'))}
           {item(<History size={18} />, 'Activity log', props.onActivity)}
           <hr className="my-2 border-slate-200" />
           {item(<GraduationCap size={18} />, props.isHeadteacher ? 'Classes & students' : 'My students', props.onManage)}
           {props.isHeadteacher && item(<KeyRound size={18} />, 'Staff & PINs', props.onStaff)}
-          {props.isHeadteacher && item(<Upload size={18} />, 'Upload .xlsx register', () => fileInput.current?.click(), undefined, false, true)}
-          {item(<Download size={18} />, 'Export for portal (.xlsx)', props.onExport)}
-          {item(<Settings size={18} />, props.isHeadteacher ? 'Settings · Wispr key' : 'Settings', props.onSettings)}
+          {props.isHeadteacher && item(<Upload size={18} />, 'Open an Excel register', () => fileInput.current?.click(), undefined, false, true)}
+          {item(<Download size={18} />, 'Download as Excel', props.onExport)}
+          {item(<Settings size={18} />, 'Settings', props.onSettings)}
           <hr className="my-2 border-slate-200" />
           {props.isHeadteacher && item(<Sparkles size={18} />, 'Load demo classes', props.onLoadDemo)}
           {props.isHeadteacher && item(<Trash2 size={18} />, 'Clear register', props.onClear, undefined, true)}
-          {item(<LogOut size={18} />, 'Switch user / log out', props.onLogout)}
+          {item(<LogOut size={18} />, 'Log out / switch teacher', props.onLogout)}
         </div>
         <input
           ref={fileInput}
