@@ -65,6 +65,22 @@ name matching, guardrails and the diff are always deterministic. Only the transc
 names are sent; phone numbers and marks never leave the browser. The key is kept in this browser's
 `localStorage`, which is fine for a demo but not for a shared computer.
 
+## Groq voice transcription
+
+With a Groq key, the mic records with `MediaRecorder` and sends the clip to Groq Whisper
+(`whisper-large-v3-turbo`, `src/lib/groqTranscribe.ts`) instead of the browser's Web Speech API.
+Tap once to start, tap again to stop (30 s max). Without a key, or when offline, the browser recognizer is used.
+
+Put the key in a local, git-ignored `.env.local` (see `.env.example`):
+
+```
+VITE_GROQ_API_KEY=gsk_...
+```
+
+A key saved in Settings overrides it. Note: `VITE_` variables are baked into the built JS, so anyone
+who opens a build made with this file can read the key. Do not deploy such a build publicly; use a small
+server-side proxy for production.
+
 ## What is simulated
 
 - **Ambient noise meter** - a simulation with a toggle, as specified; it does not read the real microphone level.

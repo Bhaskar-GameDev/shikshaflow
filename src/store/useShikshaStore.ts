@@ -20,6 +20,7 @@ import { exportSheetCsv, exportSmsCsv, exportWorkbookXlsx, parseWorkbookFile } f
 import {
   DEFAULT_GROQ_MODEL,
   DEFAULT_SETTINGS,
+  effectiveGroqKey,
   SMS_TAB,
   type AttendanceHistory,
   type Settings,
@@ -397,7 +398,7 @@ export function useShikshaStore() {
         workbook,
         noiseDb: opts.noiseDb,
         confidence: opts.confidence ?? null,
-        groqKey: settings.groqKey,
+        groqKey: effectiveGroqKey(settings),
         groqModel: settings.groqModel || DEFAULT_GROQ_MODEL,
         online,
       });

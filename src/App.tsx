@@ -9,6 +9,7 @@ import { SmsExportsPanel } from './components/SmsExportsPanel';
 import { ToastView } from './components/Toast';
 import { VoiceHub } from './components/VoiceHub';
 import { useShikshaStore } from './store/useShikshaStore';
+import { effectiveGroqKey } from './types';
 import type { Workbook } from './types';
 
 export default function App() {
@@ -67,7 +68,7 @@ export default function App() {
         onlineSetting={store.settings.online}
         pendingSync={store.pendingSync}
         syncing={store.syncing}
-        usingGroq={store.settings.groqKey.trim() !== ''}
+        usingGroq={effectiveGroqKey(store.settings) !== ''}
         onToggleOnline={() => store.updateSettings({ online: !store.settings.online })}
         onUpload={(file) => void handleUpload(file)}
         onExport={store.exportXlsx}

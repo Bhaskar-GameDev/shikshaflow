@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Eraser, Info, LoaderCircle, Mic, Play, Square, TriangleAlert, Undo2, Volume2, VolumeX, X } from 'lucide-react';
 import { detectCommand } from '../agent';
 import { useNoiseMeter } from '../hooks/useNoiseMeter';
+import { useGroqRecorder } from '../hooks/useGroqRecorder';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 import { shortTime } from '../lib/dates';
 import type { ShikshaStore } from '../store/useShikshaStore';
+import { effectiveGroqKey } from '../types';
 import { AgentTrace } from './AgentTrace';
 import { DiffCard } from './DiffCard';
 import { NoiseMeter } from './NoiseMeter';
@@ -23,7 +25,7 @@ export function VoiceHub({ store, onOpenManage }: { store: ShikshaStore; onOpenM
   // Show setup wizard when there are no students yet (empty register)
   const hasStudents = workbook.sheets[0]?.rows.length > 0;
 
-  const mic = useSpeechRecognition(settings.micLang, (text, conf) => {
+  const onFinal = (text: string, conf: number): void => {
     if (!text) return;
     // Spoken control words act immediately: "Confirm", "Undo", "Cancel".
     if (detectCommand(text)) {
@@ -32,7 +34,14 @@ export function VoiceHub({ store, onOpenManage }: { store: ShikshaStore; onOpenM
     }
     confidence.current = conf > 0 ? conf : null;
     setTranscript(`${transcriptRef.current} ${text}`.trim());
-  });
+  };
+  // With a Groq key (and internet) speech goes to Groq Whisper; otherwise the browser's own recognizer.
+  const groqKey = effectiveGroqKey(settings);
+  const useGroqStt = groqKey !== '' && store.online;
+  const browserMic = useSpeechRecognition(settings.micLang, onFinal);
+  const groqMic = useGroqRecorder(groqKey, settings.micLang, onFinal);
+  const mic = useGroqStt && groqMic.supported ? groqMic : browserMic;
+  const transcribing = mic === groqMic && groqMic.transcribing;
   const db = useNoiseMeter(settings.noisy, mic.listening);
 
   useEffect(() => {
@@ -67,19 +76,28 @@ export function VoiceHub({ store, onOpenManage }: { store: ShikshaStore; onOpenM
             <button
               type="button"
               onClick={mic.toggle}
-              disabled={!mic.supported}
+              disabled={!mic.supported || transcribing}
               aria-pressed={mic.listening}
               className={`relative flex h-24 w-24 items-center justify-center rounded-full text-white shadow-lg transition-colors disabled:cursor-not-allowed disabled:bg-slate-400 ${
                 mic.listening ? 'bg-danger hover:bg-danger-dark' : 'bg-ink hover:bg-ink-dark'
               }`}
             >
               {mic.listening && <span className="absolute inset-0 animate-micRing rounded-full bg-danger" aria-hidden />}
-              <span className="relative">{mic.listening ? <Square size={34} aria-hidden /> : <Mic size={40} aria-hidden />}</span>
+              <span className="relative">
+                {transcribing ? (
+                  <LoaderCircle size={36} className="animate-spin" aria-hidden />
+                ) : mic.listening ? (
+                  <Square size={34} aria-hidden />
+                ) : (
+                  <Mic size={40} aria-hidden />
+                )}
+              </span>
               <span className="sr-only">{mic.listening ? 'Stop listening' : 'Tap to speak'}</span>
             </button>
             <span className="text-xs font-bold text-slate-600" aria-live="polite">
-              {!mic.supported ? 'Mic unavailable' : mic.listening ? 'Listening…' : 'Tap to speak'}
+              {!mic.supported ? 'Mic unavailable' : transcribing ? 'Transcribing…' : mic.listening ? 'Listening… tap to stop' : 'Tap to speak'}
             </span>
+            {mic === groqMic && <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Groq Whisper</span>}
           </div>
           <NoiseMeter db={db} noisy={settings.noisy} onToggleNoisy={() => store.updateSettings({ noisy: !settings.noisy })} />
         </div>
