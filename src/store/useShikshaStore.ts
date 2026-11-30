@@ -19,6 +19,8 @@ import {
   type StagedState,
   type TraceStep,
 } from '../agent';
+import { applyRevision } from '../agent/followUp';
+import { nextStaged, runTurn } from '../agent/turn';
 import { createDefaultWorkbook } from '../data/defaultWorkbook';
 import { DEMO_CLASSES, buildDemoHistory, buildDemoReading, buildDemoWorkbook } from '../data/demoClasses';
 import type { ReadingCheck } from '../lib/reading';
@@ -230,6 +232,8 @@ export function useShikshaStore() {
   const [extraStages, setExtraStages] = useState<{ label: string; staged: StagedState; workbook: Workbook }[]>([]);
   const [stagedAt, setStagedAt] = useState<Date>(() => new Date());
   const [pipelineTrace, setPipelineTrace] = useState<TraceStep[]>([]);
+  /** Trace of the most recent turn, including ones that changed nothing (failures, questions, lookups). */
+  const [lastTrace, setLastTrace] = useState<TraceStep[]>([]);
   const [banner, setBanner] = useState<Banner | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -419,7 +423,7 @@ export function useShikshaStore() {
       setBanner({ tone: 'info', title: 'Nothing to confirm', text: 'There is no pending change. Speak a command first.' });
       return;
     }
-    const blockers = plan.blockers + extraPlans.reduce((n, e) => n + e.plan.blockers, 0);
+    const blockers = plan.blockers + extraPlans.reduce((n, e) => n + e.plan.blockers, 0) + (staged.question ? 1 : 0);
     if (blockers > 0) {
       setBanner({
         tone: 'amber',
@@ -615,15 +619,21 @@ export function useShikshaStore() {
         await stageMultiClass(segments, opts);
         return;
       }
-      const result = await runPipeline({
+      // One turn: the transcript is read together with the pending preview (if any) for this
+      // class and register date, so a follow-up revises it instead of starting from nothing.
+      const result = await runTurn({
         transcript,
         workbook,
+        date: attendanceDate,
+        history: recordDay(attendanceHistory, workbook, attendanceDate),
+        staged,
         noiseDb: opts.noiseDb,
         confidence: opts.confidence ?? null,
         groqKey: effectiveGroqKey(settings),
         geminiKey: effectiveGeminiKey(settings),
         groqModel: settings.groqModel || DEFAULT_GROQ_MODEL,
         online,
+        smsLang: settings.smsLang,
       });
 
       if (result.kind === 'noise') {
@@ -639,59 +649,72 @@ export function useShikshaStore() {
         else showToast('Nothing to cancel.', 'info');
         return;
       }
+      if (result.kind === 'answer') {
+        // Read-only: the pending preview and the workbook are left exactly as they are.
+        setLastTrace(result.trace);
+        setBanner({ tone: 'info', title: result.answer.title, text: `${result.answer.text} (Read from the attendance saved on this phone. Nothing was changed.)` });
+        say(`${result.answer.title}. ${result.answer.status === 'recorded' && result.answer.absent.length > 0 ? result.answer.absent.join(', ') : ''}`);
+        return;
+      }
+      if (result.kind === 'question') {
+        setLastTrace(result.trace);
+        setStaged(nextStaged(staged, result));
+        setBanner({
+          tone: 'amber',
+          title: 'One question before I change anything',
+          text: `${result.prompt}${result.options.length > 0 ? ` ${result.options.map((o, i) => `${i + 1}. ${o}`).join('  ')}` : ''}${result.staged ? ' Your preview is unchanged.' : ''}`,
+        });
+        say(result.prompt);
+        return;
+      }
+      if (result.kind === 'kept') {
+        setLastTrace(result.trace);
+        setBanner({ tone: 'amber', title: result.title, text: result.message });
+        say(result.title);
+        return;
+      }
       if (result.kind === 'empty') {
         if (!staged) setPipelineTrace(result.trace);
+        setLastTrace(result.trace);
         // Say why the AI brain did not handle it: without it, only the built-in phrases are understood.
         const aiKey = effectiveGeminiKey(settings) || effectiveGroqKey(settings);
+        const providerFailed = result.source === 'local' && !!result.notice && !!aiKey;
         const why =
           result.source !== 'local'
             ? `Understood by ${result.source === 'gemini' ? 'Gemini' : 'Groq'}, but it found no register change in that.`
             : result.notice
-              ? `The AI brain was not used: ${result.notice}`
+              ? aiKey
+                ? `The AI brain was not used: ${result.notice}`
+                : result.notice
               : aiKey
                 ? 'The AI brain was not used.'
                 : 'No AI key is set, so only simple commands work (attendance, MDM, marks, diary). Add a Gemini key for anything else.';
         setBanner({
           tone: result.source === 'local' && (result.notice || !aiKey) ? 'amber' : 'info',
-          title: 'Samajh nahi aaya - could not find an update in that',
-          text: `${why} Try “Ravi Kumar absent, MDM 11” or “Maths marks: Sita 18”.`,
+          title: providerFailed ? 'The AI brain is unavailable right now' : 'Samajh nahi aaya - could not find an update in that',
+          text: `${why}${staged ? ' Your preview is unchanged.' : ''} Try “Ravi Kumar absent, MDM 11” or “Maths marks: Sita 18”.`,
         });
         say(phrase('notUnderstood', voiceLang.current));
         return;
       }
-
-      const next: StagedState = {
-        id: uid('stage'),
-        transcript,
-        intent: result.intent,
-        source: result.source,
-        notice: result.notice,
-        resolutions: {},
-        smsEdits: {},
-      };
-      // Voice follows the date on screen: a back-filled day gets its own MDM / diary rows.
-      const at = atDate(attendanceDate);
-      const preview = buildPlan(next, workbook, { now: at, smsLang: settings.smsLang });
-      setPipelineTrace(result.trace);
-      if (
-        preview.mutations.length === 0 &&
-        !preview.structural?.length &&
-        preview.smsDrafts.length === 0 &&
-        !preview.studentRemovals?.length &&
-        preview.blockers === 0 &&
-        preview.warnings.length === 0
-      ) {
-        setStaged(null);
+      if (result.kind === 'uptodate') {
+        setPipelineTrace(result.trace);
+        setStaged(nextStaged(staged, result));
         setBanner({ tone: 'info', title: 'Already up to date', text: 'The sheet already matches what you said. Nothing to change.' });
         say(phrase('upToDate', voiceLang.current));
         return;
       }
-      setStagedAt(at);
-      setStaged(next);
-      const firstSheet = preview.mutations[0]?.sheet;
+
+      setPipelineTrace(result.trace);
+      setLastTrace(result.trace);
+      setStagedAt(result.at);
+      setStaged(nextStaged(staged, result));
+      // A fresh command must not carry another class's part of an older multi-class preview with it.
+      if (result.mode === 'new') setExtraStages([]);
+      const firstSheet = result.plan.mutations[0]?.sheet;
       if (firstSheet) setActiveTab(firstSheet);
-      voiceLang.current = result.intent.language;
-      say(spokenPlan(preview, result.intent.language));
+      voiceLang.current = result.staged.intent.language;
+      say(spokenPlan(result.plan, result.staged.intent.language));
     } finally {
       setBusy(false);
     }
@@ -722,7 +745,16 @@ export function useShikshaStore() {
       staged.push({
         label: seg.label,
         workbook: wb,
-        staged: { id: uid('stage'), transcript: seg.text, intent: result.intent, source: result.source, notice: result.notice, resolutions: {}, smsEdits: {} },
+        staged: {
+          id: uid('stage'),
+          transcript: seg.text,
+          intent: { ...result.intent, turn: undefined },
+          source: result.source,
+          notice: result.notice,
+          resolutions: {},
+          smsEdits: {},
+          scope: { classLabel: seg.label, date: attendanceDate },
+        },
       });
     }
     if (staged.length === 0) {
@@ -762,22 +794,25 @@ export function useShikshaStore() {
    * Returns false when the text is not an answer, so the caller can treat it as a new command.
    */
   const answerByVoice = (text: string): boolean => {
-    if (!staged || !plan) return false;
-    if (plan.ambiguities.length === 0) {
-      const extra = extraPlans.find((e) => e.plan.ambiguities.length > 0);
-      const extraFix = extra ? resolveSpokenReply(text, extra.plan) : null;
-      if (!extra || !extraFix) return false;
-      applyExtraFix(extra.label, extraFix);
-      return true;
-    }
-    const fix = resolveSpokenReply(text, plan);
-    if (!fix) return false;
-    const next = applyFix(staged, fix);
-    setStaged(next);
-    const after = buildPlan(next, workbook, { now: stagedAt, smsLang: settings.smsLang });
-    say(spokenPlan(after, staged.intent.language));
+    // The open class's own question is answered inside runTurn (same path as every other turn).
+    // This only covers the other classes of a multi-class preview.
+    if (!staged || !plan || plan.ambiguities.length > 0 || staged.question) return false;
+    const extra = extraPlans.find((e) => e.plan.ambiguities.length > 0);
+    const extraFix = extra ? resolveSpokenReply(text, extra.plan) : null;
+    if (!extra || !extraFix) return false;
+    applyExtraFix(extra.label, extraFix);
     return true;
   };
+
+  /** Tapped answer to a "which value?" question; null leaves the preview as it is. */
+  const answerQuestion = useCallback((optionId: string | null) => {
+    setStaged((st) => {
+      if (!st?.question) return st;
+      if (optionId === null || st.question.kind !== 'value' || st.question.value === undefined) return { ...st, question: null };
+      return { ...st, intent: applyRevision(st.intent, optionId, st.question.value), question: null };
+    });
+    setBanner(null);
+  }, []);
 
   const updateSmsEdit = useCallback((key: string, edit: SmsEdit) => {
     setStaged((s) => {
@@ -1499,6 +1534,8 @@ export function useShikshaStore() {
     applyExtraFix,
     extraPlans,
     answerByVoice,
+    answerQuestion,
+    lastTrace,
     updateSmsEdit,
     updateSettings,
     setActiveTab,
