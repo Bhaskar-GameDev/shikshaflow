@@ -191,5 +191,6 @@ export function loadSettings(): Settings {
     noisy: pick('noisy'),
     autoRun: pick('autoRun'),
     wisprKey: pick('wisprKey'),
+    sarvamKey: pick('sarvamKey'),
   };
 }

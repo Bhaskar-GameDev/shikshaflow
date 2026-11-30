@@ -369,10 +369,10 @@ export function useShikshaStore() {
   // ── Settings ──
   const updateSettings = useCallback((patch: Partial<Settings>) => {
     if (patch.muted) stopSpeaking();
-    const keyChanges = (['wisprKey', 'groqKey'] as const).filter((k) => k in patch && patch[k] !== settingsRef.current[k]);
+    const keyChanges = (['wisprKey', 'sarvamKey', 'groqKey'] as const).filter((k) => k in patch && patch[k] !== settingsRef.current[k]);
     if (keyChanges.length > 0) {
       logEvent('settings', 'Changed API keys', {
-        details: keyChanges.map((k) => ({ text: `${k === 'wisprKey' ? 'Wispr Flow' : 'Groq'} key ${patch[k] ? 'set' : 'removed'}` })),
+        details: keyChanges.map((k) => ({ text: `${k === 'wisprKey' ? 'Wispr Flow' : k === 'sarvamKey' ? 'Sarvam' : 'Groq'} key ${patch[k] ? 'set' : 'removed'}` })),
       });
     }
     setSettings((s) => ({ ...s, ...patch }));
@@ -1096,11 +1096,13 @@ export function useShikshaStore() {
     };
   }, [attendanceDate, selectAttendanceDate, showToast]);
 
-  const syncMdmFromAttendance = useCallback(() => {
+  const syncMdmFromAttendance = useCallback((meals?: unknown) => {
     const att = workbook.sheets.find((s) => s.name === 'Attendance');
     const presentCount = att
       ? att.rows.filter((r) => /^(present|p)$/i.test(String(r.Status ?? '').trim())).length
       : 0;
+    // Called from a button (event argument) or with an explicit meal count from the attendance screen.
+    const mealCount = typeof meals === 'number' && Number.isFinite(meals) && meals >= 0 ? Math.round(meals) : presentCount;
 
     setWorkbook((wb) => ({
       ...wb,
@@ -1111,7 +1113,7 @@ export function useShikshaStore() {
           Date: attendanceDate,
           Class: wb.classLabel || '',
           Total_Present: presentCount,
-          MDM_Count: presentCount,
+          MDM_Count: mealCount,
           Status: 'Submitted',
         };
         if (existingIdx >= 0) {
@@ -1122,8 +1124,8 @@ export function useShikshaStore() {
     }));
     setUndoStack([]);
     setActiveTab('MDM_Log');
-    showToast(`Synced MDM_Log for ${attendanceDate}: ${presentCount} meals.`, 'ok');
-    logEvent('mdm_sync', `MDM_Log for ${attendanceDate} set to ${presentCount} meals from Attendance`, { classLabel: workbook.classLabel });
+    showToast(`Meals saved for ${attendanceDate.split('-').reverse().join('-')}: ${mealCount}.`, 'ok');
+    logEvent('mdm_sync', `MDM_Log for ${attendanceDate} set to ${mealCount} meals (${presentCount} present)`, { classLabel: workbook.classLabel });
   }, [workbook.sheets, attendanceDate, showToast]);
 
   const markAllPresent = useCallback(() => {
@@ -1151,23 +1153,27 @@ export function useShikshaStore() {
   const toggleAttendanceStatus = useCallback(
     (rowIndex: number, nextStatus: 'Present' | 'Absent') => {
       const now = toTimestamp(new Date());
+      const att = inspectWorkbook(workbook).attendance;
+      const statusCol = att?.cols.status;
+      if (!att || !statusCol) return;
+      const updatedCol = att.cols.updated;
       setWorkbook((wb) => ({
         ...wb,
         sheets: wb.sheets.map((s) =>
-          s.name === 'Attendance'
+          s.name === att.name
             ? {
                 ...s,
                 rows: s.rows.map((r, idx) =>
-                  idx === rowIndex ? { ...r, Status: nextStatus, Last_Updated: now } : r,
+                  idx === rowIndex ? { ...r, [statusCol]: nextStatus, ...(updatedCol ? { [updatedCol]: now } : {}) } : r,
                 ),
               }
             : s,
         ),
       }));
-      flash([`Attendance|${rowIndex}|Status`], 'commit');
-      const row = workbook.sheets.find((x) => x.name === 'Attendance')?.rows[rowIndex];
-      const student = String(row?.Student_Name ?? '').trim();
-      const before = String(row?.Status ?? '') || '(empty)';
+      flash([`${att.name}|${rowIndex}|${statusCol}`], 'commit');
+      const row = workbook.sheets.find((x) => x.name === att.name)?.rows[rowIndex];
+      const student = String(row?.[att.cols.name ?? 'Student_Name'] ?? '').trim();
+      const before = String(row?.[statusCol] ?? '') || '(empty)';
       if (before !== nextStatus) {
         logEvent('attendance_tap', `${student || `Row ${rowIndex + 1}`} marked ${nextStatus} by tap`, {
           classLabel: workbook.classLabel,
@@ -1177,6 +1183,36 @@ export function useShikshaStore() {
     },
     [flash, workbook],
   );
+
+  /** Marks every student who has no mark yet as Present. Students already marked Absent stay Absent. */
+  const markRestPresent = useCallback(() => {
+    const att = inspectWorkbook(workbook).attendance;
+    const statusCol = att?.cols.status;
+    if (!att || !statusCol) return;
+    const sheet = workbook.sheets.find((x) => x.name === att.name);
+    const nameCol = att.cols.name ?? 'Student_Name';
+    const updatedCol = att.cols.updated;
+    const now = toTimestamp(new Date());
+    const blank = (sheet?.rows ?? [])
+      .map((r, i) => ({ r, i }))
+      .filter(({ r }) => String(r[nameCol] ?? '').trim() && !/^(p|present|a|ab|absent|leave|l)$/i.test(String(r[statusCol] ?? '').trim()));
+    if (blank.length === 0) return;
+    const idx = new Set(blank.map((b) => b.i));
+    setWorkbook((wb) => ({
+      ...wb,
+      sheets: wb.sheets.map((s) =>
+        s.name === att.name
+          ? { ...s, rows: s.rows.map((r, i) => (idx.has(i) ? { ...r, [statusCol]: 'Present', ...(updatedCol ? { [updatedCol]: now } : {}) } : r)) }
+          : s,
+      ),
+    }));
+    flash(blank.map((b) => `${att.name}|${b.i}|${statusCol}`), 'commit');
+    showToast(`${blank.length} student${blank.length === 1 ? '' : 's'} marked present.`, 'ok');
+    logEvent('mark_all_present', `Marked the remaining ${blank.length} students Present`, {
+      classLabel: workbook.classLabel,
+      details: blank.map(({ r }) => ({ text: `${String(r[nameCol])}: (empty) → Present`, student: String(r[nameCol]), attendance: true })),
+    });
+  }, [flash, showToast, workbook]);
 
   const addSheet = useCallback(
     (rawName: string, columns: string[]) => {
@@ -1449,6 +1485,7 @@ export function useShikshaStore() {
     addSheetRow,
     deleteSheetRow,
     markAllPresent,
+    markRestPresent,
     selectAttendanceDate,
     syncMdmFromAttendance,
     toggleAttendanceStatus,
