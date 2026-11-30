@@ -112,7 +112,7 @@ export const INTENT_JSON_SCHEMA = {
   },
 } as const;
 
-function buildSystemPrompt(schema: WorkbookSchema, classLabel: string): string {
+export function buildSystemPrompt(schema: WorkbookSchema, classLabel: string): string {
   const tabs = schema.sheets.map((s) => ({
     tab: s.name,
     role: s.role,
@@ -143,7 +143,7 @@ function buildSystemPrompt(schema: WorkbookSchema, classLabel: string): string {
   ].join('\n');
 }
 
-class IntentSchemaError extends Error {}
+export class IntentSchemaError extends Error {}
 
 function fail(path: string, expected: string): never {
   throw new IntentSchemaError(`${path} must be ${expected}`);

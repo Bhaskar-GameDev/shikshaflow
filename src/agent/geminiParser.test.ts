@@ -1,0 +1,64 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createDefaultWorkbook } from '../data/defaultWorkbook';
+import { GEMINI, parseWithGemini } from './geminiParser';
+import { runPipeline } from './pipeline';
+import { inspectWorkbook } from './schema';
+
+const wb = createDefaultWorkbook('6A');
+wb.sheets[0].rows = ['Ravi Kumar', 'Sita Devi', 'Arjun Reddy'].map((n, i) => ({ Roll_No: String(i + 1), Student_Name: n, Parent_Phone: '9', Status: '', Last_Updated: '' }));
+const schema = inspectWorkbook(wb);
+
+const intentJson = {
+  language: 'hi', classLabel: null, absentees: ['Sita'], presentNames: [], allPresent: false, presentCount: null, absentCount: null,
+  mdmCount: 30, marks: null, diary: null, smsTargets: [], smsAllAbsent: false,
+};
+const geminiReply = (obj: unknown) => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(obj) }] } }] }), { status: 200 });
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('Gemini command parser', () => {
+  it('sends the key header, JSON mode and the workbook schema, and validates the reply', async () => {
+    const fetchMock = vi.fn(async () => geminiReply(intentJson));
+    vi.stubGlobal('fetch', fetchMock);
+    const intent = await parseWithGemini({ transcript: 'Sita absent, MDM 30', schema, classLabel: '6A', apiKey: 'AIza_test' });
+    expect(intent.absentees).toEqual(['Sita']);
+    expect(intent.mdmCount).toBe(30);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(GEMINI.url(GEMINI.defaultModel));
+    expect((init.headers as Record<string, string>)['x-goog-api-key']).toBe('AIza_test');
+    const body = JSON.parse(init.body as string);
+    expect(body.generationConfig.responseMimeType).toBe('application/json');
+    expect(body.systemInstruction.parts[0].text).toContain('MDM_Log');
+  });
+
+  it('explains a rejected key', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { message: 'API key not valid. Please pass a valid API key.' } }), { status: 400 })));
+    await expect(parseWithGemini({ transcript: 'x', schema, classLabel: '6A', apiKey: 'bad' })).rejects.toThrow('API key rejected (400)');
+  });
+
+  it('rejects a reply that breaks the schema', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => geminiReply({ ...intentJson, absentees: 'Sita' })));
+    await expect(parseWithGemini({ transcript: 'x', schema, classLabel: '6A', apiKey: 'k' })).rejects.toThrow('broke the schema');
+  });
+});
+
+describe('pipeline parser order', () => {
+  const input = { transcript: 'Sita absent, MDM 2', workbook: wb, noiseDb: 30, confidence: null, groqKey: '', groqModel: 'm', online: true };
+
+  it('uses Gemini first when its key is set', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => geminiReply({ ...intentJson, mdmCount: 2 })));
+    const r = await runPipeline({ ...input, geminiKey: 'k' });
+    expect(r.kind === 'staged' && r.source).toBe('gemini');
+  });
+
+  it('falls back to the on-device parser when Gemini fails, and says why', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 403 })));
+    const r = await runPipeline({ ...input, geminiKey: 'k' });
+    expect(r.kind).toBe('staged');
+    if (r.kind === 'staged') {
+      expect(r.source).toBe('local');
+      expect(r.notice).toContain('Gemini API key rejected (403)');
+      expect(r.intent.absentees.length).toBe(1);
+    }
+  });
+});
