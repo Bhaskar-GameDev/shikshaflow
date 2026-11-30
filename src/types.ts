@@ -94,6 +94,8 @@ export interface Settings {
   autoRun: boolean;
   /** Wispr Flow API key. Empty -> VITE_WISPR_API_KEY, else mock mode (browser speech). */
   wisprKey: string;
+  /** Sarvam AI speech-to-text key. Empty -> VITE_SARVAM_API_KEY. */
+  sarvamKey: string;
 }
 
 export const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
@@ -103,6 +105,13 @@ export const ENV_GROQ_KEY: string = (import.meta.env?.VITE_GROQ_API_KEY ?? '').t
 
 export function effectiveGroqKey(settings: Pick<Settings, 'groqKey'>): string {
   return settings.groqKey.trim() || ENV_GROQ_KEY;
+}
+
+/** Build-time Sarvam key from `.env.local` (VITE_SARVAM_API_KEY). A key saved in Settings wins. */
+export const ENV_SARVAM_KEY: string = (import.meta.env?.VITE_SARVAM_API_KEY ?? '').trim();
+
+export function effectiveSarvamKey(settings: Pick<Settings, 'sarvamKey'>): string {
+  return settings.sarvamKey.trim() || ENV_SARVAM_KEY;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -115,6 +124,7 @@ export const DEFAULT_SETTINGS: Settings = {
   noisy: false,
   autoRun: true,
   wisprKey: '',
+  sarvamKey: '',
 };
 
 export const SMS_TAB = 'SMS Queue';
