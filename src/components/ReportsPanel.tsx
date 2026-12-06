@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
 import { Award, BarChart3, CalendarDays, Printer, Utensils } from 'lucide-react';
+import { toISODate } from '../lib/dates';
+import { PASS_FRACTION, attendanceRegister, maxMarksRange, reportDates, subjectStats } from '../lib/reports';
 import type { ShikshaStore } from '../store/useShikshaStore';
 
 /**
@@ -25,22 +27,10 @@ export function ReportsPanel({ store }: { store: ShikshaStore }) {
     [attendanceSheet],
   );
 
-  const recordedDates = useMemo(() => Object.keys(attendanceHistory).sort(), [attendanceHistory]);
-
-  const studentStats = useMemo(() => {
-    return students.map((s) => {
-      let present = 0;
-      let absent = 0;
-      for (const date of recordedDates) {
-        const st = attendanceHistory[date]?.[s.name];
-        if (st === 'Present') present++;
-        else if (st === 'Absent') absent++;
-      }
-      const total = present + absent;
-      const pct = total > 0 ? Math.round((present / total) * 100) : null;
-      return { ...s, present, absent, total, pct };
-    });
-  }, [students, recordedDates, attendanceHistory]);
+  // Local date, and only days up to today: a future-dated day is not attendance yet (SF-43).
+  const today = toISODate(new Date());
+  const recordedDates = useMemo(() => reportDates(attendanceHistory, today), [attendanceHistory, today]);
+  const studentStats = useMemo(() => attendanceRegister(students, attendanceHistory, today), [students, attendanceHistory, today]);
 
   const todayPresent = students.filter((s) => /^(present|p)$/i.test(s.status)).length;
   const todayRate = students.length > 0 ? Math.round((todayPresent / students.length) * 100) : 0;
@@ -53,32 +43,10 @@ export function ReportsPanel({ store }: { store: ShikshaStore }) {
     [marksSheet],
   );
 
-  const maxMarks = Number(marksSheet?.rows[0]?.Max_Marks) || 20;
-
-  const subjectAnalytics = useMemo(() => {
-    if (!marksSheet || subjectCols.length === 0) return [];
-    const passThreshold = maxMarks * 0.35;
-    return subjectCols.map((col) => {
-      const scores: number[] = [];
-      let abCount = 0;
-      for (const r of marksSheet.rows) {
-        const v = r[col];
-        if (typeof v === 'number' && !Number.isNaN(v)) {
-          scores.push(v);
-        } else if (typeof v === 'string' && /^(ab|absent)$/i.test(v.trim())) {
-          abCount++;
-        } else if (v !== null && v !== '' && !Number.isNaN(Number(v))) {
-          scores.push(Number(v));
-        }
-      }
-      const avg = scores.length > 0 ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1) : '—';
-      const high = scores.length > 0 ? Math.max(...scores) : '—';
-      const low = scores.length > 0 ? Math.min(...scores) : '—';
-      const passed = scores.filter((s) => s >= passThreshold).length;
-      const passRate = scores.length > 0 ? `${Math.round((passed / scores.length) * 100)}%` : '—';
-      return { col, count: scores.length, abCount, avg, high, low, passRate };
-    });
-  }, [marksSheet, subjectCols, maxMarks]);
+  // Each row is judged against its own Max_Marks, not row 1's (SF-43).
+  const subjectAnalytics = useMemo(() => (marksSheet ? subjectStats(marksSheet.rows, subjectCols) : []), [marksSheet, subjectCols]);
+  const maxRange = useMemo(() => maxMarksRange(marksSheet?.rows ?? []), [marksSheet]);
+  const sameMax = maxRange.min === maxRange.max;
 
   const latestMdm = mdmSheet?.rows[mdmSheet.rows.length - 1];
 
@@ -157,19 +125,19 @@ export function ReportsPanel({ store }: { store: ShikshaStore }) {
                     <td className="py-2 pr-3 text-center text-confirm-dark font-bold">{s.present}</td>
                     <td className="py-2 pr-3 text-center text-danger-dark font-bold">{s.absent}</td>
                     <td className="py-2 text-right">
-                      {s.pct === null ? (
-                        <span className="text-slate-400">—</span>
+                      {s.pctLabel === null ? (
+                        <span className="text-slate-500">—</span>
                       ) : (
                         <span
                           className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                            s.pct >= 75
+                            s.band === 'good'
                               ? 'bg-confirm-soft text-confirm-dark'
-                              : s.pct >= 50
+                              : s.band === 'low'
                                 ? 'bg-warn-soft text-warn-dark'
                                 : 'bg-danger-soft text-danger-dark'
                           }`}
                         >
-                          {s.pct}%
+                          {s.pctLabel}%
                         </span>
                       )}
                     </td>
@@ -186,9 +154,11 @@ export function ReportsPanel({ store }: { store: ShikshaStore }) {
         <div className="mb-3 flex items-center justify-between">
           <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
             <Award size={16} className="text-ink" aria-hidden />
-            Subject Performance (Max: {maxMarks})
+            Subject Performance ({sameMax ? `Max: ${maxRange.max}` : `Max: ${maxRange.min} to ${maxRange.max}, by student`})
           </h3>
-          <span className="text-xs text-slate-500">Pass ≥ 35% ({Math.ceil(maxMarks * 0.35)})</span>
+          <span className="text-xs text-slate-500">
+            Pass ≥ 35%{sameMax ? ` (${Math.ceil(maxRange.max * PASS_FRACTION)})` : " of each student's max marks"}
+          </span>
         </div>
         {subjectAnalytics.length === 0 ? (
           <p className="text-sm text-slate-500">No subjects configured.</p>

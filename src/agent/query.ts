@@ -1,5 +1,6 @@
 import { toDisplayDate, toISODate } from '../lib/dates';
 import type { AttendanceHistory } from '../types';
+import { romanize } from './translit';
 import type { RegisterQuery } from './types';
 
 /**
@@ -26,7 +27,7 @@ const pad = (n: number): string => String(n).padStart(2, '0');
 
 /** Recognises "Who was absent yesterday?" and its Hinglish / Telugu-English forms. */
 export function detectRegisterQuery(transcript: string, now: Date): RegisterQuery | null {
-  const text = transcript.toLowerCase().replace(/[’`]/g, "'");
+  const text = romanize(transcript).toLowerCase().replace(/[’`]/g, "'");
   if (!QUESTION_RE.test(text)) return null;
   const iso = ISO_DATE.exec(text);
   if (iso) return { type: 'absentees', day: `${iso[1]}-${pad(Number(iso[2]))}-${pad(Number(iso[3]))}` };

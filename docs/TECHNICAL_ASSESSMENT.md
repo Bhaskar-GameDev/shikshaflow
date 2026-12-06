@@ -30,7 +30,13 @@ The four Critical issues:
 3. **Any teacher can wipe every class's data and history**, via "Parent messages → Clear Register" (`SF-03`).
 4. **A teacher can land in and save to another teacher's class** after a user switch on a shared phone (`SF-04`).
 
-> **Status (Phases 0-3, branch `claude/jolly-galileo-axqfrj`):** all 4 Critical and all 11 High findings are fixed and covered by tests. SF-13 (keys) and SF-15 (auth) are fixed by the Phase 3 school server and apply once it is configured (docs/DEPLOYMENT.md); phone-only mode keeps device-level PINs. Medium fixes: SF-16, 17, 19, 20, 22, 24, 27, 29 (server mode), 30, 31, 33, 35; partly fixed: SF-18, 21, 25, 28, 34, 36. Low: SF-37 fixed. Section 7 has the details and what is still open. The rest of this report describes the code as assessed.
+> **Status (Phases 0-4).** Phases 0-3 were merged to `main`; Phase 4 is on branch `claude/sharp-allen-925tiq`.
+> - **Critical and High:** all 4 Critical and all 11 High findings are fixed and covered by tests. SF-13 (keys) and SF-15 (auth) are fixed by the school server and apply once it is configured (docs/DEPLOYMENT.md); phone-only mode keeps device-level PINs.
+> - **Medium:** fixed except SF-25 (Wispr protocol, cannot be checked without the vendor's docs or a key) and the owner's half of SF-36 (making CI a required check on `main`). SF-29 is fixed in server mode only.
+> - **Low:** SF-37 to SF-45 fixed; the iOS `sms:` link format (SF-40) is implemented but not tested on a real iPhone.
+> - **Owner actions still open:** set the Vercel variables, delete and rotate the old `VITE_*` keys, make CI required.
+>
+> Section 7 has the details of each phase and what is still open. Sections 1-6 describe the code as first assessed; the status columns in sections 4 and 5 are kept up to date.
 
 **Almost everything traces back to seven root causes (section 3).** The biggest is architectural: **there is no backend**. Because of that, API keys ship to the browser, "roles" and the audit log can be bypassed with devtools, sync is simulated, there is no backup, and two tabs overwrite each other. Patching the symptoms one by one will not fix these; the fix plan in section 7 is ordered by root cause.
 
@@ -78,13 +84,13 @@ No server. No database. No CI.
 
 ## 4. Feature status matrix
 
-✅ Working · 🟡 Partial / works with caveats · ❌ Broken · ⛔ Not implemented · **P0 / P1 / P2** = changed by the Phase 0 / 1 / 2 fixes on branch `claude/jolly-galileo-axqfrj` (the rest of the row describes the original state)
+✅ Working · 🟡 Partial / works with caveats · ❌ Broken · ⛔ Not implemented · **P0 … P4** = changed by that phase's fixes (the rest of the row describes the original state; Phases 0-3 are on `main`, Phase 4 on `claude/sharp-allen-925tiq`)
 
 | Feature | Status | Notes / finding |
 |---|---|---|
-| Build, type-check, 156 unit tests | ✅ | Clean. 211 after Phase 1, 233 after Phase 2 |
+| Build, type-check, 156 unit tests | ✅ | Clean. 211 after Phase 1, 233 after Phase 2, 274 after Phase 3, 395 after Phase 4 |
 | Login screen, 3 demo users, logout | ✅ | Bypassable on the device (SF-15) |
-| 5-wrong-PIN lockout | 🟡 | Resets on reload (SF-15) |
+| 5-wrong-PIN lockout | ✅ P4 | Was 🟡 (reset on reload). Phone-only: kept on the phone, doubles from 30 s to 15 min. Server mode: 15 min on every phone (P3). Devtools can still clear the phone-only count (SF-15) |
 | Teacher sees only own classes (normal path) | ✅ P1 | Was 🟡: stale scope (SF-04), ungated clear (SF-03). Now enforced in the store (Phase 1) |
 | Typed command → review → save → reload | ✅ | Verified via localStorage after reload |
 | Cancel, Undo (same day, LIFO, multi-class, back-dated) | ✅ | Exact deep-equality restore in every case tested |
@@ -98,39 +104,39 @@ No server. No database. No CI.
 | Read-only queries ("who was absent yesterday") | ✅ | Yes/no and "how many" questions now answered, not written (Phase 1) |
 | Roll numbers in attendance | ✅ P1 | Was ⛔ (SF-22) |
 | Hindi/Telugu number words > 20 | ✅ P1 | Was ⛔ (SF-22); up to 59 in Hindi ("saath" left out: it also means "with"), Telugu tens |
-| Native-script (Devanagari/Telugu) input offline | ⛔ | Safe "not understood" (SF-26) |
+| Native-script (Devanagari/Telugu) input offline | ✅ P4 | Was ⛔. Romanised on the phone before parsing (SF-26) |
 | Marks entry, out-of-range block | ✅ P1 | Was 🟡 (SF-22). A different spoken "out of" and an ambiguous subject column now ask |
-| Diary entry | 🟡 | Topic lost when sentence starts with "taught" (SF-44) |
+| Diary entry | ✅ P4 | Was 🟡: topic lost when the sentence started with "taught" (SF-44) |
 | MDM entry and checks | ✅ P1 | Was 🟡 (SF-19). Meals > roster now needs a deliberate yes |
-| Multi-class command | 🟡 | "6A aur 3B dono mein…" drops 6A (SF-41) |
-| Follow-up corrections ("make that 16", "Which Ravi" answer) | 🟡 | "Sita nahi, Pooja" adds instead of replaces (SF-32) |
-| Hands-free short replies ("confirm", "undo") via dictation | ❌ | Under 8 characters, never auto-runs (SF-32) |
-| Gemini → Groq → on-device fallback | ✅ | On every error type; worst-case wait about 49 s (SF-44) |
-| LLM output validation | 🟡 | Removals, phone overwrites and filled-column deletes now need a yes; `setCell` range-checks marks and refuses formulas (Phase 1). Still open: checking the change against the transcript (SF-21) |
-| Manual attendance screen + unsaved guard | ✅ | No `beforeunload` guard (SF-44) |
+| Multi-class command | ✅ P4 | Was 🟡: "6A aur 3B dono mein…" dropped 6A; questions across classes were ignored (SF-41) |
+| Follow-up corrections ("make that 16", "Which Ravi" answer) | ✅ P4 | Was 🟡: "Sita nahi, Pooja" added instead of replacing (SF-32) |
+| Hands-free short replies ("confirm", "undo") via dictation | ✅ P4 | Was ❌: under 8 characters never auto-ran (SF-32) |
+| Gemini → Groq → on-device fallback | ✅ | On every error type. P4: each AI call is abandoned after 20 s (was a worst case of about 49 s, SF-44) |
+| LLM output validation | ✅ P4 | Was 🟡. Removals, phone overwrites and filled-column deletes need a yes; `setCell` range-checks marks and refuses formulas (P1). Every name, number and removal in an AI answer is now checked against the transcript (SF-21, P4) |
+| Manual attendance screen + unsaved guard | ✅ | `beforeunload` guard added (SF-44, P4) |
 | Back-fill past date, future date blocked | ✅ | |
-| Day-wise history / midnight rollover | 🟡 P2 | Repair heuristic removed (SF-10 fixed, P2); still stuck after a draft at midnight (SF-38) |
-| Excel view edits, add row/column | ✅ | Core columns now protected (Phase 1); "Mark all Present" still no confirm (SF-28) |
+| Day-wise history / midnight rollover | ✅ P4 | Repair heuristic removed (SF-10, P2); no longer stuck on yesterday after a draft was open at midnight (SF-38, P4) |
+| Excel view edits, add row/column | ✅ P4 | Core columns protected (P1). "Mark all Present" asks before overwriting saved absences; deleting a filled row, column or tab asks first (SF-28, P4) |
 | Excel export (.xlsx) | ✅ P2 | Was 🟡 (SF-12). Now includes every recorded day (`Attendance_History`) and can be opened again to restore |
-| Excel import | 🟡 P2 | Was ❌. Asks for the target class, backs up what it replaces, restores history, never writes the file's status into today (SF-11); title rows, Hindi/Telugu headers, "01" rolls, day-first dates read (SF-18). Still no column-mapping step |
+| Excel import | ✅ P4 | Was ❌. Asks for the target class, backs up what it replaces, restores history, never writes the file's status into today (SF-11); title rows, Hindi/Telugu headers, "01" rolls, day-first dates read (SF-18, P2). Column-mapping step added (P4) |
 | CSV export | ✅ P2 | Formula-looking text is escaped (SF-31) |
 | Class create/rename/delete, students add/remove | ✅ P2 | Roll numbers kept on removal; renames keep history (SF-17 fixed) |
-| Staff & PINs | ✅ | Remove staff with no confirm (SF-28) |
+| Staff & PINs | ✅ P4 | Removing a staff member now asks first (SF-28) |
 | Headteacher overview numbers | ✅ | Match stored data; the two-tab loss behind the wrong "Marked by" is fixed (SF-09, P2) |
 | Activity log, filters, CSV | ✅ P3 | Was 🟡. Server mode: stamped by the server, hash-chained, checkable (SF-29). Phone-only log is still editable |
-| Insights / Needs attention math | ✅ | Matches hand calculation; 74.5% shown as 75% and not flagged (SF-43) |
+| Insights / Needs attention math | ✅ P4 | Matches hand calculation. The flag uses the unrounded value and the screen shows 74.5%, not 75% (SF-43) |
 | Needs-attention WhatsApp text | ✅ P2 | Was ❌ (SF-30). Built from the student's real reasons (English) |
 | Student profile, call / WhatsApp links | ✅ | `tel:+91…`, `wa.me/91…` correct |
-| Reports | 🟡 | Counts future days; one max-mark for all rows (SF-43) |
-| SMS drafts / "Open in SMS app" | 🟡 | Marked "Sent" on tap; iOS link format unverified (SF-40) |
+| Reports | ✅ P4 | Was 🟡: counted future days and used one max-mark for all rows (SF-43) |
+| SMS drafts / "Open in SMS app" | 🟡 P4 | A tap now sets "Opened - not confirmed" and asks "Did you send it?"; "Sent" only on the teacher's yes. iOS link format implemented from Apple's documented forms but not tried on an iPhone (SF-40) |
 | Sync | ✅ P3 | Was ⛔ (simulated). Real upload/pull with version checks and conflict handling when a school server is configured |
-| Reading check | ✅ P3 | Was 🟡 (SF-27). All engines, long-form mode, demo not saved. Not synced to the server |
-| Voice: browser speech | 🟡 | Chrome/Edge only; no message when unavailable (SF-42) |
-| Voice: Sarvam | ❌ on Vercel / ✅ local | Live site calls Sarvam cross-origin; fix unmerged (SF-14) |
-| Voice: Groq Whisper | 🟡 | Request format correct; Hindi/Telugu output unreadable offline (SF-26) |
-| Voice: Wispr Flow | 🟡 | Offline fixed (P0); protocol still unverified, docs host unreachable (SF-25) |
-| WAV encoding / resampling | ✅ | Correct at 8-48 kHz |
-| Spoken replies (TTS) | 🟡 | No `voiceschanged` handling (SF-44) |
+| Reading check | ✅ P3 | Was 🟡 (SF-27). All engines, long-form mode, demo not saved. Synced with the class register since P4 |
+| Voice: browser speech | ✅ P4 | Chrome/Edge only; other browsers now get a plain message and the typing box (SF-42) |
+| Voice: Sarvam | ✅ P0 | Was ❌ on Vercel (cross-origin call). Goes through the same-site proxy (SF-14, P0); the Docker proxy now resolves with the container's own DNS (P4). Not tested against the live Sarvam service from the sandbox |
+| Voice: Groq Whisper | ✅ P4 | Request format correct; Hindi/Telugu script output is now romanised and read (SF-26) |
+| Voice: Wispr Flow | 🟡 | Offline fixed (P0); any 4xx now retires the engine (P4); protocol still unverified, docs host unreachable (SF-25) |
+| WAV encoding / resampling | ✅ | Correct at 8-48 kHz. P4: low-pass filter before downsampling (SF-44) |
+| Spoken replies (TTS) | ✅ P4 | Was 🟡: now waits for the voice list (`voiceschanged`) before the first reply (SF-44) |
 | Noise gate | ✅ P3 | Was ⛔. Measured signal-to-noise from each recording; typed input never gated (SF-24) |
 | Offline use of the hosted site | ✅ P3 | Was ⛔. Service worker; offline reload and offline login work (SF-33) |
 | Multi-device / school-wide data | ✅ P3 | Was ⛔. Vercel function + Postgres (RC-1); needs the env vars in docs/DEPLOYMENT.md |
@@ -157,37 +163,37 @@ No server. No database. No CI.
 | SF-12 | No backup path for dated attendance history | High | Not implemented → **Fixed (P2: file backup; P3: server copy)** | Storage / Architecture | 1, 3 |
 | SF-13 | API keys exposed (build-time keys public; Settings keys readable by any role) | High | Risk → **Fixed (P3: server proxy)** | Security / Architecture | 1 |
 | SF-14 | Sarvam voice on Vercel calls the API cross-origin; fix is unmerged | High | Broken (likely) → **Fixed (P0)** | Configuration / API | 5 |
-| SF-15 | Client-only auth: forged session, editable roles, lockout reset, 10k PIN space | High | Risk → **Fixed in server mode (P3)** | Security | 1 |
+| SF-15 | Client-only auth: forged session, editable roles, lockout reset, 10k PIN space | High | Risk → **Fixed in server mode (P3)**; phone-only lockout persists and escalates (P4) | Security | 1 |
 | SF-16 | Storage-full failures silent; audit log halves itself | Medium | Partial → **Fixed (P2: reported)** | Storage | 1, 3 |
 | SF-17 | Student name is the identity; renames orphan history; roll numbers renumbered | Medium | Broken → **Fixed (P2)** | Storage | 3 |
-| SF-18 | Real-world registers import badly (title rows, Hindi headers, CSV zeros) | Medium | Partial → **Partial (P2)** | Business logic | 3 |
+| SF-18 | Real-world registers import badly (title rows, Hindi headers, CSV zeros) | Medium | Partial → **Fixed (P2 + P4: column mapping)** | Business logic | 3 |
 | SF-19 | Guardrails advisory only (meals > roster, wrong class) | Medium | Partial → **Fixed (P1)** | Business logic | 4 |
 | SF-20 | Privacy claim "phone numbers and marks never leave the browser" is false | Medium | Broken → **Fixed (P1, docs)** | Security / Docs | 7 |
-| SF-21 | LLM replies can stage unrelated destructive changes; `setCell` skips range checks | Medium | Risk → **Partial (P1)** | Security / Business logic | 4 |
+| SF-21 | LLM replies can stage unrelated destructive changes; `setCell` skips range checks | Medium | Risk → **Fixed (P1 + P4: transcript check)** | Security / Business logic | 4 |
 | SF-22 | Parsing gaps: roll numbers, number words > 20, marks routing | Medium | Partial → **Fixed (P1)** | Business logic | 4 |
-| SF-23 | Schema picks the first attendance-like tab | Medium | Partial | Business logic | 4 |
+| SF-23 | Schema picks the first attendance-like tab | Medium | Partial → **Fixed (P4)** | Business logic | 4 |
 | SF-24 | Noise gate driven by simulated meter; toggle blocks typed input; false positives | Medium | Not implemented → **Fixed (P3)** | Business logic | 6 |
-| SF-25 | Wispr Flow: unverified protocol; sends audio while "offline" | Medium | Broken → **Partial (P0: offline; protocol still unverified)** | API integration | 6 |
-| SF-26 | Hindi/Telugu script output unreadable by offline parser | Medium | Partial | API integration | 4 |
+| SF-25 | Wispr Flow: unverified protocol; sends audio while "offline" | Medium | Broken → **Partial (P0: offline; P4: any 4xx is a hard failure; protocol still unverified)** | API integration | 6 |
+| SF-26 | Hindi/Telugu script output unreadable by offline parser | Medium | Partial → **Fixed (P4)** | API integration | 4 |
 | SF-27 | Reading check: ignores keys, cuts off slow readers, demo saves fake data | Medium | Partial → **Fixed (P3)** | Frontend / Business logic | 6 |
-| SF-28 | Destructive one-tap actions with no confirmation or undo | Medium | Risk → **Partial (P1)** | Frontend | 2 |
+| SF-28 | Destructive one-tap actions with no confirmation or undo | Medium | Risk → **Fixed (P1 + P4)** | Frontend | 2 |
 | SF-29 | Audit log editable and misattributed; undo crosses users | Medium | Risk → **Fixed in server mode (P1: undo; P3: server log)** | Security / Storage | 1 |
 | SF-30 | Needs-attention WhatsApp text always claims absence | Medium | Broken → **Fixed (P2)** | Frontend | - |
 | SF-31 | CSV export formula injection | Medium | Risk → **Fixed (P2)** | Security | - |
-| SF-32 | Spoken corrections and short replies don't work as documented | Medium | Partial | Frontend / Business logic | 4 |
-| SF-33 | No offline shell; single 935 KB bundle; blank page on slow 3G | Medium | Not implemented → **Fixed (P3)** | Configuration / Frontend | 5 |
-| SF-34 | `xlsx` 0.18.5 high advisories; dev toolchain advisories | Medium | Risk → **Partial (P2: xlsx fixed)** | Security | - |
+| SF-32 | Spoken corrections and short replies don't work as documented | Medium | Partial → **Fixed (P4)** | Frontend / Business logic | 4 |
+| SF-33 | No offline shell; single 935 KB bundle (as measured at the audit; 1,051 KB by Phase 3); blank page on slow 3G | Medium | Not implemented → **Fixed (P3)** | Configuration / Frontend | 5 |
+| SF-34 | `xlsx` 0.18.5 high advisories; dev toolchain advisories | Medium | Risk → **Fixed (P2: xlsx; P4: vite 7 / vitest 4, `npm audit` reports 0)** | Security | - |
 | SF-35 | Excel dates off by one in some engines; impossible dates accepted | Medium | Risk → **Fixed (P2)** | Business logic | 3 |
-| SF-36 | No CI; tests miss every Critical/High parser bug | Medium | Not implemented → **Partial (P0+P1)** | Configuration | 5, 7 |
+| SF-36 | No CI; tests miss every Critical/High parser bug | Medium | Not implemented → **Partial (P0+P1; the required-check setting needs a repository admin)** | Configuration | 5, 7 |
 | SF-37 | No CSP or security headers (nginx, Vercel) | Low | Not implemented → **Fixed (P3)** | Security / Configuration | 5 |
-| SF-38 | Midnight rollover stuck after a draft was open | Low | Partial | Business logic | 3 |
-| SF-39 | Voice engine failure bookkeeping gaps | Low | Partial | Business logic | 6 |
-| SF-40 | SMS marked "Sent" on tap; iOS `sms:` format | Low | Partial | Frontend | 6 |
-| SF-41 | Multi-class split drops a class | Low | Partial | Business logic | 4 |
-| SF-42 | Mic silently disabled without speech support; accessibility gaps | Low | Partial | Frontend | - |
-| SF-43 | Report/insight inconsistencies (rounding, future days, max marks) | Low | Partial | Business logic | - |
-| SF-44 | Miscellaneous small defects | Low | Partial | Various | - |
-| SF-45 | README drift from actual behaviour | Low | Partial | Documentation | 7 |
+| SF-38 | Midnight rollover stuck after a draft was open | Low | Partial → **Fixed (P4)** | Business logic | 3 |
+| SF-39 | Voice engine failure bookkeeping gaps | Low | Partial → **Fixed (P4)** | Business logic | 6 |
+| SF-40 | SMS marked "Sent" on tap; iOS `sms:` format | Low | Partial → **Fixed (P4; iOS link untested on a device)** | Frontend | 6 |
+| SF-41 | Multi-class split drops a class | Low | Partial → **Fixed (P4)** | Business logic | 4 |
+| SF-42 | Mic silently disabled without speech support; accessibility gaps | Low | Partial → **Fixed (P4; no screen-reader test)** | Frontend | - |
+| SF-43 | Report/insight inconsistencies (rounding, future days, max marks) | Low | Partial → **Fixed (P4)** | Business logic | - |
+| SF-44 | Miscellaneous small defects | Low | Partial → **Fixed (P4)** | Various | - |
+| SF-45 | README drift from actual behaviour | Low | Partial → **Fixed (P4)** | Documentation | 7 |
 
 ---
 
@@ -348,10 +354,10 @@ SF-36 CI + table-driven tests should land FIRST, so each fix above is locked in
 ```
 
 ### Phase 0: today (hours)
-1. ✅ Merge the Vercel fix `f61297c` (SF-14). Done on branch `claude/jolly-galileo-axqfrj`, live once merged to `main`.
+1. ✅ Merge the Vercel fix `f61297c` (SF-14). Merged to `main` with Phases 0-3.
 2. ✅ Hide "Clear Register" for teachers (SF-03, symptom-level stop-gap) and add `&& cloud` for Wispr (SF-25). Verified in the browser: teacher sees no button, headteacher's clear still works; with the app offline, Wispr is no longer chosen and no WebSocket opens. The store-level authorization followed in Phase 1, item 8 ✅.
 3. ⏳ Check the Vercel dashboard: remove any `VITE_*` API keys from the public project (SF-13). Needs the project owner.
-4. ✅ Add a CI workflow (`.github/workflows/ci.yml`: tests, type-check + build, single-file build). ⏳ Making it a required check on `main` needs a repository admin. Still open from SF-14: the Docker `resolver 127.0.0.11` problem with plain `docker run` (compose works).
+4. ✅ Add a CI workflow (`.github/workflows/ci.yml`: tests, type-check + build, single-file build). ⏳ Making it a required check on `main` needs a repository admin. The Docker `resolver 127.0.0.11` problem with plain `docker run` (left open from SF-14) was fixed in Phase 4.
 
 ### Phase 1: record correctness (about 1 week)
 The rule behind all four items: **a command may be saved with one tap, or one spoken "confirm", only when it says exactly what will happen.** Whenever the agent had to guess, it now stops and asks, or needs a deliberate "yes" tap. A spoken "confirm" cannot skip that step.
@@ -399,7 +405,7 @@ The rule behind all four items: **a command may be saved with one tap, or one sp
   - A teacher can still add a student to their own class (`phase1-teacher-students.js`).
   - The headteacher's clear and demo reload still work.
 
-**Known limits (open):**
+**Known limits at the end of Phase 1** (the last five were closed later: SF-29 in Phase 3 for server mode, the rest in Phase 4):
 - This authorization runs in the browser. Someone with devtools can still edit localStorage directly. Only a server closes that (RC-1, SF-15, Phase 3).
 - "Remove Ravi absent mark" now stops with "No student matches 'Remove Ravi'". That is safe, but the wording is poor.
 - Checking an AI-proposed change against the words actually spoken is not done yet (rest of SF-21).
@@ -460,7 +466,7 @@ The rule behind all four items: **a command may be saved with one tap, or one sp
   - **Rename:** "Sana Qureshi" (4 absences) → "Sana Qureshi Rao" keeps all 4 absences, the same ID and the marks row. Removing roll 01 leaves 02, 03, 04… unchanged.
   - The Phase 1 access checks still pass.
 
-**Not done / still open:**
+**Not done at the end of Phase 2** (column mapping and the dev advisories were closed in Phase 4):
 - **IndexedDB was not adopted.** The revision checks fix the lost-update bug on localStorage, and a full phone is now reported, but capacity is still about 5 MB per site. Moving storage now would be done twice, because Phase 3 makes the server the source of truth. It is a candidate for the offline cache then.
 - **No column-mapping step in the import (rest of SF-18).** A register with unusual headers imports, but the manage screen still assumes English column names.
 - **Dev tooling advisories.** `npm audit` still reports 6 dev-only advisories (vite 5, vitest 2, esbuild); upgrading to vite 6/vitest 3 is a separate change (rest of SF-34).
@@ -473,7 +479,7 @@ The rule behind all four items: **a command may be saved with one tap, or one sp
 14. PWA offline shell, code-splitting, security headers (SF-33, 37).
 15. Replace the demo stand-ins: real noise level, verified Wispr protocol, reading-check long-form mode (SF-24, 25, 27).
 
-#### Phase 3 status (done on branch `claude/jolly-galileo-axqfrj`)
+#### Phase 3 status (done; merged to `main`)
 
 **13. School server (RC-1).** One web-standard handler (`server/app.ts`) runs as a Vercel function (`api/router.ts`), inside `npm run dev`/`vite preview`, and in the tests. Storage is Postgres (`server/store/postgres.ts`, any hosted Postgres) or in memory for development. Setup and every variable: [docs/DEPLOYMENT.md](DEPLOYMENT.md).
 - **Accounts and roles (SF-15).** First headteacher created with a one-time `SETUP_TOKEN`. PINs (4-8 digits) hashed with scrypt, per-user salt and a server-secret pepper. 5 wrong PINs lock the account for 15 minutes across all phones; 30 attempts per 15 minutes per address. Signed 12-hour sessions; the staff row is re-read on every request, so a PIN reset, role change or removal ends sessions at once. Teachers can only read and save their own classes; staff, class creation/rename/delete and the full log are headteacher-only. All of this is enforced on the server.
@@ -491,7 +497,7 @@ The rule behind all four items: **a command may be saved with one tap, or one sp
 
 **Verification.** 274 tests pass (28 files), including the server suite against real Postgres 16 and a two-phone sync test against the real handler; CI now runs Postgres too. `npm run build` and `npm run build:single` pass; `npm audit --omit=dev` finds 0 vulnerabilities. Playwright scripts in `docs/assessment/evidence/phase3/` cover: two phones on one server (upload, roll call reaching the other phone, actor stamping, chain check, teacher refused, lockout across phones, no keys in the bundle), phone-only mode unchanged, CSP and offline reload, offline login with later upload, and the stand-in fixes.
 
-**Still open after Phase 3:**
+**Still open after Phase 3** (reading-check sync, the saved offline toggle and the Docker resolver were closed in Phase 4):
 - **Wispr protocol** unverified (above).
 - **Reading checks** are not synced to the server.
 - **Offline-login checks** on the phone could be brute-forced by someone holding the phone (a 4-digit PIN is weak); they give no server access. Prefer 6-digit PINs.
@@ -499,6 +505,55 @@ The rule behind all four items: **a command may be saved with one tap, or one sp
 - **Docker image** is phone-only (static nginx). Vercel caps request bodies at about 4.5 MB.
 - **"Simulate offline"** is still a saved developer toggle in Settings.
 - **To do on Vercel:** set the variables in docs/DEPLOYMENT.md, delete the old `VITE_*` keys and rotate them at each provider, and make the CI check required on `main`.
+
+### Phase 4: the remaining Medium and Low findings (branch `claude/sharp-allen-925tiq`)
+
+Everything that was still open after Phase 3 and could be fixed in code. Each item has tests that fail without the fix unless marked otherwise.
+
+**16. Understanding what was said.**
+- **Hindi and Telugu script (SF-26).** `src/agent/translit.ts` romanises Devanagari and Telugu before any parsing (commands, day words, questions, follow-up replies, multi-class splitting): Hindi schwa deletion, vowel signs, anusvara, number words, and the loan-word spellings speech engines produce ("अब्सेंट", "ఆబ్సెంట్", "एमडीएम"). "रवि कुमार और सीता अब्सेंट हैं" and "మీనా కుమారి మరియు కిరణ్ రావు ఆబ్సెంట్" now give the same plan as their Roman forms on the 40-student register. Names are still matched by sound against the class list, so an unusual spelling leads to a question, not a guess.
+- **Corrections and short replies (SF-32).** "Sita nahi, Pooja", "not Sita, Pooja", "Sita ki jagah Pooja" and "instead of Sita, Pooja" take the first child out of the pending preview and put the second in her place. It is handled on the phone before any AI is asked, and only when the first name is actually in the preview. A dictated "confirm", "undo", "cancel" or "haan theek hai" now runs by itself although it is shorter than a normal dictation burst.
+- **AI answers are checked against the transcript (SF-21).** `src/agent/verify.ts`: every student name, mark, count, phone number, removal, added student, rename and cell value in a Gemini or Groq answer must be traceable to the words spoken (or to the pending preview on a follow-up). Anything that is not becomes a blocking item, "The AI added something you did not say", that a spoken "confirm" cannot skip. The mocked attacks from the audit (three extra removals, a parent phone overwrite) are now blocked.
+- **Which tab (SF-23).** When a workbook has several tabs of the same kind, the one named for the current month wins, then a tab with no month in its name, then other months. `Attendance_Nov` before `Attendance` no longer takes December's roll call.
+- **Multi-class (SF-41).** "6A aur 3B dono mein sab present" applies to both classes, and a question across classes ("6A aur 3B mein kaun absent tha") is answered for each instead of being ignored.
+- **Smaller parser items (SF-44).** "I taught fractions in period 3" keeps its topic. "Remove Ravi's absent mark" now marks Ravi present instead of stopping with "No student matches 'Remove Ravi'". Each AI call is abandoned after 20 seconds and the next parser is tried.
+
+**17. Data.**
+- **Import column mapping (SF-18).** The import dialog shows which tab and columns were read as the student list, with a sample ("Read as: 1 · Asha Kumari · 9848012345"). When the name column is not recognised it asks; otherwise the choices are folded away. Chosen columns are renamed to the standard names on import (`src/lib/importMapping.ts`), a clashing column is kept as `<name>_in_file`, and missing roll numbers are filled in.
+- **Reading checks sync.** They travel inside the class register on the server and are merged by check id, so two phones cannot overwrite each other's (two-phone test in `serverSync.test.ts`). No database change. The merge only adds: a check dropped on one phone can come back from another that still holds it.
+- **Midnight and back-fill (SF-38, SF-44).** The day no longer sticks on yesterday when a draft was open at midnight. A day filled in later is stamped with the real time of entry. Meal and diary rows are exported in date order (stored order is unchanged, because Undo relies on it). Leaving the page with unsaved taps asks first.
+- **"Try it offline" is no longer saved.** It was a saved Settings toggle that could leave a phone silently offline after a reload; it is now a test switch for the current sitting only.
+- **Phone-only PIN lockout (SF-15, in part).** Wrong-PIN counts are kept on the phone, so a reload no longer gives five fresh tries, and each lock in a row doubles the wait (30 s up to 15 minutes). Someone with devtools can still clear it; only the school server is a real boundary.
+
+**18. Voice.**
+- **Engine bookkeeping (SF-39, SF-25 in part).** A recording keeps the engine and key it started with. Any 4xx retires that engine for the session, including when the backup engine rescued the recording. Going offline mid-recording no longer sends audio, and the stop button always stops.
+- **No speech support (SF-42).** Where the browser cannot listen at all, the mic area says so and offers typing.
+- **Sound (SF-44).** Downsampling uses a windowed-sinc low-pass filter (a 7 kHz tone no longer folds into the speech band at 16 kHz). Spoken replies wait for the browser's voice list before the first reply.
+- **Docker (SF-14 remainder).** `nginx.conf` is installed as a template; the Sarvam proxy uses the container's own DNS servers and now verifies Sarvam's certificate. Checked in containers: plain `docker run` gets the host's resolvers, a Compose-style network gets `127.0.0.11`, and `nginx -t` passes in both.
+
+**19. Screens.**
+- **Confirmations (SF-28).** "Mark all Present" asks only when it would overwrite a saved absence, and names the children. Removing a staff member, loading the demo classes over existing classes, and deleting a filled row, column or tab all ask first. Empty rows, columns and tabs go without a question.
+- **Parent messages (SF-40).** Tapping the SMS link sets "Opened - not confirmed" and asks "Did you send it?"; a message is "Sent" only on the teacher's yes, and "Not yet" returns it to a draft. Link formats per platform are in `src/lib/smsLink.ts`.
+- **Accessibility (SF-42).** One shared hook (`src/hooks/useModalFocus.ts`) gives every dialog and the menu a focus trap, Escape to close and focus back to the opener. Unlabelled inputs and icon buttons have names, touch targets are at least 44 px on phones (in the dense Excel grid the tap areas of neighbouring icons overlap by a few pixels), and the green and amber used behind white text were darkened to pass 4.5:1.
+- **Reports and insights (SF-43).** The 75% flag and the number shown agree (74.5% is shown as 74.5%). Reports ignore future days and use each row's own maximum marks.
+- **One register view on phones (SF-44).** The Excel view was mounted twice; it is now rendered once for the screen in use. The activity CSV file name uses the local date.
+
+**20. Tooling and docs.**
+- **Dev advisories (SF-34).** vite 5 → 7.3, vitest 2 → 4.1, plugin-react 4 → 5. `npm audit` reports 0 vulnerabilities (it was 6, two critical, all dev-only). An `overrides` entry pins every package to the project's own vite; without it npm 10 crashes while resolving vitest's optional peers. Node 20.19 or newer is enough, so CI and the Dockerfile are unchanged.
+- **README and deployment guide (SF-45).** Rewritten where they no longer matched: demo buttons, Undo, voice engine order, what works offline, what is sent to AI services, native-script input, reading-check sync, Docker.
+
+**Verified.**
+- `tsc -b`; 395 tests in 35 files (381 without a database), including the server suite against Postgres 16 in a container; `npm run build` and `npm run build:single`.
+- Playwright on the production build (`vite preview`): five wrong PINs then a reload is still locked; a typed Devanagari command produces the right review; "Sita nahi, Pooja" swaps the absentee; a dictated "confirm" saves; the offline switch is back online after a reload; a register with the columns "Sr / Pupil / Guardian Mobile" imports as Class 7C with standard columns; focus stays inside the import dialog over 25 Tab presses.
+- Playwright on the dev server, desktop and an iPhone profile: confirmations, SMS states, focus traps on six dialogs, touch-target sizes. Scripts: `docs/assessment/evidence/phase4/`.
+- The school server still mounts under `vite` and `vite preview` on vite 7 (health, login, security headers).
+
+**Still open after Phase 4.**
+- **Owner actions (cannot be done from the code):** set the Vercel variables in docs/DEPLOYMENT.md; delete the old `VITE_*` keys and rotate them at each provider (SF-13); make "CI / check" a required status check on `main` (SF-36).
+- **Wispr protocol (SF-25):** still unverified. The docs hosts could not be reached again. Treat the integration as not working until someone with a developer account checks the `WISPR` block in `src/voice/wisprFlow.ts`.
+- **Not tested on real services or devices:** the Docker proxy against the live Sarvam service (the sandbox has no outbound DNS from containers, so only the configuration was checked); the iOS `sms:` link forms; screen readers, Firefox and Safari; real microphones.
+- **Design limits that remain:** phone-only mode is not a security boundary (SF-15) and its activity log is editable (SF-29); offline-login checks can be brute-forced for a 4-digit PIN by someone holding the phone; attendance history is keyed by student name; "Load demo classes" still replaces rather than merges (it now warns first); the parent message text is English only.
+- **Romanisation is rule-based.** It covers register vocabulary and names; free Hindi or Telugu prose outside that vocabulary still needs an AI key.
 
 ---
 
@@ -522,10 +577,11 @@ The rule behind all four items: **a command may be saved with one tap, or one sp
 | Live vercel.app behaviour, its env vars and response headers | Sandbox network blocks vercel.app | Open DevTools on the live site: Network tab during a Sarvam mic tap (CORS error?), Sources → search the JS for `AIza`/`gsk_`; check Vercel → Settings → Environment Variables |
 | Whether Sarvam and Groq allow browser CORS | Hosts blocked | Same DevTools check, or `curl -X OPTIONS` from an unrestricted machine |
 | Real Gemini/Groq model behaviour on negation/dates | No keys or network | Run the evidence battery with a real key |
-| Real Wispr protocol | Invite-only API, docs unreachable | Test with an approved key |
+| Real Wispr protocol | Invite-only API, docs unreachable (tried again in Phase 4) | Test with an approved key |
 | Real microphones, low-end Android performance, iOS `sms:` | No devices | Manual device test pass |
 | Firefox/Safari date import (SF-35) | Only Chromium + Node available | Run `evidence/data/xlsxdate.audit.test.ts` logic in those browsers |
-| Full `docker compose up --build` | `npm ci` failed inside the sandbox's Docker (network quirk) | Run locally; nginx stage was tested separately |
+| Full `docker compose up --build`; the Docker Sarvam proxy end to end | `npm ci` failed inside the sandbox's Docker (network quirk); containers there have no outbound DNS | Run locally and tap the mic with a Sarvam key; the nginx stage and its resolver template were tested separately |
+| Screen readers; iOS `sms:` links (SF-40, SF-42) | Headless Chromium only | Manual pass with TalkBack / VoiceOver and one iPhone |
 
 ---
 

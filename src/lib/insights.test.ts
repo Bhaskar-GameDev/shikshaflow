@@ -3,7 +3,9 @@ import { buildParserContext, buildPlan, inspectWorkbook, parseLocal } from '../a
 import { DEMO_CLASSES, buildDemoHistory, buildDemoReading, buildDemoWorkbook } from '../data/demoClasses';
 import { DEMO_SCENARIOS } from '../data/demoScenarios';
 import { toISODate } from './dates';
-import { attendanceFor, computeRisks } from './insights';
+import { attendanceFor, computeRisks, parentMessage, pctText } from './insights';
+import type { AttendanceHistory } from '../types';
+import type { ReadingCheck } from './reading';
 import { spokenPlan } from './phrases';
 import { alignReading, demoReadingOf, liveStatuses, PASSAGES, scoreReading } from './reading';
 
@@ -59,6 +61,68 @@ describe('needs attention', () => {
     const withToday = { ...history, [today]: { ...history[Object.keys(history).sort().pop()!], 'Ravi Kumar': 'Absent' as const } };
     expect(attendanceFor('Ravi Kumar', withToday, today).absentStreak).toBe(3);
     expect(computeRisks(['Ravi Kumar'], withToday, today, [], [], [])[0].reasons[0]).toBe('Absent 3 days in a row');
+  });
+});
+
+describe('attendance percentage near the 75% line (SF-43)', () => {
+  /** `present` Present days then `absent` Absent days for one student, on consecutive dates. */
+  const days = (present: number, absent: number): AttendanceHistory => {
+    const h: AttendanceHistory = {};
+    for (let i = 0; i < present + absent; i++) {
+      const d = new Date(2026, 0, 1 + i);
+      h[toISODate(d)] = { Asha: i < present ? 'Present' : 'Absent' };
+    }
+    return h;
+  };
+  const end = '2026-12-31';
+
+  it('74.5% is flagged and is never shown as 75%', () => {
+    const h = days(149, 51); // 149 / 200 = 74.5%
+    const att = attendanceFor('Asha', h, end);
+    expect(att.pct).toBe(74.5);
+    expect(att.pctLabel).toBe('74.5');
+    const risks = computeRisks(['Asha'], h, end, [], [], []);
+    expect(risks).toHaveLength(1);
+    expect(risks[0].reasons).toContain('Attendance 74.5%');
+  });
+  it('exactly 75% is not flagged and shows 75%', () => {
+    const h = days(150, 50);
+    expect(attendanceFor('Asha', h, end).pctLabel).toBe('75');
+    expect(computeRisks(['Asha'], h, end, [], [], []).filter((r) => r.reasons.some((x) => x.startsWith('Attendance')))).toEqual([]);
+  });
+  it('74.96% is cut to 74.9, not rounded up to 75.0', () => {
+    expect(pctText(74.96)).toBe('74.9');
+    expect(pctText(74.99999)).toBe('74.9');
+  });
+  it('ordinary values stay whole numbers', () => {
+    expect(pctText(74.4)).toBe('74');
+    expect(pctText(75.4)).toBe('75');
+    expect(pctText(66.666)).toBe('67');
+    expect(pctText(100)).toBe('100');
+    expect(pctText(0)).toBe('0');
+  });
+  it('the shown value and the flag agree for every count up to 60 days', () => {
+    for (let total = 5; total <= 60; total++) {
+      for (let present = 0; present <= total; present++) {
+        const h = days(present, total - present);
+        const att = attendanceFor('Asha', h, end);
+        const flagged = computeRisks(['Asha'], h, end, [], [], []).some((r) => r.reasons.some((x) => x.startsWith('Attendance')));
+        expect(flagged, `${present}/${total}`).toBe((present / total) * 100 < 75);
+        expect(Number(att.pctLabel) < 75, `${present}/${total} shown as ${att.pctLabel}`).toBe(flagged);
+      }
+    }
+  });
+  it('the parent message keeps the decimal', () => {
+    expect(parentMessage('Asha Rani', '6A', ['Attendance 74.5%'])).toContain('has come to school on only 74.5% of days');
+  });
+  it('reading accuracy just under 60% is not shown as 60%', () => {
+    const check = (accuracy: number): ReadingCheck => ({ ...buildDemoReading('6A', NOW)[0], student: 'Asha', accuracy });
+    expect(computeRisks(['Asha'], {}, end, [], [], [check(0.596)])[0].reasons).toContain('Reading accuracy 59.6%');
+    expect(computeRisks(['Asha'], {}, end, [], [], [check(0.52)])[0].reasons).toContain('Reading accuracy 52%');
+  });
+  it('a future-dated day does not count', () => {
+    const h: AttendanceHistory = { '2026-11-27': { Asha: 'Present' }, '2026-11-30': { Asha: 'Absent' } };
+    expect(attendanceFor('Asha', h, '2026-11-28')).toMatchObject({ present: 1, absent: 0, pct: 100, pctLabel: '100' });
   });
 });
 

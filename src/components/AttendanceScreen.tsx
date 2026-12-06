@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useModalFocus } from '../hooks/useModalFocus';
 import { ArrowLeft, Check, CheckCheck, CircleDashed, Search, UserPlus, Utensils, X } from 'lucide-react';
 import { draftRows, hasMealsTab, mealsRecorded, reviewDraft, type DraftRow } from '../lib/attendanceDraft';
 import { emptyDraft } from '../lib/attendanceDraft';
@@ -96,14 +97,14 @@ export function AttendanceScreen({
 
       <section className="card p-3" aria-label="Students">
         <div className="relative">
-          <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden />
+          <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" aria-hidden />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Find by name or roll number"
             aria-label="Find a student"
-            className="h-12 w-full rounded-lg border-2 border-slate-200 pl-10 pr-3 text-base focus:border-ink"
+            className="h-12 w-full rounded-lg border-2 border-slate-300 pl-10 pr-3 text-base focus:border-ink"
           />
         </div>
         <div className="mt-2 grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1 text-sm" role="tablist" aria-label="Show">
@@ -234,17 +235,14 @@ function ReviewDialog({ store, cls, dateLabel, onClose, onSaved }: { store: Shik
   const mealsBad = mealsNum !== null && (!Number.isInteger(mealsNum) || mealsNum < 0 || mealsNum > review.roster);
   const mealsToSave = mealsNum !== null && !mealsBad && mealsNum !== recorded ? mealsNum : null;
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const dialogRef = useModalFocus<HTMLDivElement>(true, onClose);
 
   const person = (r: DraftRow): string => `${r.name}${r.detail ? ` (${r.detail})` : ''}`;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 sm:items-center sm:p-4" onClick={onClose}>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="att-review-title"

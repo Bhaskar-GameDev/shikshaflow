@@ -21,10 +21,12 @@ import {
   type TraceStep,
 } from '../agent';
 import { applyRevision } from '../agent/followUp';
+import { answerRegisterQuery, type QueryAnswer } from '../agent/query';
 import { nextStaged, runTurn } from '../agent/turn';
 import { createDefaultWorkbook } from '../data/defaultWorkbook';
 import { DEMO_CLASSES, buildDemoHistory, buildDemoReading, buildDemoWorkbook } from '../data/demoClasses';
 import type { ReadingCheck } from '../lib/reading';
+import { smsNotSent, smsOpened, smsSent } from '../lib/smsQueue';
 import { estimateSavedSeconds } from '../lib/timeSaved';
 import { describePlanForAudit, logEvent, type AuditDetail } from '../lib/audit';
 import { normalizeDateCell, toDisplayDate, toISODate, toTimestamp, uid } from '../lib/dates';
@@ -286,7 +288,10 @@ export function useShikshaStore() {
   useEffect(() => {
     if (reading.label !== activeClassLabel) setReading({ label: activeClassLabel, checks: loadReadingChecks(activeClassLabel) });
   }, [activeClassLabel, reading.label]);
-  useEffect(() => saveReadingChecks(reading.label, reading.checks), [reading]);
+  useEffect(() => {
+    // Only a real change is written: every write of a class's reading checks queues an upload.
+    if (JSON.stringify(loadReadingChecks(reading.label)) !== JSON.stringify(reading.checks)) saveReadingChecks(reading.label, reading.checks);
+  }, [reading]);
   const addReadingCheck = useCallback(
     (check: ReadingCheck) => {
       if (!may('class', workbookRef.current.classLabel)) return;
@@ -308,7 +313,7 @@ export function useShikshaStore() {
 
   // ── Derived: the staged plan is always rebuilt from (intent + decisions, workbook) ──
   const plan: Plan | null = useMemo(
-    () => (staged ? buildPlan(staged, workbook, { now: stagedAt, smsLang: settings.smsLang }) : null),
+    () => (staged ? buildPlan(staged, workbook, { now: stagedAt, smsLang: settings.smsLang, enteredAt: new Date() }) : null),
     [staged, workbook, stagedAt, settings.smsLang],
   );
   const extraPlans = useMemo(
@@ -316,7 +321,7 @@ export function useShikshaStore() {
       extraStages.map((e) => ({
         label: e.label,
         staged: e.staged,
-        plan: buildPlan(e.staged, e.workbook, { now: stagedAt, smsLang: settings.smsLang }),
+        plan: buildPlan(e.staged, e.workbook, { now: stagedAt, smsLang: settings.smsLang, enteredAt: new Date() }),
       })),
     [extraStages, stagedAt, settings.smsLang],
   );
@@ -546,6 +551,8 @@ export function useShikshaStore() {
       const list = loadClassList();
       setClassList(list);
       const active = workbookRef.current.classLabel;
+      // Reading checks that came from another phone: show them, and never save over them.
+      if (active) setReading({ label: active, checks: loadReadingChecks(active) });
       if (active && !list.some((c) => c.label === active)) {
         const next = list[0]?.label ?? '';
         replaceWorkbook(next ? loadClassForDay(next, toISODate(new Date())) ?? createDefaultWorkbook(next) : createDefaultWorkbook(''));
@@ -923,6 +930,9 @@ export function useShikshaStore() {
   /** Multi-grade: plans each class's part of the command against that class's own register. */
   const stageMultiClass = async (segments: { label: string; text: string }[], opts: RunOptions): Promise<void> => {
     const staged: { label: string; staged: StagedState; workbook: Workbook }[] = [];
+    // A question about two classes ("6A aur 3B mein kal kaun absent tha?") is answered for each;
+    // it used to be dropped (SF-41).
+    const answers: QueryAnswer[] = [];
     for (const seg of segments) {
       const wb = seg.label === activeClassLabel ? workbook : loadClassForDay(seg.label, attendanceDate);
       if (!wb) continue;
@@ -941,6 +951,11 @@ export function useShikshaStore() {
         say(phrase('noisy', voiceLang.current));
         return;
       }
+      if (result.kind === 'query') {
+        const history = seg.label === activeClassLabel ? recordDay(attendanceHistory, workbook, attendanceDate) : loadAttendanceHistory(seg.label);
+        answers.push(answerRegisterQuery(result.query, history, seg.label, new Date()));
+        continue;
+      }
       if (result.kind !== 'staged') continue;
       staged.push({
         label: seg.label,
@@ -956,6 +971,16 @@ export function useShikshaStore() {
           scope: { classLabel: seg.label, date: attendanceDate },
         },
       });
+    }
+    if (answers.length > 0 && staged.length === 0) {
+      // Read-only: nothing is staged or changed.
+      setBanner({
+        tone: 'info',
+        title: answers.length === 1 ? answers[0].title : `Answer for ${answers.length} classes`,
+        text: `${answers.map((a) => (answers.length === 1 ? a.text : `${a.title}. ${a.text}`)).join(' ')} (Read from the attendance saved on this phone. Nothing was changed.)`,
+      });
+      say(answers.map((a) => `${a.title}. ${a.status === 'recorded' && a.absent.length > 0 ? a.absent.join(', ') : ''}`).join(' '));
+      return;
     }
     if (staged.length === 0) {
       setBanner({ tone: 'info', title: 'Samajh nahi aaya - could not find an update in that', text: 'Try “6A mein Ravi absent, 3B mein Aarav absent”.' });
@@ -1480,12 +1505,19 @@ export function useShikshaStore() {
       const now = toISODate(new Date());
       if (now === dayRef.current) return;
       const previous = dayRef.current;
-      dayRef.current = now;
-      // An unsaved attendance draft keeps its day on screen; the teacher saves or discards it first.
-      if (attendanceDate === previous && dirtyRef.current === 0) {
-        selectAttendanceDate(now, { quiet: true });
-        showToast(`New day - fresh roll call for ${toDisplayDate(new Date())}.`, 'info');
+      if (attendanceDate !== previous) {
+        // The teacher is filling in another date: nothing on screen needs to move.
+        dayRef.current = now;
+        return;
       }
+      // An unsaved attendance draft keeps its day on screen; the teacher saves or discards it first.
+      // The day is NOT marked as handled here: marking it before this check left the app on
+      // yesterday for good once a draft had been open at midnight (SF-38). It is tried again on the
+      // next tick, so the new day opens as soon as the draft is saved or discarded.
+      if (dirtyRef.current > 0) return;
+      dayRef.current = now;
+      selectAttendanceDate(now, { quiet: true });
+      showToast(`New day - fresh roll call for ${toDisplayDate(new Date())}.`, 'info');
     };
     const timer = window.setInterval(check, 60_000);
     document.addEventListener('visibilitychange', check);
@@ -1496,6 +1528,19 @@ export function useShikshaStore() {
       window.removeEventListener('focus', check);
     };
   }, [attendanceDate, selectAttendanceDate, showToast]);
+
+  // Closing the tab, reloading or following a link with attendance taps not yet saved: the
+  // browser asks first (SF-44). Inside the app the same draft is guarded by guardLeave below.
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent): void => {
+      if (dirtyRef.current === 0) return;
+      e.preventDefault();
+      // Older browsers need a value; they all show their own wording.
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, []);
 
   const syncMdmFromAttendance = useCallback((meals?: unknown) => {
     if (!may('class', workbookRef.current.classLabel)) return;
@@ -1660,7 +1705,7 @@ export function useShikshaStore() {
   const saveAttendanceDraft = (meals: number | null): boolean => {
     if (!may('class', workbookRef.current.classLabel)) return false;
     if (!draft) return false;
-    const plan = draftPlan(workbook, draft, atDate(attendanceDate), meals);
+    const plan = draftPlan(workbook, draft, atDate(attendanceDate), meals, new Date());
     setAttDraft(null);
     if (!plan) {
       showToast('Nothing to save - the register already matches.', 'info');
@@ -1674,7 +1719,7 @@ export function useShikshaStore() {
   /** Records the mid-day meal count for the day on screen. 0 is saved as a real value. */
   const saveMeals = (meals: number): boolean => {
     if (!may('class', workbookRef.current.classLabel)) return false;
-    const plan = mealsPlan(workbook, meals, atDate(attendanceDate), settings.smsLang);
+    const plan = mealsPlan(workbook, meals, atDate(attendanceDate), settings.smsLang, new Date());
     if (plan.mutations.length === 0) {
       showToast(`Meals served is already ${meals} for this day.`, 'info');
       return false;
@@ -1900,29 +1945,35 @@ export function useShikshaStore() {
     },
     [showToast],
   );
-  const markSmsSent = useCallback(
-    (id: string) => {
-      const m = smsQueue.find((x) => x.id === id);
-      if (m && m.status !== 'Sent') {
-        logEvent('sms_sent', `Sent SMS to the parent of ${m.studentName}`, {
-          classLabel: workbook.classLabel,
-          details: [{ text: `${m.phone}: ${m.text}`, student: m.studentName }],
-        });
-      }
-      setSmsQueue((q) => q.map((x) => (x.id === id ? { ...x, status: 'Sent' } : x)));
+  // A tap on "Open in SMS app" is only "Opened": the app cannot see whether an SMS app came up or the
+  // teacher pressed send. It becomes "Sent" when the teacher answers "Yes, sent" (SF-40).
+  // In all three, no id = every message in the starting state (the "open all" link and its one question).
+  const markSmsOpened = useCallback(
+    (id?: string) => {
+      const hit = smsQueue.filter((m) => m.status === 'Queued' && (id === undefined || m.id === id));
+      if (hit.length === 0) return;
+      setSmsQueue((q) => smsOpened(q, id));
+      logEvent('sms_opened', hit.length === 1 ? `Opened the SMS app for the parent of ${hit[0].studentName} (not confirmed sent)` : `Opened the SMS app for ${hit.length} parents (not confirmed sent)`, {
+        classLabel: workbook.classLabel,
+        details: hit.map((m) => ({ text: `${m.phone}: ${m.text}`, student: m.studentName })),
+      });
     },
     [smsQueue, workbook.classLabel],
   );
-  const markAllSmsSent = useCallback(() => {
-    const queuedCount = smsQueue.filter((m) => m.status === 'Queued').length;
-    if (queuedCount === 0) return;
-    setSmsQueue((q) => q.map((m) => (m.status === 'Queued' ? { ...m, status: 'Sent' } : m)));
-    showToast(`Marked all ${queuedCount} queued message${queuedCount === 1 ? '' : 's'} as Sent.`, 'ok');
-    logEvent('sms_sent', `Sent ${queuedCount} queued SMS`, {
-      classLabel: workbook.classLabel,
-      details: smsQueue.filter((m) => m.status === 'Queued').map((m) => ({ text: `Parent of ${m.studentName} (${m.phone})`, student: m.studentName })),
-    });
-  }, [smsQueue, showToast]);
+  const markSmsSent = useCallback(
+    (id?: string) => {
+      const hit = smsQueue.filter((m) => (id === undefined ? m.status === 'Opened' : m.id === id && m.status !== 'Sent'));
+      if (hit.length === 0) return;
+      setSmsQueue((q) => smsSent(q, id));
+      if (id === undefined) showToast(`Marked ${hit.length} message${hit.length === 1 ? '' : 's'} as sent.`, 'ok');
+      logEvent('sms_sent', hit.length === 1 ? `Teacher confirmed the SMS to the parent of ${hit[0].studentName} was sent` : `Teacher confirmed ${hit.length} SMS were sent`, {
+        classLabel: workbook.classLabel,
+        details: hit.map((m) => ({ text: `${m.phone}: ${m.text}`, student: m.studentName })),
+      });
+    },
+    [smsQueue, workbook.classLabel, showToast],
+  );
+  const markSmsNotSent = useCallback((id?: string) => setSmsQueue((q) => smsNotSent(q, id)), []);
   const deleteSms = useCallback(
     (id: string) => {
       const m = smsQueue.find((x) => x.id === id);
@@ -1995,8 +2046,9 @@ export function useShikshaStore() {
     exportXlsx,
     exportCsv,
     addManualSms,
+    markSmsOpened,
     markSmsSent,
-    markAllSmsSent,
+    markSmsNotSent,
     deleteSms,
     createClass,
     switchClass: (label: string) => guardLeave(`switch to Class ${label}`, () => switchClass(label)),

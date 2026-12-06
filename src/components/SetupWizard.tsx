@@ -73,7 +73,8 @@ export function SetupWizard({ store, onOpenManage }: Props) {
               key={label}
               type="button"
               onClick={() => store.createClass(label)}
-              className="rounded-lg border-2 border-slate-200 bg-slate-50 px-4 py-2 text-sm font-bold text-slate-700 hover:border-ink hover:bg-ink-soft transition-colors"
+              aria-label={`Create Class ${label}`}
+              className="min-h-11 min-w-11 rounded-lg border-2 border-slate-300 bg-slate-50 px-4 py-2 text-sm font-bold text-slate-700 hover:border-ink hover:bg-ink-soft transition-colors"
             >
               {label}
             </button>

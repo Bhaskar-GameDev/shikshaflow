@@ -36,7 +36,7 @@ export function SyncBadge() {
     title = blocked ? Object.entries(s.blocked).map(([l, m]) => `Class ${l}: ${m}`).join('\n') : s.error ?? '';
   }
   return (
-    <button type="button" onClick={() => void flush()} title={title} className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-xs font-bold ${tone}`} role="status" aria-label={`${text}. ${title}`}>
+    <button type="button" onClick={() => void flush()} title={title} className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-bold ${tone}`} role="status" aria-label={`${text}. ${title}`}>
       {icon}
       <span className="hidden sm:inline">{text}</span>
     </button>

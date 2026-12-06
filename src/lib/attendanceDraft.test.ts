@@ -136,4 +136,19 @@ describe('meals: zero is a value, "not entered" is not', () => {
     expect(mealsRecorded(wb, TODAY)).toBe(5);
     expect(mealsRecorded(wb, YESTERDAY)).toBe(3);
   });
+
+  it('a day filled in later is stamped with when it was really entered, not the register date (SF-38)', () => {
+    const wb = register('6A', ['', '', '', '', '']);
+    const enteredAt = new Date(2026, 11, 2, 16, 40);
+    const forYesterday = atDate(YESTERDAY, NOW);
+    // The meal row itself is still for the register date.
+    const meals = applyPlan(wb, mealsPlan(wb, 3, forYesterday, 'auto', enteredAt), 'c1', NOW).workbook;
+    const mdm = meals.sheets.find((sh) => sh.name === 'MDM_Log')!;
+    expect(mdm.rows[mdm.rows.length - 1]).toMatchObject({ Date: YESTERDAY, MDM_Count: 3 });
+
+    let draft = emptyDraft('6A', YESTERDAY);
+    draft = setDraftMark(wb, draft, 0, 'Absent');
+    const saved = applyPlan(wb, draftPlan(wb, draft, forYesterday, null, enteredAt)!, 'c2', NOW).workbook;
+    expect(saved.sheets[0].rows[0].Last_Updated).toBe('2026-12-02 16:40');
+  });
 });
