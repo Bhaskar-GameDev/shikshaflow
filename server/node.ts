@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { Handler } from './app';
+import type { Handler } from './app.js';
 
 /** Runs the web-standard handler inside a Node/Connect server (Vite dev and preview). */
 export function nodeMiddleware(handler: Handler) {

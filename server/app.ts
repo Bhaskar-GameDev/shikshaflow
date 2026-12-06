@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { LOCK_MS, MAX_FAILED, checkServerPin, hashServerPin, isValidServerPin, issueToken, mayOpenClass, newStaffId, readToken, toPublic } from './auth';
-import { clampAudit, verifyChain } from './chain';
-import type { AttendanceHistory, AuditInput, Role, StaffRow, Store } from './types';
+import { LOCK_MS, MAX_FAILED, checkServerPin, hashServerPin, isValidServerPin, issueToken, mayOpenClass, newStaffId, readToken, toPublic } from './auth.js';
+import { clampAudit, verifyChain } from './chain.js';
+import type { AttendanceHistory, AuditInput, Role, StaffRow, Store } from './types.js';
 
 /**
  * The school server's HTTP API, written against the web-standard Request/Response so the same code

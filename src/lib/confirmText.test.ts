@@ -41,16 +41,14 @@ describe('"Load demo classes" asks before replacing classes (SF-28)', () => {
   it('no question on an empty phone', () => {
     expect(demoLoadWarning([], ['6A', '3B'])).toBeNull();
   });
-  it('says which classes are overwritten and which disappear', () => {
+  it('says which classes are overwritten and which stay', () => {
     const text = demoLoadWarning(['6A', '3B', '4C', '5D'], ['6A', '3B'])!;
     expect(text).toContain('Class 6A and 3B will be replaced with made-up sample students');
-    expect(text).toContain('Class 4C and 5D will disappear from the class list.');
+    expect(text).toContain('Class 4C and 5D stay as they are.');
     expect(text).toContain('Download as Excel');
   });
-  it('classes with other names are still warned about', () => {
-    const text = demoLoadWarning(['7B'], ['6A', '3B'])!;
-    expect(text).not.toContain('will be replaced');
-    expect(text).toContain('Class 7B will disappear from the class list.');
+  it('no question when no class has a demo class\'s name: the demo is added next to them', () => {
+    expect(demoLoadWarning(['7B'], ['6A', '3B'])).toBeNull();
   });
   it('uses the real demo class names by default', () => {
     expect(demoLoadWarning(['6A'])).toContain('Class 6A will be replaced');

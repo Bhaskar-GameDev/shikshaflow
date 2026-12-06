@@ -165,15 +165,21 @@ function loadClassForDay(label: string, date: string): Workbook | null {
 }
 
 /** Writes the ready-made demo classes (6A, 3B) to storage and makes 6A active. */
-function seedDemoClasses(): ClassMeta[] {
+/**
+ * Writes the demo classes. Classes with other names (`keep`) stay in the class list untouched;
+ * a class that has a demo class's name is replaced by the demo one.
+ */
+function seedDemoClasses(keep: ClassMeta[] = []): ClassMeta[] {
   const now = new Date();
-  const metas = DEMO_CLASSES.map(({ label, names }) => {
+  const demoLabels = new Set(DEMO_CLASSES.map((c) => c.label));
+  const demo = DEMO_CLASSES.map(({ label, names }) => {
     const wb = buildDemoWorkbook(label, names, now);
     saveClassWorkbook(label, wb, { force: true });
     saveAttendanceHistory(label, buildDemoHistory(label, names, now));
     saveReadingChecks(label, buildDemoReading(label, now));
     return { label, fileName: wb.fileName, createdAt: now.toISOString() };
   });
+  const metas = [...demo, ...keep.filter((c) => !demoLabels.has(c.label))];
   saveClassList(metas);
   saveActiveClassLabel(metas[0].label);
   return metas;
@@ -1161,7 +1167,8 @@ export function useShikshaStore() {
       showToast('Demo data cannot be loaded on a school server. Use a demo deployment instead.', 'warn');
       return;
     }
-    const metas = seedDemoClasses();
+    // The school's other classes stay; only a class with a demo class's name is replaced (the menu asks first).
+    const metas = seedDemoClasses(loadClassList());
     const first = metas[0].label;
     setClassList(metas);
     setActiveClassLabel(first);
@@ -1169,8 +1176,9 @@ export function useShikshaStore() {
     setAttendanceDate(toISODate(new Date()));
     setAttendanceHistory(loadAttendanceHistory(first));
     setReading({ label: first, checks: loadReadingChecks(first) });
-    showToast(`Demo classes loaded: ${metas.map((m) => m.label).join(', ')}.`, 'ok');
-    logEvent('demo_loaded', `Loaded demo classes ${metas.map((m) => m.label).join(', ')}`);
+    const demoNames = DEMO_CLASSES.map((c) => c.label).join(', ');
+    showToast(`Demo classes loaded: ${demoNames}.`, 'ok');
+    logEvent('demo_loaded', `Loaded demo classes ${demoNames}`);
   }, [replaceWorkbook, showToast]);
 
   const resetDemo = useCallback(() => {
