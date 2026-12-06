@@ -1,4 +1,5 @@
 import type { CellValue, Lang } from '../types';
+import type { SpokenDay } from './normalize';
 
 /** A spoken mark: a number, or "AB" when the student missed the test. */
 export type MarkValue = number | 'AB';
@@ -7,6 +8,8 @@ export interface MarkEntry {
   /** Name exactly as spoken - resolution against the roster happens in the planner. */
   name: string;
   value: MarkValue;
+  /** "15 out of 25": the maximum the teacher said, checked against the column's maximum. */
+  outOf?: number | null;
 }
 
 export interface MarksIntent {
@@ -126,6 +129,8 @@ export interface ParsedIntent {
   reviseValue?: number | null;
   /** A read-only question instead of a change. */
   query?: RegisterQuery | null;
+  /** A day other than the register date said in the command ("kal", "yesterday"); the planner asks. */
+  day?: SpokenDay | null;
   unparsed: string[];
 }
 
@@ -211,7 +216,9 @@ export type PlanFix =
   | { type: 'setDiaryPresent'; value: number }
   | { type: 'setMark'; entryIndex: number; value: MarkValue }
   | { type: 'dropMark'; entryIndex: number }
-  | { type: 'resolveName'; key: string; choice: string };
+  | { type: 'resolveName'; key: string; choice: string }
+  /** The teacher has read a warning that needs a deliberate yes ("Yes, remove Ravi Kumar") and agrees. */
+  | { type: 'acknowledge'; id: string };
 
 export interface PlanWarning {
   id: string;
@@ -256,6 +263,8 @@ export interface StagedState {
   scope?: { classLabel: string; date: string };
   /** An open question other than a name choice; the preview stays as it is until answered. */
   question?: PendingQuestion | null;
+  /** Ids of warnings the teacher explicitly accepted ("Yes, save anyway"). */
+  acknowledged?: string[];
 }
 
 export interface Plan {

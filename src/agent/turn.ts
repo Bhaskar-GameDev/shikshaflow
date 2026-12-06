@@ -1,3 +1,4 @@
+import type { SignalLevel } from '../voice/signal';
 import { toISODate, uid } from '../lib/dates';
 import { atDate } from '../lib/dayAttendance';
 import type { AttendanceHistory, SmsLangSetting, Workbook } from '../types';
@@ -35,7 +36,7 @@ export interface TurnInput {
   history: AttendanceHistory;
   /** The edit waiting for Confirm, if any. */
   staged: StagedState | null;
-  noiseDb: number;
+  signal: SignalLevel | null;
   confidence: number | null;
   groqKey: string;
   groqModel: string;
@@ -83,7 +84,7 @@ export function pendingInScope(staged: StagedState | null, classLabel: string, d
 export function answerOpenQuestion(staged: StagedState, plan: Plan, reply: string): StagedState | null {
   if (staged.question?.kind === 'value' && staged.question.value !== undefined) {
     const id = answerValueQuestion(reply, staged.question);
-    if (id) return { ...staged, intent: applyRevision(staged.intent, id, staged.question.value), question: null };
+    if (id) return { ...staged, intent: applyRevision(staged.intent, id, staged.question.value), question: null, acknowledged: [] };
   }
   const fix = resolveSpokenReply(reply, plan);
   return fix ? { ...applyFix(staged, fix), question: staged.question?.kind === 'model' ? null : staged.question } : null;
@@ -124,7 +125,7 @@ export async function runTurn(input: TurnInput): Promise<TurnOutcome> {
   const result = await runPipeline({
     transcript,
     workbook: input.workbook,
-    noiseDb: input.noiseDb,
+    signal: input.signal,
     confidence: input.confidence,
     groqKey: input.groqKey,
     groqModel: input.groqModel,
@@ -168,6 +169,8 @@ export async function runTurn(input: TurnInput): Promise<TurnOutcome> {
     transcript: `${pending!.transcript} → ${transcript}`,
     intent: next,
     question: null,
+    // The command changed, so any "yes" given to its warnings must be given again.
+    acknowledged: [],
   });
 
   if (turn === 'answer') {

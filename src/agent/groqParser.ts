@@ -1,3 +1,4 @@
+import { aiRoute } from '../lib/schoolServer';
 import type { Lang } from '../types';
 import { detectLanguage } from './localParser';
 import type { WorkbookSchema } from './schema';
@@ -432,13 +433,11 @@ export async function parseWithGroq(args: GroqArgs): Promise<ParsedIntent> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(ENDPOINT, {
+    const route = aiRoute('groq-chat', args.apiKey, { url: ENDPOINT, headers: { Authorization: `Bearer ${args.apiKey}` } });
+    const res = await fetch(route.url, {
       method: 'POST',
       signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${args.apiKey}`,
-      },
+      headers: { 'Content-Type': 'application/json', ...route.headers },
       body: JSON.stringify({
         model: args.model,
         temperature: 0,

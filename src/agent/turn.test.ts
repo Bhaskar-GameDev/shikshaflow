@@ -38,7 +38,7 @@ class Session {
       date: this.date,
       history: this.history,
       staged: this.staged,
-      noiseDb: 35,
+      signal: null,
       confidence: null,
       groqKey: this.keys.groqKey ?? '',
       groqModel: 'test-model',
@@ -467,7 +467,7 @@ describe('existing behaviour is unchanged', () => {
     const segments = splitByClass('6A mein Ravi Kumar absent, 3B mein Aarav absent', ['6A', '3B']);
     expect(segments.map((x) => x.label)).toEqual(['6A', '3B']);
     const wb3B = buildDemoWorkbook('3B', DEMO_CLASSES[1].names, NOW);
-    const r = await runPipeline({ transcript: segments[1].text, workbook: wb3B, noiseDb: 35, confidence: null, groqKey: '', groqModel: 'm', online: true });
+    const r = await runPipeline({ transcript: segments[1].text, workbook: wb3B, signal: null, confidence: null, groqKey: '', groqModel: 'm', online: true });
     expect(r.kind === 'staged' && r.intent.absentees).toEqual(['aarav']);
   });
 });

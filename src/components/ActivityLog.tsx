@@ -1,5 +1,7 @@
+import { csvSafe } from '../lib/csv';
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, Download, History, Search, X } from 'lucide-react';
+import { ChevronDown, Download, History, Search, ShieldCheck, X } from 'lucide-react';
+import { api, serverMode } from '../lib/schoolServer';
 import { ACTION_GROUP, ACTION_LABEL, useAuditLog, type AuditEvent } from '../lib/audit';
 
 type Group = 'all' | 'absent' | 'attendance' | 'records' | 'messages' | 'reading' | 'access' | 'admin';
@@ -89,7 +91,8 @@ export function ActivityLog({
     e.details.filter((d) => (group === 'absent' ? isAbsentLine(d.text, d.attendance) : true) && (q ? d.text.toLowerCase().includes(q) : group === 'absent'));
 
   const exportCsv = (): void => {
-    const esc = (v: string): string => `"${v.replace(/"/g, '""')}"`;
+    // csvSafe: a summary or name starting with = + - @ must not run as a formula in Excel (SF-31).
+    const esc = (v: string): string => `"${String(csvSafe(v)).replace(/"/g, '""')}"`;
     const rows = [['Date', 'Time', 'Who', 'Role', 'Class', 'Action', 'Summary', 'Detail']];
     for (const e of shown) {
       const lines = e.details.length > 0 ? e.details.map((d) => d.text) : [''];
@@ -134,6 +137,7 @@ export function ActivityLog({
         </header>
 
         <div className="shrink-0 space-y-2 border-b border-slate-200 p-3">
+          {isHeadteacher && serverMode() && <ServerLogCheck />}
           <label className="relative block">
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden />
             <input
@@ -230,6 +234,35 @@ export function ActivityLog({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * School server mode: the server keeps its own copy of the log, hash-chained so that editing or
+ * deleting any stored entry is detectable. The headteacher can check it from here.
+ */
+function ServerLogCheck() {
+  const [result, setResult] = useState<string | null>(null);
+  const [bad, setBad] = useState(false);
+  const check = async (): Promise<void> => {
+    setResult('Checking…');
+    try {
+      const r = await api<{ ok: boolean; count: number; brokenAt?: number; reason?: string }>('audit/verify');
+      setBad(!r.ok);
+      setResult(r.ok ? `School server log intact: ${r.count} entries, none changed or removed.` : `School server log was changed at entry ${r.brokenAt}: ${r.reason}.`);
+    } catch (e) {
+      setBad(true);
+      setResult(e instanceof Error ? e.message : 'Could not reach the school server.');
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs">
+      <button type="button" onClick={() => void check()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border-2 border-slate-300 px-2.5 font-semibold text-slate-700 hover:bg-slate-50">
+        <ShieldCheck size={14} aria-hidden />
+        Check school server log
+      </button>
+      {result && <span className={bad ? 'font-semibold text-danger' : 'text-confirm-dark'} role="status">{result}</span>}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { aiRoute } from '../lib/schoolServer';
 import { detectLanguage } from './localParser';
 import { buildSystemPrompt, coerceIntent, IntentSchemaError, userMessage, type ParserTurnContext } from './groqParser';
 import type { WorkbookSchema } from './schema';
@@ -80,10 +81,11 @@ async function callGemini(args: GeminiArgs, model: string): Promise<ParsedIntent
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), GEMINI.timeoutMs);
   try {
-    const res = await fetch(GEMINI.url(model), {
+    const route = aiRoute('gemini', args.apiKey, { url: GEMINI.url(model), headers: { [GEMINI.keyHeader]: args.apiKey } }, model);
+    const res = await fetch(route.url, {
       method: 'POST',
       signal: controller.signal,
-      headers: { 'Content-Type': 'application/json', [GEMINI.keyHeader]: args.apiKey },
+      headers: { 'Content-Type': 'application/json', ...route.headers },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: buildSystemPrompt(args.schema, args.classLabel, args.context) }] },
         contents: [{ role: 'user', parts: [{ text: userMessage(args.transcript) }] }],

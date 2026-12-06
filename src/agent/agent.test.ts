@@ -306,8 +306,18 @@ describe('guardrails', () => {
     expect(fixed.mutations.find((m) => m.column === 'Total_Present')?.newValue).toBe(11);
   });
   it('MDM count above present count is flagged', () => {
+    const plan = buildPlan(stageFor('Divya absent, MDM 12', wb), wb, OPTS);
+    const w = plan.warnings.find((x) => x.id === 'mdm');
+    expect(w?.fixes[0].label).toBe('Auto-fix: set MDM to 11');
+    expect(w?.blocking).toBe(false);
+  });
+  it('MDM count above the whole roll needs a deliberate yes', () => {
     const plan = buildPlan(stageFor('sab present, MDM 14', wb), wb, OPTS);
-    expect(plan.warnings.find((x) => x.id === 'mdm')?.fixes[0].label).toBe('Auto-fix: set MDM to 12');
+    const w = plan.warnings.find((x) => x.id === 'mdm-roster');
+    expect(w?.blocking).toBe(true);
+    expect(w?.fixes.map((f) => f.label)).toEqual(['Use 12 (present today)', 'Yes, 14 is right']);
+    const accepted = buildPlan({ ...stageFor('sab present, MDM 14', wb), acknowledged: ['mdm-roster'] }, wb, OPTS);
+    expect(accepted.blockers).toBe(0);
   });
   it('unknown names are reported, never silently dropped', () => {
     const plan = buildPlan(stageFor('Zubeida absent', wb), wb, OPTS);
@@ -327,10 +337,16 @@ describe('guardrails', () => {
     expect(plan.smsDrafts.map((d) => d.studentName)).toEqual(['Kiran Rao', 'Divya Sri']);
   });
   it('rejects noisy and garbled audio', () => {
-    expect(assessSignal('Ravi Kumar absent', 85, null).reason).toBe('ambient');
-    expect(assessSignal(chip('noisy-classroom'), 40, null).reason).toBe('garbled');
-    expect(assessSignal('Ravi Kumar absent', 40, 0.3).reason).toBe('low-confidence');
-    expect(assessSignal('Ravi Kumar absent', 40, 0.9).ok).toBe(true);
+    const noisy = { floorDb: -30, speechDb: -25, snrDb: 5 };
+    const clear = { floorDb: -55, speechDb: -20, snrDb: 35 };
+    expect(assessSignal('Ravi Kumar absent', noisy, null).reason).toBe('ambient');
+    expect(assessSignal(chip('noisy-classroom'), clear, null).reason).toBe('garbled');
+    expect(assessSignal('Ravi Kumar absent', clear, 0.3).reason).toBe('low-confidence');
+    expect(assessSignal('Ravi Kumar absent', clear, 0.9).ok).toBe(true);
+    // Typed text has no audio level and is never rejected as noise (SF-24).
+    expect(assessSignal('Ravi Kumar absent', null, null).ok).toBe(true);
+    // Pauses written as "..." are not garble.
+    expect(assessSignal('Ravi absent... Sita absent...', clear, null).ok).toBe(true);
   });
   it('recognises spoken control words', () => {
     expect(detectCommand('Confirm')).toBe('confirm');
@@ -445,6 +461,9 @@ describe('Voice Student Management', () => {
     expect(plan.studentRemovals![0].name).toBe('Arjun Reddy');
     expect(plan.headline).toContain('Remove 1 student (Arjun Reddy)');
     expect(plan.spokenSummary).toContain('Ready to remove Arjun Reddy');
+    // A bare "ok" cannot remove a child: the removal waits for its own yes.
+    expect(plan.blockers).toBe(1);
+    expect(buildPlan({ ...staged, acknowledged: plan.warnings.filter((w) => w.id.startsWith('remove|')).map((w) => w.id) }, wb, OPTS).blockers).toBe(0);
 
     const initialAttRows = wb.sheets[0].rows.length;
     const initialMarksRows = wb.sheets[2].rows.length;

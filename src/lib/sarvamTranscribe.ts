@@ -1,3 +1,4 @@
+import { aiRoute } from './schoolServer';
 /**
  * Speech-to-text through Sarvam AI (Saaras), built for Indian languages and code-mixed speech.
  *
@@ -9,13 +10,11 @@
  */
 export const SARVAM = {
   /**
-   * Through the local dev/preview server's proxy (vite.config.ts) when running there, so the
-   * browser makes no cross-site call; direct to Sarvam in a static build (single HTML file).
+   * Every hosted form of the app (dev server, Docker/nginx, Vercel) forwards /sarvam-api to
+   * Sarvam, so the browser never makes a cross-site call. Only the single-file build opened
+   * from disk (file://) has no server and calls Sarvam directly.
    */
-  url:
-    typeof window !== 'undefined' && /^https?:$/.test(window.location.protocol) && (import.meta.env.DEV || /^(localhost|127\.|192\.168\.|10\.)/.test(window.location.hostname))
-      ? '/sarvam-api/speech-to-text'
-      : 'https://api.sarvam.ai/speech-to-text',
+  url: typeof window !== 'undefined' && /^https?:$/.test(window.location.protocol) ? '/sarvam-api/speech-to-text' : 'https://api.sarvam.ai/speech-to-text',
   keyHeader: 'api-subscription-key',
   model: ((import.meta.env as Record<string, string | undefined>).VITE_SARVAM_MODEL ?? '').trim() || 'saaras:v3',
   mode: 'translit',
@@ -46,10 +45,11 @@ export async function transcribeWithSarvam(args: { audio: Blob; apiKey: string; 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SARVAM.timeoutMs);
   try {
-    const res = await fetch(SARVAM.url, {
+    const route = aiRoute('sarvam-stt', args.apiKey, { url: SARVAM.url, headers: { [SARVAM.keyHeader]: args.apiKey } });
+    const res = await fetch(route.url, {
       method: 'POST',
       signal: controller.signal,
-      headers: { [SARVAM.keyHeader]: args.apiKey },
+      headers: route.headers,
       body: form,
     });
     if (!res.ok) {

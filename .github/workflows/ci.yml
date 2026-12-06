@@ -1,0 +1,47 @@
+# Type-check, test and build on every pull request and every push to main.
+# Make the "CI / check" job a required status check on main (GitHub → Settings → Branches)
+# so Vercel only ever deploys code that passed.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # A real Postgres, so the school-server tests also run against the production database code.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: sf
+          POSTGRES_PASSWORD: sf
+          POSTGRES_DB: sf_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U sf" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://sf:sf@localhost:5432/sf_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Unit, server and sync tests (memory + Postgres)
+        run: npm test
+      - name: Type-check and production build
+        run: npm run build
+      - name: Single-file (pen drive) build
+        run: npm run build:single

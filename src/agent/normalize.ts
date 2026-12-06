@@ -17,9 +17,29 @@ export const NUMBER_WORDS: Record<string, number> = {
   okati: 1, rendu: 2, moodu: 3, mudu: 3, naalugu: 4, nalugu: 4, aidu: 5, aaru: 6, edu: 7, yedu: 7,
   enimidi: 8, tommidi: 9, padi: 10, padakondu: 11, pannendu: 12, padamudu: 13, padnalugu: 14,
   padihenu: 15, padaharu: 16, padihedu: 17, paddenimidi: 18, pandommidi: 19, iravai: 20,
+  // Hindi 18-59 (class sizes and meal counts), with the common romanised spellings.
+  // 60 ("saath") is left out on purpose: it also means "with".
+  athara: 18, atthara: 18, unees: 19, ikkis: 21, ikkees: 21, bais: 22, baees: 22, teis: 23, tees: 30,
+  chaubis: 24, chaubees: 24, pachchis: 25, pachis: 25, pachees: 25, chhabbis: 26, chabbis: 26,
+  chhabbees: 26, sattais: 27, sattaees: 27, sattaais: 27, atthais: 28, athais: 28, atthaees: 28,
+  untis: 29, unatis: 29, untees: 29, unatees: 29, ikattis: 31, iktees: 31, ikattees: 31, battis: 32,
+  battees: 32, taintis: 33, taitees: 33, tetees: 33, chautis: 34, chauntees: 34, chautees: 34,
+  paintis: 35, paintees: 35, chhattis: 36, chattis: 36, chhattees: 36, saintis: 37, saintees: 37,
+  adtis: 38, adtees: 38, artees: 38, artis: 38, untalis: 39, untaalees: 39, untalees: 39, chalis: 40,
+  chalees: 40, chaalees: 40, iktalis: 41, iktalees: 41, bayalis: 42, bayalees: 42, taitalis: 43,
+  taitalees: 43, chavalis: 44, chauvalis: 44, chavalees: 44, paintalis: 45, paintalees: 45,
+  chhiyalis: 46, chhiyalees: 46, saintalis: 47, saintalees: 47, adtalis: 48, artalis: 48, adtalees: 48,
+  unchas: 49, unchaas: 49, pachas: 50, pachaas: 50, ikyavan: 51, ikyawan: 51, bavan: 52, baavan: 52,
+  tirpan: 53, tirepan: 53, chauvan: 54, chauwan: 54, pachpan: 55, chhappan: 56, chappan: 56,
+  sattavan: 57, sattawan: 57, atthavan: 58, athavan: 58, unsath: 59, unsaath: 59,
+  // Telugu tens; units after them add up ("muppai enimidi" = 38).
+  muppai: 30, nalabhai: 40, nalabai: 40, yabhai: 50, yabai: 50, aravai: 60,
 };
 
-const TENS = new Set(['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']);
+const TENS = new Set([
+  'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety',
+  'iravai', 'muppai', 'nalabhai', 'nalabai', 'yabhai', 'yabai', 'aravai',
+]);
 
 /** Hindi "do" (2) collides with English "do", so it only counts next to a counting word. */
 const DO_NEXT = new Set([
@@ -74,6 +94,11 @@ export function canonicalize(raw: string, nameTokens: ReadonlySet<string> = new 
     .replace(/[‘’`']/g, '')
     .replace(/[“”"]/g, ' ')
     // Negation that flips the meaning: "present, not absent" is present; "not absent" alone is present.
+    // These run before the absent synonyms below, where "nahi hai" / "ledu" on their own mean
+    // "is not here" ("Ravi aaj nahi hai") - but "absent nahi hai" / "absent ledu" mean "not absent".
+    .replace(/\babsent\s+(?:tha|thi|the|was)\b[^.;]*?\b(?:lekin|magar|par|but|kani|kaani)\b[^.;]*?\b(?:aa gaya|aa gayi|aa gaye|aaya|aayi|aaye|came|has come|vachadu|vachindi|vacharu)\b/g, 'present')
+    .replace(/\babsent\s+(?:nahi|nahin|nai|ledu|kaadu|kadu|kaledu)(?:\s+(?:hai|hain|tha|thi|the|hei))?\b(?!\s+(?:aaya|aayi|aaye|aa\b))/g, 'present')
+    .replace(/\bpresent\s+(?:nahi|nahin|nai|ledu|kaadu|kadu|kaledu)(?:\s+(?:hai|hain|tha|thi|the|hei))?\b(?!\s+(?:aaya|aayi|aaye|aa\b))/g, 'absent')
     .replace(/\b(present|here)\b[\s,;.-]*\bnot\s+absent\b/g, 'present')
     .replace(/\babsent\b[\s,;.-]*\bnot\s+present\b/g, 'absent')
     .replace(/\b(?:is|was|are|were)?\s*not\s+absent\b/g, ' present')
@@ -106,6 +131,24 @@ export function canonicalize(raw: string, nameTokens: ReadonlySet<string> = new 
     parts[i] = String(value);
   }
   return parts.join('');
+}
+
+/**
+ * A day other than the register date, said inside a command: "kal Ravi absent tha".
+ * Hindi "kal" is both yesterday and tomorrow, so it is reported as said and never resolved here.
+ */
+export type SpokenDay = 'yesterday' | 'day-before-yesterday' | 'tomorrow' | 'kal';
+
+const SPOKEN_DAYS: [RegExp, SpokenDay][] = [
+  [/\b(?:day before yesterday|parso|parson|monna)\b/i, 'day-before-yesterday'],
+  [/\b(?:yesterday|ninna)\b/i, 'yesterday'],
+  [/\b(?:tomorrow|repu)\b/i, 'tomorrow'],
+  [/\bkal\b/i, 'kal'],
+];
+
+export function detectSpokenDay(transcript: string): SpokenDay | null {
+  for (const [re, day] of SPOKEN_DAYS) if (re.test(transcript)) return day;
+  return null;
 }
 
 export type Token =

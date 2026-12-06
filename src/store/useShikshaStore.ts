@@ -10,6 +10,7 @@ import {
   splitByClass,
   detectLanguage,
   inspectWorkbook,
+  coreColumns,
   resolveSpokenReply,
   runPipeline,
   type Plan,
@@ -27,7 +28,7 @@ import type { ReadingCheck } from '../lib/reading';
 import { estimateSavedSeconds } from '../lib/timeSaved';
 import { describePlanForAudit, logEvent, type AuditDetail } from '../lib/audit';
 import { normalizeDateCell, toDisplayDate, toISODate, toTimestamp, uid } from '../lib/dates';
-import { atDate, hydrateDay, recordDay, repairCarriedOverDays } from '../lib/dayAttendance';
+import { atDate, hydrateDay, recordDay, snapshotDay } from '../lib/dayAttendance';
 import {
   draftChangeCount,
   draftInScope,
@@ -40,7 +41,8 @@ import {
 } from '../lib/attendanceDraft';
 import { phrase, spokenPlan, type Spoken } from '../lib/phrases';
 import { speak, stopSpeaking } from '../lib/speech';
-import { exportSheetCsv, exportSmsCsv, exportWorkbookXlsx, parseWorkbookFile } from '../lib/xlsxIO';
+import type { ParsedUpload } from '../lib/xlsxIO';
+import { loadXlsx, xlsxIfLoaded } from '../lib/xlsxLoader';
 import {
   DEFAULT_GROQ_MODEL,
   DEFAULT_SETTINGS,
@@ -62,7 +64,6 @@ import {
   loadSmsQueue,
   loadSyncLog,
   loadUndoStack,
-  loadWorkbook,
   save,
   type ClassMeta,
   loadClassList,
@@ -70,6 +71,9 @@ import {
   loadActiveClassLabel,
   saveActiveClassLabel,
   loadClassWorkbook,
+  classWorkbookKey,
+  attHistoryKey,
+  classChangedElsewhere,
   saveClassWorkbook,
   deleteClassWorkbook,
   loadAttendanceHistory,
@@ -77,13 +81,18 @@ import {
   loadReadingChecks,
   saveReadingChecks,
 } from './storage';
+import { isFirstLaunch } from './migrations';
+import type { SignalLevel } from '../voice/signal';
+import { serverInfo, serverMode } from '../lib/schoolServer';
+import { classDeleted, classRenamed, onPushed, onRemoteChange, onSyncNotice, useServerSync } from '../lib/serverSync';
+import { ensureStudentIds, renameInHistory, renameInReadingChecks, renameInWorkbook, type Rename } from '../lib/students';
+import { onWriteFailure, onWriteSuccess, type WriteFailure } from '../lib/persist';
 
 export interface Banner {
   tone: 'amber' | 'info';
   title: string;
   text: string;
   /** Offers a one-tap "turn off noise simulation" when the rejection came from the demo switch. */
-  offerNoiseOff?: boolean;
 }
 
 export interface Toast {
@@ -99,7 +108,8 @@ export interface Highlight {
 }
 
 export interface RunOptions {
-  noiseDb: number;
+  /** From the recording; null for typed text and the browser recogniser. */
+  signal: SignalLevel | null;
   confidence?: number | null;
 }
 
@@ -149,28 +159,7 @@ function recordDayFor(label: string, wb: Workbook, date: string): void {
 function loadClassForDay(label: string, date: string): Workbook | null {
   const wb = loadClassWorkbook(label);
   if (!wb) return null;
-  return hydrateDay(wb, repairOnce(label, wb), date);
-}
-
-/** Runs the carried-over-days repair once per class (data saved before day-wise attendance). */
-function repairOnce(label: string, wb: Workbook): AttendanceHistory {
-  const history = loadAttendanceHistory(label);
-  const flag = `shikshaflow.dayRepair.${label}.v1`;
-  try {
-    if (window.localStorage.getItem(flag)) return history;
-    const { history: fixed, removed } = repairCarriedOverDays(history, wb);
-    if (removed.length > 0) {
-      saveAttendanceHistory(label, fixed);
-      logEvent('settings', `Removed ${removed.length} copied attendance day(s) from before day-wise attendance`, {
-        classLabel: label,
-        details: removed.map((d) => ({ text: `${d}: was a copy of the previous day; nobody marked attendance that day` })),
-      });
-    }
-    window.localStorage.setItem(flag, '1');
-    return fixed;
-  } catch {
-    return history;
-  }
+  return hydrateDay(wb, loadAttendanceHistory(label), date);
 }
 
 /** Writes the ready-made demo classes (6A, 3B) to storage and makes 6A active. */
@@ -178,7 +167,7 @@ function seedDemoClasses(): ClassMeta[] {
   const now = new Date();
   const metas = DEMO_CLASSES.map(({ label, names }) => {
     const wb = buildDemoWorkbook(label, names, now);
-    saveClassWorkbook(label, wb);
+    saveClassWorkbook(label, wb, { force: true });
     saveAttendanceHistory(label, buildDemoHistory(label, names, now));
     saveReadingChecks(label, buildDemoReading(label, now));
     return { label, fileName: wb.fileName, createdAt: now.toISOString() };
@@ -189,6 +178,14 @@ function seedDemoClasses(): ClassMeta[] {
 }
 const SYNC_LOG_LIMIT = 60;
 
+/** Who is logged in, as the store sees it. Every data-changing action checks this. */
+export interface StoreSession {
+  name: string;
+  role: 'teacher' | 'headteacher';
+  /** Classes a teacher may change (ignored for headteachers, who may change any). */
+  classes: string[];
+}
+
 /**
  * All application state and every action that can change it. The workbook is
  * only ever replaced by `confirmStaged` (an explicit Confirm), `undoLast`, an
@@ -197,21 +194,14 @@ const SYNC_LOG_LIMIT = 60;
 export function useShikshaStore() {
   // ── Multi-class bootstrap ──
   // On first load, migrate the legacy single-workbook into the class list
+  // Storage was brought up to date by runMigrations() (main.tsx) before this runs.
   const [classList, setClassList] = useState<ClassMeta[]>(() => {
     const list = loadClassList();
     if (list.length > 0) return list;
-    // Migration: if there's a saved workbook from before multi-class, seed the list from it
-    const legacy = loadWorkbook();
     // First launch on this device: open straight into a ready demo class instead of an empty wizard.
-    if (!legacy || legacy.sheets.every((sh) => sh.rows.length === 0)) return seedDemoClasses();
-    if (legacy && !legacy.isDemo && legacy.classLabel) {
-      const meta: ClassMeta = { label: legacy.classLabel, fileName: legacy.fileName, createdAt: new Date().toISOString() };
-      saveClassWorkbook(legacy.classLabel, legacy);
-      saveClassList([meta]);
-      saveActiveClassLabel(legacy.classLabel);
-      return [meta];
-    }
-    return [];
+    // After "Clear register" the device is not new, so it stays empty until someone loads data.
+    // Against a real school server the classes come from the server, never from demo data.
+    return isFirstLaunch() && (!serverMode() || serverInfo()?.demo) ? seedDemoClasses() : [];
   });
 
   const [activeClassLabel, setActiveClassLabel] = useState<string>(() => {
@@ -225,11 +215,11 @@ export function useShikshaStore() {
       const cw = loadClassForDay(activeClassLabel, toISODate(new Date()));
       if (cw) return cw;
     }
-    // Fallback: legacy single workbook key
-    const saved = loadWorkbook();
-    if (saved && saved.isDemo) return createDefaultWorkbook('');
-    return saved ?? createDefaultWorkbook('');
+    return createDefaultWorkbook('');
   });
+  /** Latest workbook, for permission checks inside callbacks that close over an older render. */
+  const workbookRef = useRef(workbook);
+  workbookRef.current = workbook;
   const [smsQueue, setSmsQueue] = useState<SmsItem[]>(loadSmsQueue);
   const [undoStack, setUndoStack] = useState<UndoRecord[]>(loadUndoStack);
   const [syncLog, setSyncLog] = useState<SyncRecord[]>(loadSyncLog);
@@ -259,12 +249,30 @@ export function useShikshaStore() {
   );
   const [browserOnline, setBrowserOnline] = useState<boolean>(() => navigator.onLine);
   const [syncing, setSyncing] = useState(false);
-  const [storageOk, setStorageOk] = useState(true);
+  /** The last write this browser refused (storage full or blocked); cleared when that key saves again. */
+  const [storageProblem, setStorageProblem] = useState<WriteFailure | null>(null);
+  const storageOk = storageProblem === null;
+  useEffect(() => {
+    const offFail = onWriteFailure((f) => setStorageProblem((p) => p ?? f));
+    const offOk = onWriteSuccess((key) => setStorageProblem((p) => (p && p.key === key ? null : p)));
+    return () => {
+      offFail();
+      offOk();
+    };
+  }, []);
   const [timeSaved, setTimeSaved] = useState<TimeSaved>(loadTimeSaved);
-  /** Role-based access: the classes the logged-in teacher may open (null = all, for headteachers). */
-  const [classScope, setClassScope] = useState<string[] | null>(null);
+  /**
+   * Who is using the phone. Every action that changes data checks it (see `may`), so a hidden
+   * button is never the only thing standing between a teacher and another class's register.
+   * The ref is what the checks read: it is updated synchronously in startSession, so no action can
+   * run with the previous user's permissions (the old stale-scope bug).
+   */
+  const sessionRef = useRef<StoreSession | null>(null);
+  const [session, setSession] = useState<StoreSession | null>(null);
+  /** The classes the logged-in teacher may open (null = all, for headteachers). */
+  const classScope = session && session.role === 'teacher' ? session.classes : null;
   /** Name of the logged-in staff member, stamped on every commit. */
-  const [actor, setActor] = useState('');
+  const actor = session?.name ?? '';
   const visibleClasses = useMemo(
     () => (classScope ? classList.filter((c) => classScope.includes(c.label)) : classList),
     [classList, classScope],
@@ -281,6 +289,7 @@ export function useShikshaStore() {
   useEffect(() => saveReadingChecks(reading.label, reading.checks), [reading]);
   const addReadingCheck = useCallback(
     (check: ReadingCheck) => {
+      if (!may('class', workbookRef.current.classLabel)) return;
       logEvent('reading_check', `Reading check: ${check.student} - ${check.wpm} wpm, ${Math.round(check.accuracy * 100)}%`, {
         classLabel: activeClassLabel,
         details: [{ text: `Level ${check.level} · passage ${check.passageId}`, student: check.student }],
@@ -296,7 +305,6 @@ export function useShikshaStore() {
   }, []);
 
   const online = settings.online && browserOnline;
-  const offlineBacklog = useRef(false);
 
   // ── Derived: the staged plan is always rebuilt from (intent + decisions, workbook) ──
   const plan: Plan | null = useMemo(
@@ -319,22 +327,126 @@ export function useShikshaStore() {
   const pendingSync = useMemo(() => syncLog.filter((r) => !r.synced).length, [syncLog]);
 
   // ── Persistence ──
+  /**
+   * "Saved on this phone" is only said after the write really happened (it used to be shown
+   * before, even on a full phone). Actions call announceSaved; the persistence effect below
+   * reports the result of the write.
+   */
+  const savedNoteRef = useRef<string | null>(null);
+  const [saveTick, setSaveTick] = useState(0);
+  const announceSaved = (what: string): void => {
+    savedNoteRef.current = what;
+    setSaveTick((n) => n + 1);
+  };
+  const attendanceDateRef = useRef(attendanceDate);
+  attendanceDateRef.current = attendanceDate;
+  /**
+   * Registers re-read from storage. Showing one must never write it back: that would ping-pong
+   * between tabs, and a copy read while another tab was half-way through saving (register written,
+   * history not yet) would overwrite that tab's attendance. A WeakSet, because two reloads can land
+   * before React renders either.
+   */
+  const reloadedRef = useRef<WeakSet<Workbook>>(new WeakSet());
+  /** The attendance column (class|date|marks) as of the last state this tab persisted or reloaded. */
+  const lastDayRef = useRef<string | null>(null);
+  const dayKey = (wb: Workbook, date: string): string => `${wb.classLabel}|${date}|${JSON.stringify(snapshotDay(wb))}`;
+
+  /**
+   * Re-reads the open class from storage. Used when another tab saved it (storage event) or when
+   * this tab's save was refused because the stored register is newer (conflict). A pending voice
+   * preview is rebuilt against the fresh register automatically (the plan is derived from it).
+   * Returns true when what is on screen changed.
+   */
+  const reloadOpenClass = (): boolean => {
+    const label = workbookRef.current.classLabel;
+    if (!label) return false;
+    const fresh = loadClassForDay(label, attendanceDateRef.current);
+    if (!fresh) return false;
+    setAttendanceHistory(loadAttendanceHistory(label));
+    const strip = (wb: Workbook): string => JSON.stringify({ ...wb, rev: 0 });
+    if (strip(fresh) === strip(workbookRef.current)) return false;
+    reloadedRef.current.add(fresh);
+    setWorkbook(fresh);
+    return true;
+  };
+
   useEffect(() => {
-    setStorageOk(save(KEYS.workbook, workbook));
-    // Also persist to per-class key
-    if (workbook.classLabel) saveClassWorkbook(workbook.classLabel, workbook);
+    if (reloadedRef.current.has(workbook)) {
+      lastDayRef.current = dayKey(workbook, attendanceDate);
+      return;
+    }
+    // Every student gets a permanent ID the first time their row is saved (voice add, manage
+    // screen, upload, new row...). The state is updated first; the next run saves it.
+    const withIds = ensureStudentIds(workbook);
+    if (withIds !== workbook) {
+      setWorkbook(withIds);
+      return;
+    }
+    // One copy per class (the old duplicate `workbook.v1` mirror is gone: it doubled storage use).
+    let ok = true;
+    if (workbook.classLabel) {
+      const result = saveClassWorkbook(workbook.classLabel, workbook);
+      if (result === 'conflict') {
+        // Another tab saved this class after this tab read it. Overwriting would silently undo
+        // that tab's work, so nothing is written: show the newer register and say so.
+        const label = workbook.classLabel;
+        savedNoteRef.current = null;
+        reloadOpenClass();
+        setUndoStack([]);
+        showToast(`NOT saved: Class ${label} was changed in another tab or window. This screen now shows the latest register - check it and make your change again.`, 'warn');
+        logEvent('tab_conflict', `A save to Class ${label} was refused: the register had been changed in another tab`, { classLabel: label });
+        return;
+      }
+      ok = result !== 'failed';
+    }
 
     // The register's status column is the view of `attendanceDate`; keep that day's history in step.
     // Read the stored history for THIS workbook's class so another class's days can never leak in.
-    if (workbook.classLabel) {
+    // Only when THIS tab's attendance column changed (a mark, a tap, a new student...): a marks or
+    // meals edit must never rewrite the day from a view that may be older than storage.
+    const day = dayKey(workbook, attendanceDate);
+    const attendanceChanged = lastDayRef.current !== day;
+    lastDayRef.current = day;
+    if (workbook.classLabel && attendanceChanged) {
       const stored = loadAttendanceHistory(workbook.classLabel);
       const next = recordDay(stored, workbook, attendanceDate);
       if (JSON.stringify(next[attendanceDate] ?? null) !== JSON.stringify(stored[attendanceDate] ?? null)) {
-        saveAttendanceHistory(workbook.classLabel, next);
+        ok = saveAttendanceHistory(workbook.classLabel, next) && ok;
         setAttendanceHistory(next);
       }
     }
-  }, [workbook, attendanceDate]);
+    const note = savedNoteRef.current;
+    if (note !== null) {
+      savedNoteRef.current = null;
+      if (ok) showToast(`Saved on this phone: ${note}.`, 'ok');
+      else showToast(`NOT saved - this phone's storage is full. Download a backup, then free some space.`, 'warn');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workbook, attendanceDate, saveTick]);
+  // Another tab changed something: take it, rather than overwriting it with this tab's older copy.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent): void => {
+      const label = workbookRef.current.classLabel;
+      if (e.key === null) {
+        setClassList(loadClassList());
+        reloadOpenClass();
+        return;
+      }
+      if (label && (e.key === classWorkbookKey(label) || e.key === attHistoryKey(label))) {
+        if (e.key === classWorkbookKey(label) && !classChangedElsewhere(label)) return;
+        if (reloadOpenClass()) showToast(`Class ${label} was updated in another tab. You are seeing the latest register.`, 'info');
+        return;
+      }
+      if (e.key === KEYS.classList) setClassList(loadClassList());
+      else if (e.key === KEYS.sms) setSmsQueue(loadSmsQueue());
+      else if (e.key === KEYS.undo) setUndoStack(loadUndoStack());
+      else if (e.key === KEYS.sync) setSyncLog(loadSyncLog());
+      else if (e.key === KEYS.settings) setSettings(loadSettings());
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => void save(KEYS.sms, smsQueue), [smsQueue]);
   useEffect(() => void save(KEYS.undo, undoStack), [undoStack]);
   useEffect(() => void save(KEYS.sync, syncLog), [syncLog]);
@@ -344,6 +456,50 @@ export function useShikshaStore() {
     setToast({ id: Date.now() + Math.random(), tone, text });
   }, []);
 
+  /**
+   * Permission check used at the start of every action that changes data.
+   * - 'school': headteacher only (clear, demo data, upload, create / rename / delete classes, API keys)
+   * - 'class':  the class being changed must be one of the teacher's (headteachers: any class)
+   * Nobody logged in: nothing may change.
+   */
+  const may = useCallback(
+    (need: 'school' | 'class', classLabel?: string): boolean => {
+      const who = sessionRef.current;
+      if (!who) {
+        showToast('Log in first.', 'warn');
+        return false;
+      }
+      if (who.role === 'headteacher') return true;
+      if (need === 'school') {
+        showToast('Only the headteacher can do that.', 'warn');
+        logEvent('access_denied', 'Refused: headteacher-only action', { details: [{ text: `${who.name} (teacher)` }] });
+        return false;
+      }
+      if (!classLabel || !who.classes.includes(classLabel)) {
+        showToast(classLabel ? `Class ${classLabel} is not assigned to you.` : 'This register is not assigned to you.', 'warn');
+        logEvent('access_denied', `Refused: Class ${classLabel || '(none)'} is not assigned`, { classLabel, details: [{ text: `${who.name} (teacher)` }] });
+        return false;
+      }
+      return true;
+    },
+    [showToast],
+  );
+
+  /**
+   * Log someone in. The ref changes before this returns, so the very next action (even one fired
+   * in the same tick, before React re-renders) is checked against the new person, never the old.
+   */
+  const startSession = useCallback((next: StoreSession) => {
+    const s: StoreSession = { name: next.name, role: next.role, classes: [...next.classes] };
+    sessionRef.current = s;
+    setSession(s);
+  }, []);
+  /** Log out: from now until the next startSession, nothing may change. */
+  const endSession = useCallback(() => {
+    sessionRef.current = null;
+    setSession(null);
+  }, []);
+
   useEffect(() => {
     if (!toast) return undefined;
     const id = window.setTimeout(() => setToast(null), 4200);
@@ -351,10 +507,12 @@ export function useShikshaStore() {
   }, [toast]);
 
   useEffect(() => {
-    if (!storageOk) {
-      showToast('Could not save to this browser. Export .xlsx to keep your changes.', 'warn');
+    if (storageProblem) {
+      logEvent('storage_full', storageProblem.reason === 'full' ? 'Phone storage full: a change was not saved' : 'This browser blocked saving', {
+        details: [{ text: storageProblem.key }],
+      });
     }
-  }, [storageOk, showToast]);
+  }, [storageProblem]);
 
   useEffect(() => {
     if (!highlight) return undefined;
@@ -374,28 +532,44 @@ export function useShikshaStore() {
     };
   }, []);
 
+  // Real sync (school server mode). There used to be a 1.1-second timer here that marked every
+  // change "synced" although nothing was uploaded anywhere. Now a change is marked as on the
+  // server only when the server has accepted that class; without a server nothing is marked.
+  const syncState = useServerSync();
+  useEffect(() => setSyncing(syncState.busy), [syncState.busy]);
   useEffect(() => {
-    if (pendingSync === 0) {
-      setSyncing(false);
-      return undefined;
-    }
-    if (!online) {
-      offlineBacklog.current = true;
-      setSyncing(false);
-      return undefined;
-    }
-    setSyncing(true);
-    const count = pendingSync;
-    const id = window.setTimeout(() => {
-      setSyncLog((log) => log.map((r) => (r.synced ? r : { ...r, synced: true })));
-      setSyncing(false);
-      if (offlineBacklog.current) {
-        offlineBacklog.current = false;
-        showToast(`Back online. Your ${count} change${count === 1 ? ' is' : 's are'} still saved on this phone (no school server in this build).`, 'ok');
+    const offPushed = onPushed((label) =>
+      setSyncLog((log) => (log.some((r) => !r.synced && r.classLabel === label) ? log.map((r) => (!r.synced && r.classLabel === label ? { ...r, synced: true } : r)) : log)),
+    );
+    const offNotice = onSyncNotice((text, tone) => showToast(text, tone));
+    const offRemote = onRemoteChange(() => {
+      const list = loadClassList();
+      setClassList(list);
+      const active = workbookRef.current.classLabel;
+      if (active && !list.some((c) => c.label === active)) {
+        const next = list[0]?.label ?? '';
+        replaceWorkbook(next ? loadClassForDay(next, toISODate(new Date())) ?? createDefaultWorkbook(next) : createDefaultWorkbook(''));
+        setAttendanceHistory(next ? loadAttendanceHistory(next) : {});
+        setActiveClassLabel(next);
+        saveActiveClassLabel(next);
+        if (next) showToast(`Class ${active} is no longer on the school server for you. Showing Class ${next}.`, 'info');
+      } else if (!active && list[0]) {
+        const next = list[0].label;
+        replaceWorkbook(loadClassForDay(next, toISODate(new Date())) ?? createDefaultWorkbook(next));
+        setAttendanceHistory(loadAttendanceHistory(next));
+        setActiveClassLabel(next);
+        saveActiveClassLabel(next);
+      } else if (reloadOpenClass()) {
+        showToast(`Class ${active} was updated from the school server.`, 'info');
       }
-    }, 1100);
-    return () => window.clearTimeout(id);
-  }, [online, pendingSync, showToast]);
+    });
+    return () => {
+      offPushed();
+      offNotice();
+      offRemote();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const flash = useCallback((keys: string[], tone: Highlight['tone']) => {
     const map: Record<string, true> = {};
@@ -408,16 +582,24 @@ export function useShikshaStore() {
   const voiceLang = useRef<Lang>('en');
 
   // ── Settings ──
-  const updateSettings = useCallback((patch: Partial<Settings>) => {
+  const updateSettings = useCallback((input: Partial<Settings>) => {
+    let patch = input;
     if (patch.muted) stopSpeaking();
-    const keyChanges = (['wisprKey', 'sarvamKey', 'geminiKey', 'groqKey'] as const).filter((k) => k in patch && patch[k] !== settingsRef.current[k]);
+    let keyChanges = (['wisprKey', 'sarvamKey', 'geminiKey', 'groqKey'] as const).filter((k) => k in patch && patch[k] !== settingsRef.current[k]);
+    // API keys are school-wide and billed to the school: only the headteacher may change them.
+    // Other settings (mute, language, ...) stay personal and are kept.
+    if (keyChanges.length > 0 && !may('school')) {
+      patch = { ...patch };
+      for (const k of keyChanges) delete patch[k];
+      keyChanges = [];
+    }
     if (keyChanges.length > 0) {
       logEvent('settings', 'Changed API keys', {
         details: keyChanges.map((k) => ({ text: `${k === 'wisprKey' ? 'Wispr Flow' : k === 'sarvamKey' ? 'Sarvam' : k === 'geminiKey' ? 'Gemini' : 'Groq'} key ${patch[k] ? 'set' : 'removed'}` })),
       });
     }
     setSettings((s) => ({ ...s, ...patch }));
-  }, []);
+  }, [may]);
 
   // ── Human-in-the-loop commit ──
   const discardStaged = useCallback(
@@ -447,6 +629,9 @@ export function useShikshaStore() {
       say(phrase('resolveFirst', voiceLang.current));
       return;
     }
+    // Every register this confirm writes - the open class and any other class in a multi-grade
+    // command - must belong to the person confirming.
+    if (!may('class', workbook.classLabel) || extraPlans.some((e) => !may('class', e.label))) return;
     const removals = plan.studentRemovals ?? [];
     const extrasChange = extraPlans.some((e) => e.plan.mutations.length + e.plan.smsDrafts.length + (e.plan.studentRemovals?.length ?? 0) > 0);
     if (plan.mutations.length === 0 && !plan.structural?.length && plan.smsDrafts.length === 0 && removals.length === 0 && !extrasChange) {
@@ -552,7 +737,7 @@ export function useShikshaStore() {
     ]
       .filter(Boolean)
       .join(' · ');
-    showToast(`Saved on this phone: ${what}.`, 'ok');
+    announceSaved(what);
     say(phrase(online ? 'saved' : 'savedOffline', voiceLang.current));
   };
 
@@ -568,6 +753,7 @@ export function useShikshaStore() {
       showToast(`That change was saved to ${toDisplayDate(new Date(y, m - 1, d))}. Open that date to undo it.`, 'warn');
       return;
     }
+    if (!may('class', workbook.classLabel) || (record.otherClasses ?? []).some((o) => !may('class', o.label))) return;
     const result = applyUndo(workbook, record);
     setWorkbook(result.workbook);
     for (const other of record.otherClasses ?? []) {
@@ -641,7 +827,7 @@ export function useShikshaStore() {
         date: attendanceDate,
         history: recordDay(attendanceHistory, workbook, attendanceDate),
         staged,
-        noiseDb: opts.noiseDb,
+        signal: opts.signal,
         confidence: opts.confidence ?? null,
         groqKey: effectiveGroqKey(settings),
         geminiKey: effectiveGeminiKey(settings),
@@ -652,7 +838,7 @@ export function useShikshaStore() {
 
       if (result.kind === 'noise') {
         if (!staged) setPipelineTrace(result.trace);
-        setBanner({ tone: 'amber', title: 'Audio rejected by the noise gate', text: NOISE_MESSAGE, offerNoiseOff: true });
+        setBanner({ tone: 'amber', title: 'Audio rejected by the noise gate', text: NOISE_MESSAGE });
         say(phrase('noisy', voiceLang.current));
         return;
       }
@@ -743,7 +929,7 @@ export function useShikshaStore() {
       const result = await runPipeline({
         transcript: seg.text,
         workbook: wb,
-        noiseDb: opts.noiseDb,
+        signal: opts.signal,
         confidence: opts.confidence ?? null,
         groqKey: effectiveGroqKey(settings),
         geminiKey: effectiveGeminiKey(settings),
@@ -751,7 +937,7 @@ export function useShikshaStore() {
         online,
       });
       if (result.kind === 'noise') {
-        setBanner({ tone: 'amber', title: 'Audio rejected by the noise gate', text: NOISE_MESSAGE, offerNoiseOff: true });
+        setBanner({ tone: 'amber', title: 'Audio rejected by the noise gate', text: NOISE_MESSAGE });
         say(phrase('noisy', voiceLang.current));
         return;
       }
@@ -850,9 +1036,9 @@ export function useShikshaStore() {
     setActiveTab(next.sheets[0]?.name ?? SMS_TAB);
   }, []);
 
-  const readWorkbookFile = useCallback(async (file: File): Promise<Workbook | null> => {
+  const readWorkbookFile = useCallback(async (file: File): Promise<ParsedUpload | null> => {
     try {
-      return await parseWorkbookFile(file);
+      return await (await loadXlsx()).parseWorkbookFile(file);
     } catch (err) {
       showToast(`Could not read ${file.name}: ${err instanceof Error ? err.message : 'unknown error'}`, 'warn');
       return null;
@@ -861,6 +1047,10 @@ export function useShikshaStore() {
 
   const loadUploadedWorkbook = useCallback(
     (next: Workbook, opts?: { audit?: boolean }) => {
+      // Opening a file can create or overwrite any class: headteacher only. Saving the edited
+      // student list of the class that is open (audit: false) only needs that class.
+      const own = opts?.audit === false && next.classLabel === workbookRef.current.classLabel;
+      if (!(own ? may('class', next.classLabel) : may('school'))) return;
       replaceWorkbook(next);
       // Register in class list if new
       if (next.classLabel) {
@@ -874,7 +1064,7 @@ export function useShikshaStore() {
         });
         setActiveClassLabel(next.classLabel);
         saveActiveClassLabel(next.classLabel);
-        saveClassWorkbook(next.classLabel, next);
+        saveClassWorkbook(next.classLabel, next, { force: true });
       }
       // Never let the previous class's attendance history be saved under this class.
       setAttendanceHistory(loadAttendanceHistory(next.classLabel));
@@ -884,8 +1074,68 @@ export function useShikshaStore() {
     [replaceWorkbook, showToast],
   );
 
+  /** Students in a saved class (for the import dialog's "Replace Class 6A: 40 → 1 students?"). */
+  const classStudentCount = useCallback((label: string): number | null => {
+    const wb = label === workbookRef.current.classLabel ? workbookRef.current : loadClassWorkbook(label);
+    if (!wb) return null;
+    const att = inspectWorkbook(wb).attendance;
+    const sheet = att ? wb.sheets.find((x) => x.name === att.name) : undefined;
+    return sheet && att?.cols.name ? sheet.rows.filter((r) => String(r[att.cols.name!] ?? '').trim()).length : 0;
+  }, []);
+
+  /**
+   * Opens an uploaded file as `targetLabel` (SF-11, SF-12):
+   * - an existing class is backed up first (an .xlsx with its full history is downloaded);
+   * - a ShikshaFlow export's Attendance_History tab is restored day by day;
+   * - the file's own Status column is NOT saved as today's attendance: today's roll call is
+   *   loaded from the history (blank if nobody has taken it yet).
+   */
+  const importWorkbook = useCallback(
+    (parsed: ParsedUpload, targetLabel: string): boolean => {
+      if (!may('school')) return false;
+      const label = targetLabel.trim();
+      if (!label) {
+        showToast('Choose which class this file is for.', 'warn');
+        return false;
+      }
+      const today = toISODate(new Date());
+      const existing = label === workbookRef.current.classLabel ? workbookRef.current : loadClassWorkbook(label);
+      const existingHistory = existing ? loadAttendanceHistory(label) : {};
+      if (existing) {
+        try {
+          const backupName = `Backup_Class_${label.replace(/\s+/g, '_')}_${today}.xlsx`;
+          // SheetJS is loaded: it just read the uploaded file.
+          const io = xlsxIfLoaded();
+          if (!io) throw new Error('Excel support is not loaded');
+          io.exportWorkbookXlsx(existing, [], { history: existingHistory, fileName: backupName });
+          logEvent('export', `Backed up Class ${label} before replacing it`, { classLabel: label, details: [{ text: backupName }] });
+        } catch {
+          showToast('Could not download a backup of the current class, so it was not replaced.', 'warn');
+          return false;
+        }
+      }
+      const history = parsed.history ? { ...existingHistory, ...parsed.history } : existingHistory;
+      saveAttendanceHistory(label, history);
+      const wb = hydrateDay(ensureStudentIds({ ...parsed.workbook, classLabel: label }), history, today);
+      setAttendanceDate(today);
+      loadUploadedWorkbook(wb);
+      if (parsed.history) {
+        const days = Object.keys(parsed.history).length;
+        showToast(`Opened Class ${label}: ${days} day${days === 1 ? '' : 's'} of attendance restored.`, 'ok');
+      }
+      return true;
+    },
+    [may, showToast, loadUploadedWorkbook],
+  );
+
   /** Loads the ready-made demo classes (6A with 40 students, 3B with 32) and opens 6A. */
   const loadDemoClasses = useCallback(() => {
+    if (!may('school')) return;
+    if (serverMode() && !serverInfo()?.demo) {
+      // The demo would be uploaded over the school's real 6A / 3B registers.
+      showToast('Demo data cannot be loaded on a school server. Use a demo deployment instead.', 'warn');
+      return;
+    }
     const metas = seedDemoClasses();
     const first = metas[0].label;
     setClassList(metas);
@@ -899,6 +1149,7 @@ export function useShikshaStore() {
   }, [replaceWorkbook, showToast]);
 
   const resetDemo = useCallback(() => {
+    if (!may('school')) return;
     clearAll();
     replaceWorkbook(createDefaultWorkbook(''));
     setClassList([]);
@@ -926,32 +1177,36 @@ export function useShikshaStore() {
   );
 
   const exportXlsx = useCallback(() => {
-    try {
-      announceExport(exportWorkbookXlsx(workbook, smsQueue));
-    } catch {
-      showToast('Export failed in this browser.', 'warn');
-    }
-  }, [workbook, smsQueue, showToast, announceExport]);
+    const history = workbook.classLabel ? loadAttendanceHistory(workbook.classLabel) : attendanceHistory;
+    void loadXlsx()
+      .then((io) => {
+        // The export is also the backup: it carries the whole dated history, not just the day on screen.
+        announceExport(io.exportWorkbookXlsx(workbook, smsQueue, { history }));
+      })
+      .catch(() => showToast('Export failed: Excel support could not be loaded. Check the connection and try again.', 'warn'));
+  }, [workbook, smsQueue, showToast, announceExport, attendanceHistory]);
 
   const exportCsv = useCallback(
     (sheetName: string) => {
-      try {
-        if (sheetName === SMS_TAB) {
-          announceExport(exportSmsCsv(smsQueue, workbook));
-          return;
-        }
-        const sheet = workbook.sheets.find((s) => s.name === sheetName);
-        if (sheet) announceExport(exportSheetCsv(sheet, workbook));
-      } catch {
-        showToast('Export failed in this browser.', 'warn');
-      }
+      void loadXlsx()
+        .then((io) => {
+          if (sheetName === SMS_TAB) {
+            announceExport(io.exportSmsCsv(smsQueue, workbook));
+            return;
+          }
+          const sheet = workbook.sheets.find((s) => s.name === sheetName);
+          if (sheet) announceExport(io.exportSheetCsv(sheet, workbook));
+        })
+        .catch(() => showToast('Export failed in this browser.', 'warn'));
     },
     [workbook, smsQueue, showToast, announceExport],
   );
 
   // ── Class management ──
   const switchClass = useCallback((label: string) => {
-    if (classScope && !classScope.includes(label)) {
+    const who = sessionRef.current;
+    if (!who) return;
+    if (who.role === 'teacher' && !who.classes.includes(label)) {
       showToast(`Class ${label} is not assigned to you.`, 'warn');
       return;
     }
@@ -967,9 +1222,10 @@ export function useShikshaStore() {
     setAttendanceHistory(loadAttendanceHistory(label));
     // The SMS queue and unsynced log are kept: queued messages still need sending and commits still need syncing.
     showToast(`Switched to Class ${label}.`, 'ok');
-  }, [workbook, replaceWorkbook, showToast, classScope]);
+  }, [workbook, replaceWorkbook, showToast]);
 
   const createClass = useCallback((label: string) => {
+    if (!may('school')) return;
     const existing = classList.find((c) => c.label === label);
     if (existing) {
       if (label === activeClassLabel) showToast(`Class ${label} is already open.`, 'info');
@@ -978,7 +1234,7 @@ export function useShikshaStore() {
     }
     const wb = createDefaultWorkbook(label, `Class_${label.replace(/\s+/g, '_')}_Register.xlsx`);
     const meta: ClassMeta = { label, fileName: wb.fileName, createdAt: new Date().toISOString() };
-    saveClassWorkbook(label, wb);
+    saveClassWorkbook(label, wb, { force: true });
     const updated = [...classList, meta];
     saveClassList(updated);
     setClassList(updated);
@@ -993,6 +1249,7 @@ export function useShikshaStore() {
   }, [classList, activeClassLabel, switchClass, replaceWorkbook, showToast]);
 
   const renameClass = useCallback((oldLabel: string, newLabel: string) => {
+    if (!may('school')) return;
     const wb = loadClassWorkbook(oldLabel) ?? (oldLabel === workbook.classLabel ? workbook : null);
     if (!wb) { showToast('Class not found.', 'warn'); return; }
     const renamed: Workbook = {
@@ -1000,7 +1257,8 @@ export function useShikshaStore() {
       classLabel: newLabel,
       fileName: `Class_${newLabel.replace(/\s+/g, '_')}_Register.xlsx`,
     };
-    saveClassWorkbook(newLabel, renamed);
+    saveClassWorkbook(newLabel, renamed, { force: true });
+    classRenamed(oldLabel, newLabel);
     // deleteClassWorkbook also drops the old label's attendance history, so move it first.
     saveAttendanceHistory(newLabel, loadAttendanceHistory(oldLabel));
     saveReadingChecks(newLabel, loadReadingChecks(oldLabel));
@@ -1022,8 +1280,10 @@ export function useShikshaStore() {
   }, [workbook, activeClassLabel, replaceWorkbook, showToast]);
 
   const deleteClass = useCallback((label: string) => {
+    if (!may('school')) return;
     logEvent('class_delete', `Deleted Class ${label}`, { classLabel: label });
     deleteClassWorkbook(label);
+    classDeleted(label);
     setClassList((list) => {
       const updated = list.filter((c) => c.label !== label);
       saveClassList(updated);
@@ -1052,8 +1312,37 @@ export function useShikshaStore() {
   }, [classList, activeClassLabel, replaceWorkbook, showToast]);
 
   // ── Direct manual sheet editing ──
+  /**
+   * Carries renames into everything stored under the old name: dated attendance history (every
+   * day), reading checks and, with `alsoRegister`, the name column of every tab. The manage screen
+   * already writes the new names into the register itself.
+   */
+  const renameStudents = useCallback(
+    (renames: Rename[], opts: { alsoRegister?: boolean } = {}) => {
+      const label = workbookRef.current.classLabel;
+      if (!may('class', label)) return;
+      const real = renames.filter((r) => r.from.trim() && r.to.trim() && r.from.trim() !== r.to.trim());
+      if (real.length === 0) return;
+      const history = renameInHistory(loadAttendanceHistory(label), real);
+      saveAttendanceHistory(label, history);
+      setAttendanceHistory(history);
+      const checks = renameInReadingChecks(loadReadingChecks(label), real);
+      saveReadingChecks(label, checks);
+      setReading({ label, checks });
+      if (opts.alsoRegister) setWorkbook((wb) => renameInWorkbook(wb, real));
+      // Undo records point at cells by old values; after a rename they are unsafe to replay.
+      setUndoStack([]);
+      logEvent('students_saved', `Renamed ${real.length} student${real.length === 1 ? '' : 's'} (history kept)`, {
+        classLabel: label,
+        details: real.map((r) => ({ text: `${r.from} → ${r.to}`, student: r.to })),
+      });
+    },
+    [may],
+  );
+
   const updateCell = useCallback(
     (sheetName: string, rowIndex: number, column: string, rawValue: string) => {
+      if (!may('class', workbookRef.current.classLabel)) return;
       const trimmed = rawValue.trim();
       const newValue =
         trimmed === ''
@@ -1063,6 +1352,27 @@ export function useShikshaStore() {
             : trimmed;
       const row = workbook.sheets.find((x) => x.name === sheetName)?.rows[rowIndex];
       const old = row?.[column] ?? null;
+      // Editing a student's name in the attendance tab is a rename: it must keep their history.
+      const att = inspectWorkbook(workbook).attendance;
+      const isRename = att?.name === sheetName && att.cols.name === column && String(old ?? '').trim() !== '';
+      if (isRename) {
+        const to = String(newValue ?? '').trim();
+        const from = String(old).trim();
+        if (!to) {
+          showToast('A student needs a name. To remove a student, use "Add or remove students".', 'warn');
+          return;
+        }
+        const taken = workbook.sheets.find((x) => x.name === sheetName)?.rows.some((r, i) => i !== rowIndex && String(r[column] ?? '').trim().toLowerCase() === to.toLowerCase());
+        if (taken) {
+          showToast(`${to} is already in this class. Two students cannot share a name - add an initial or surname.`, 'warn');
+          return;
+        }
+        if (from !== to) {
+          renameStudents([{ from, to }], { alsoRegister: true });
+          flash([`${sheetName}|${rowIndex}|${column}`], 'commit');
+          return;
+        }
+      }
       if (String(old ?? '') !== String(newValue ?? '')) {
         logEvent('cell_edit', `Edited ${column.replace(/_/g, ' ')} in ${sheetName}`, {
           classLabel: workbook.classLabel,
@@ -1092,6 +1402,7 @@ export function useShikshaStore() {
 
   const addSheetRow = useCallback(
     (sheetName: string) => {
+      if (!may('class', workbookRef.current.classLabel)) return;
       const today = toTimestamp(new Date()).slice(0, 10);
       setWorkbook((wb) => ({
         ...wb,
@@ -1118,6 +1429,7 @@ export function useShikshaStore() {
 
   const deleteSheetRow = useCallback(
     (sheetName: string, rowIndex: number) => {
+      if (!may('class', workbookRef.current.classLabel)) return;
       const row = workbook.sheets.find((x) => x.name === sheetName)?.rows[rowIndex];
       logEvent('row_delete', `Deleted a row from ${sheetName}`, {
         classLabel: workbook.classLabel,
@@ -1186,6 +1498,7 @@ export function useShikshaStore() {
   }, [attendanceDate, selectAttendanceDate, showToast]);
 
   const syncMdmFromAttendance = useCallback((meals?: unknown) => {
+    if (!may('class', workbookRef.current.classLabel)) return;
     const att = workbook.sheets.find((s) => s.name === 'Attendance');
     const presentCount = att
       ? att.rows.filter((r) => /^(present|p)$/i.test(String(r.Status ?? '').trim())).length
@@ -1218,6 +1531,7 @@ export function useShikshaStore() {
   }, [workbook.sheets, attendanceDate, showToast]);
 
   const markAllPresent = useCallback(() => {
+    if (!may('class', workbookRef.current.classLabel)) return;
     const now = toTimestamp(new Date());
     setWorkbook((wb) => ({
       ...wb,
@@ -1241,6 +1555,7 @@ export function useShikshaStore() {
 
   const toggleAttendanceStatus = useCallback(
     (rowIndex: number, nextStatus: 'Present' | 'Absent') => {
+      if (!may('class', workbookRef.current.classLabel)) return;
       const now = toTimestamp(new Date());
       const att = inspectWorkbook(workbook).attendance;
       const statusCol = att?.cols.status;
@@ -1275,6 +1590,7 @@ export function useShikshaStore() {
 
   /** Marks every student who has no mark yet as Present. Students already marked Absent stay Absent. */
   const markRestPresent = useCallback(() => {
+    if (!may('class', workbookRef.current.classLabel)) return;
     const att = inspectWorkbook(workbook).attendance;
     const statusCol = att?.cols.status;
     if (!att || !statusCol) return;
@@ -1321,6 +1637,7 @@ export function useShikshaStore() {
 
   /** Writes a plan made outside the voice flow (attendance draft, meal count) through the same commit and Undo path. */
   const commitDirect = (plan: Plan, note: string): void => {
+    if (!may('class', workbookRef.current.classLabel)) return;
     const now = new Date();
     const commitId = uid('commit');
     const result = applyPlan(workbook, plan, commitId, now);
@@ -1341,6 +1658,7 @@ export function useShikshaStore() {
 
   /** Saves the reviewed attendance draft (and, if given, the meal count) in one go. */
   const saveAttendanceDraft = (meals: number | null): boolean => {
+    if (!may('class', workbookRef.current.classLabel)) return false;
     if (!draft) return false;
     const plan = draftPlan(workbook, draft, atDate(attendanceDate), meals);
     setAttDraft(null);
@@ -1349,19 +1667,20 @@ export function useShikshaStore() {
       return false;
     }
     commitDirect(plan, 'Attendance taken by tapping, reviewed and saved');
-    showToast(`Saved on this phone: ${plan.headline}.`, 'ok');
+    announceSaved(plan.headline);
     return true;
   };
 
   /** Records the mid-day meal count for the day on screen. 0 is saved as a real value. */
   const saveMeals = (meals: number): boolean => {
+    if (!may('class', workbookRef.current.classLabel)) return false;
     const plan = mealsPlan(workbook, meals, atDate(attendanceDate), settings.smsLang);
     if (plan.mutations.length === 0) {
       showToast(`Meals served is already ${meals} for this day.`, 'info');
       return false;
     }
     commitDirect({ ...plan, headline: `Meals served: ${meals}` }, 'Meal count entered by hand');
-    showToast(`Saved on this phone: ${meals} meals served.`, 'ok');
+    announceSaved(`${meals} meals served`);
     return true;
   };
 
@@ -1388,11 +1707,14 @@ export function useShikshaStore() {
     setBanner(null);
     setPipelineTrace([]);
     setLastTrace([]);
+    // The next person must not be able to undo (and be logged as undoing) the previous person's save.
+    setUndoStack([]);
     stopSpeaking();
   }, []);
 
   const addSheet = useCallback(
     (rawName: string, columns: string[]) => {
+      if (!may('class', workbookRef.current.classLabel)) return;
       const cleanName = rawName.trim().replace(/\s+/g, '_');
       if (!cleanName) return;
       if (workbook.sheets.some((s) => s.name.toLowerCase() === cleanName.toLowerCase())) {
@@ -1413,6 +1735,7 @@ export function useShikshaStore() {
 
   const deleteSheet = useCallback(
     (sheetName: string) => {
+      if (!may('class', workbookRef.current.classLabel)) return;
       if (workbook.sheets.length <= 1) {
         showToast('Cannot delete the last remaining tab.', 'warn');
         return;
@@ -1432,6 +1755,7 @@ export function useShikshaStore() {
 
   const addColumnToSheet = useCallback(
     (sheetName: string, rawCol: string) => {
+      if (!may('class', workbookRef.current.classLabel)) return;
       const col = rawCol.trim().replace(/\s+/g, '_');
       if (!col) return;
       const target = workbook.sheets.find((s) => s.name === sheetName);
@@ -1458,6 +1782,12 @@ export function useShikshaStore() {
 
   const renameColumnInSheet = useCallback(
     (sheetName: string, oldCol: string, rawNewCol: string) => {
+      if (!may('class', workbookRef.current.classLabel)) return;
+      const sheet = workbookRef.current.sheets.find((x) => x.name === sheetName);
+      if (sheet && coreColumns(sheet).includes(oldCol)) {
+        showToast(`"${oldCol}" is needed by ${sheetName} and cannot be renamed.`, 'warn');
+        return;
+      }
       const newCol = rawNewCol.trim().replace(/\s+/g, '_');
       if (!newCol || newCol === oldCol) return;
       const target = workbook.sheets.find((s) => s.name === sheetName);
@@ -1492,6 +1822,12 @@ export function useShikshaStore() {
 
   const removeColumnFromSheet = useCallback(
     (sheetName: string, col: string) => {
+      if (!may('class', workbookRef.current.classLabel)) return;
+      const target = workbookRef.current.sheets.find((x) => x.name === sheetName);
+      if (target && coreColumns(target).includes(col)) {
+        showToast(`"${col}" is needed by ${sheetName} and cannot be removed.`, 'warn');
+        return;
+      }
       setWorkbook((wb) => ({
         ...wb,
         sheets: wb.sheets.map((s) => {
@@ -1517,6 +1853,7 @@ export function useShikshaStore() {
 
   const updateMarksSchema = useCallback(
     (subjects: string[], maxMarks: number) => {
+      if (!may('class', workbookRef.current.classLabel)) return;
       setWorkbook((wb) => ({
         ...wb,
         sheets: wb.sheets.map((s) => {
@@ -1619,18 +1956,23 @@ export function useShikshaStore() {
     syncing,
     pendingSync,
     storageOk,
+    storageProblem,
     readingChecks: reading.label === activeClassLabel ? reading.checks : [],
     /** Speak a reply (respects mute), and the language the teacher last spoke in. */
     say,
     getTeacherLang: () => voiceLang.current,
     addReadingCheck,
     visibleClasses,
-    setClassScope,
+    session,
+    startSession,
+    endSession,
     actor,
-    setActor,
     timeSavedSeconds: timeSaved.date === toISODate(new Date()) ? timeSaved.seconds : 0,
     // actions
     loadDemoClasses,
+    renameStudents,
+    importWorkbook,
+    classStudentCount,
     runAgent,
     confirmStaged,
     discardStaged,

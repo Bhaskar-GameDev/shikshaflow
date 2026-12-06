@@ -1,18 +1,18 @@
 import { useCallback, useRef, useState } from 'react';
-import { envKey } from '../types';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 import { useRecorder } from './useRecorder';
 import { transcribeWithGroq } from '../lib/groqTranscribe';
 import { transcribeWithSarvam } from '../lib/sarvamTranscribe';
 import { concatChunks, encodeWav, resample, toWisprWavBase64 } from './wav';
 import { transcribeWithWispr, type WisprPath } from './wisprFlow';
+import type { SignalLevel } from './signal';
 
 /**
  * One push-to-talk mic for the whole app.
- * - Wispr Flow API when a key is configured (settings or VITE_WISPR_API_KEY).
+ * - Wispr Flow API when a key is configured in Settings.
  * - Else Sarvam AI (Roman-script output for Hindi / Telugu / Hinglish) when a Sarvam key is set and online;
  *   if a Sarvam call fails, the same recording is retried on Groq Whisper when a Groq key is set.
- * - Else Groq Whisper when a Groq key is configured (settings or VITE_GROQ_API_KEY) and the app is online.
+ * - Else Groq Whisper when a Groq key is available (Settings, or the school server's) and the app is online.
  * - Otherwise "mock mode": the browser's built-in speech recognition, clearly labelled,
  *   so the mic still works in a demo before the Wispr key is approved.
  */
@@ -30,6 +30,8 @@ export interface HeardMeta {
   audioMs: number | null;
   /** Set when this engine stepped in because another one failed (the reason). */
   fallbackFrom?: string | null;
+  /** Voice level above the background, measured from the recording (null for the browser recogniser). */
+  signal?: SignalLevel | null;
 }
 
 export interface VoiceState {
@@ -42,22 +44,20 @@ export interface VoiceState {
   toggle: () => void;
 }
 
-export function envWisprKey(): string {
-  return envKey((import.meta.env as Record<string, string | undefined>).VITE_WISPR_API_KEY);
-}
-
 export function useVoice(opts: {
   wisprKey: string;
-  /** Effective Sarvam key (settings or env); empty disables Sarvam transcription. */
+  /** Effective Sarvam key (Settings, or SERVER_KEY for the school server's); empty disables Sarvam. */
   sarvamKey?: string;
-  /** Effective Groq key (settings or env); empty disables Groq transcription. */
+  /** Effective Groq key (Settings, or SERVER_KEY for the school server's); empty disables Groq. */
   groqKey?: string;
   /** Groq needs the network; when offline the browser recognizer is used instead. */
   online?: boolean;
   micLang: string;
   onText: (text: string, meta: HeardMeta) => void;
+  /** Reading check: record through pauses, up to 2.5 minutes. */
+  longForm?: boolean;
 }): VoiceState {
-  const key = opts.wisprKey.trim() || envWisprKey();
+  const key = opts.wisprKey.trim();
   const groqKey = (opts.groqKey ?? '').trim();
   const sarvamKey = (opts.sarvamKey ?? '').trim();
   const [transcribing, setTranscribing] = useState(false);
@@ -78,7 +78,8 @@ export function useVoice(opts: {
     opts.onText(text, meta);
   };
 
-  const recorder = useRecorder((rec) => {
+  const recorder = useRecorder(
+    (rec) => {
     if (!rec.heardSpeech) {
       setWisprError('No speech heard. Tap the mic and speak.');
       return;
@@ -92,7 +93,7 @@ export function useVoice(opts: {
         const sentAt = performance.now();
         const r = await transcribeWithGroq({ audio, apiKey: groqKey, lang: opts.micLang });
         if (!r.text) throw new Error('No speech heard. Tap the mic and try again.');
-        emit(r.text, { engine: 'groq', latencyMs: performance.now() - sentAt, path: null, confidence: r.confidence > 0 ? r.confidence : null, audioMs, fallbackFrom });
+        emit(r.text, { engine: 'groq', latencyMs: performance.now() - sentAt, path: null, confidence: r.confidence > 0 ? r.confidence : null, audioMs, fallbackFrom, signal: rec.signal });
       };
       const dead: string[] = [];
       const run = async (): Promise<void> => {
@@ -108,7 +109,7 @@ export function useVoice(opts: {
         try {
           const r = await transcribeWithSarvam({ audio, apiKey: sarvamKey, micLang: opts.micLang });
           if (!r.text) throw new Error('No speech heard. Tap the mic and try again.');
-          emit(r.text, { engine: 'sarvam', latencyMs: performance.now() - sentAt, path: null, confidence: null, audioMs });
+          emit(r.text, { engine: 'sarvam', latencyMs: performance.now() - sentAt, path: null, confidence: null, audioMs, signal: rec.signal });
         } catch (err) {
           const why = err instanceof Error ? err.message : 'Sarvam failed';
           if (isHardFailure(why)) dead.push(failKey('sarvam', sarvamKey));
@@ -139,7 +140,7 @@ export function useVoice(opts: {
     }
     const audio = toWisprWavBase64(rec.chunks, rec.sampleRate);
     transcribeWithWispr(key, audio)
-      .then((r) => emit(r.text, { engine: 'wispr', latencyMs: r.latencyMs, path: r.path, confidence: null, audioMs }))
+      .then((r) => emit(r.text, { engine: 'wispr', latencyMs: r.latencyMs, path: r.path, confidence: null, audioMs, signal: rec.signal }))
       .catch((err: unknown) => {
         const msg = err instanceof Error ? err.message : 'Wispr Flow failed';
         if (isHardFailure(msg)) {
@@ -148,15 +149,22 @@ export function useVoice(opts: {
         } else setWisprError(msg);
       })
       .finally(() => setTranscribing(false));
-  });
+    },
+    opts.longForm,
+  );
 
-  const browser = useSpeechRecognition(opts.micLang, (text, conf) => {
-    emit(text, { engine: 'browser', latencyMs: null, path: null, confidence: conf > 0 ? conf : null, audioMs: performance.now() - startedAt.current });
-  });
+  const browser = useSpeechRecognition(
+    opts.micLang,
+    (text, conf) => {
+      emit(text, { engine: 'browser', latencyMs: null, path: null, confidence: conf > 0 ? conf : null, audioMs: performance.now() - startedAt.current });
+    },
+    opts.longForm,
+  );
 
   const cloud = opts.online !== false;
   const usable = (e: string, k: string): boolean => k !== '' && !failed[failKey(e, k)];
-  const engine: VoiceEngine = usable('wispr', key)
+  // Every cloud engine, Wispr included, is skipped while the app is offline: no audio leaves the phone.
+  const engine: VoiceEngine = usable('wispr', key) && cloud
     ? 'wispr'
     : usable('sarvam', sarvamKey) && cloud
       ? 'sarvam'

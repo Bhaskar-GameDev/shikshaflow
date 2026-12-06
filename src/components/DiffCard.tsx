@@ -174,7 +174,7 @@ function CustomMark({ entryIndex, max, onFix }: { entryIndex: number; max: numbe
   );
 }
 
-function WarningBlock({ warning, onFix }: { warning: PlanWarning; onFix: (fix: PlanFix) => void }) {
+export function WarningBlock({ warning, onFix }: { warning: PlanWarning; onFix: (fix: PlanFix) => void }) {
   const styles =
     warning.tone === 'amber'
       ? 'border-warn bg-warn-soft text-amber-900'

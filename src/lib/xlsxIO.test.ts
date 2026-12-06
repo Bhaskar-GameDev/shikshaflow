@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import * as XLSX from 'xlsx';
+import { inspectWorkbook } from '../agent/schema';
+import { normalizeDateCell } from './dates';
+import { HISTORY_TAB, INFO_TAB, historySheet, parseWorkbookFile } from './xlsxIO';
+
+function xlsxFile(name: string, tabs: Record<string, unknown[][]>): File {
+  const book = XLSX.utils.book_new();
+  for (const [tab, aoa] of Object.entries(tabs)) XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(aoa), tab);
+  const buf = XLSX.write(book, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+  return new File([buf], name);
+}
+
+describe('reading real-world registers (SF-18)', () => {
+  it('skips a title row and finds the real header', async () => {
+    const f = xlsxFile('register.xlsx', {
+      Attendance: [
+        ['Govt Primary School, Rampur - Attendance Register 2026-27'],
+        [],
+        ['Roll No', 'Student Name', 'Status'],
+        ['01', 'Asha', 'P'],
+        ['02', 'Ravi', 'A'],
+      ],
+    });
+    const { workbook } = await parseWorkbookFile(f);
+    expect(workbook.sheets[0].columns).toEqual(['Roll No', 'Student Name', 'Status']);
+    expect(workbook.sheets[0].rows).toHaveLength(2);
+    expect(inspectWorkbook(workbook).attendance?.name).toBe('Attendance');
+  });
+
+  it('understands Hindi and Telugu column titles', async () => {
+    const hi = await parseWorkbookFile(xlsxFile('hi.xlsx', { 'हाजिरी': [['अनुक्रमांक', 'छात्र का नाम', 'उपस्थिति', 'मोबाइल'], ['1', 'आशा', 'P', '9876543210']] }));
+    const a = inspectWorkbook(hi.workbook).attendance;
+    expect(a?.cols).toMatchObject({ roll: 'अनुक्रमांक', name: 'छात्र का नाम', status: 'उपस्थिति', phone: 'मोबाइल' });
+    const te = await parseWorkbookFile(xlsxFile('te.xlsx', { Sheet1: [['రోల్ నంబర్', 'విద్యార్థి పేరు', 'హాజరు'], ['1', 'లక్ష్మి', 'P']] }));
+    expect(inspectWorkbook(te.workbook).attendance?.cols).toMatchObject({ roll: 'రోల్ నంబర్', name: 'విద్యార్థి పేరు', status: 'హాజరు' });
+  });
+
+  it('CSV keeps roll "01" and phone numbers as text, reads dates day-first, numbers as numbers', async () => {
+    const csv = 'Roll_No,Student_Name,Parent_Phone,Date,Maths\n01,Asha,09876543210,05/12/2026,18\n';
+    const { workbook } = await parseWorkbookFile(new File([csv], 'class_7c.csv'));
+    expect(workbook.sheets[0].rows[0]).toMatchObject({ Roll_No: '01', Parent_Phone: '09876543210', Date: '05/12/2026', Maths: 18 });
+    expect(normalizeDateCell(workbook.sheets[0].rows[0].Date)).toBe('2026-12-05');
+  });
+
+  it('Excel date cells become the same calendar day in any time zone (SF-35)', async () => {
+    const ws = XLSX.utils.aoa_to_sheet([['Date', 'MDM_Count'], [46361, 30]]);
+    ws.A2.z = 'dd-mm-yyyy';
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, ws, 'MDM_Log');
+    const f = new File([XLSX.write(book, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer], 'mdm.xlsx');
+    const { workbook } = await parseWorkbookFile(f);
+    expect(workbook.sheets[0].rows[0].Date).toBe('2026-12-05');
+  });
+
+  it('rejects dates that do not exist', () => {
+    expect(normalizeDateCell('31-02-2026')).toBeNull();
+    expect(normalizeDateCell('2026-13-01')).toBeNull();
+    expect(normalizeDateCell('29-02-2028')).toBe('2028-02-29');
+  });
+});
+
+describe('exported files carry the day-wise register (SF-12)', () => {
+  it('Attendance_History round-trips and the info tab names the class', async () => {
+    const history = { '2026-12-04': { Asha: 'Absent' as const, Ravi: 'Present' as const }, '2026-12-05': { Asha: 'Present' as const, Ravi: '' as const } };
+    const hist = historySheet(history);
+    const f = xlsxFile('Class_6A_Register_2026-12-06.xlsx', {
+      Attendance: [['Roll_No', 'Student_Name', 'Status'], ['01', 'Asha', 'Present'], ['02', 'Ravi', '']],
+      [HISTORY_TAB]: [hist.columns, ...hist.rows.map((r) => hist.columns.map((c) => r[c]))],
+      [INFO_TAB]: [['Key', 'Value'], ['App', 'ShikshaFlow'], ['Class', '6A']],
+    });
+    const parsed = await parseWorkbookFile(f);
+    expect(parsed.workbook.sheets.map((s) => s.name)).toEqual(['Attendance']);
+    expect(parsed.exportedClass).toBe('6A');
+    expect(parsed.history).toEqual(history);
+  });
+});
+
+describe('CSV export safety (SF-31)', () => {
+  it('formula-looking text gets an apostrophe, numbers do not', async () => {
+    const { csvSafe } = await import('./xlsxIO');
+    expect(csvSafe('=HYPERLINK("http://x","Ravi")')).toBe('\'=HYPERLINK("http://x","Ravi")');
+    expect(csvSafe('+919876543210')).toBe("'+919876543210");
+    expect(csvSafe('@SUM(A1)')).toBe("'@SUM(A1)");
+    expect(csvSafe('Ravi Kumar')).toBe('Ravi Kumar');
+    expect(csvSafe(-5)).toBe(-5);
+  });
+});

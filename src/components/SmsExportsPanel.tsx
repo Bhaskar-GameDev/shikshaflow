@@ -1,3 +1,4 @@
+import { serverMode } from '../lib/schoolServer';
 import { useState } from 'react';
 import { Check, CloudOff, CloudUpload, Copy, Download, FileSpreadsheet, MessageSquareText, Plus, RotateCcw, Send, Trash2, Undo2, X } from 'lucide-react';
 import { shortTime } from '../lib/dates';
@@ -84,8 +85,10 @@ function SmsCard({ item, store }: { item: SmsItem; store: ShikshaStore }) {
 }
 
 /** SMS queue, portal exports, and the commit / sync history. */
-export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore; onRequestReset: () => void }) {
+/** `onRequestReset` is null for teachers: only a headteacher may clear the register. */
+export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore; onRequestReset: (() => void) | null }) {
   const { smsQueue, workbook, syncLog, online, pendingSync } = store;
+  const onServer = serverMode();
   const [composing, setComposing] = useState(false);
   const [studentName, setStudentName] = useState('');
   const [roll, setRoll] = useState('');
@@ -297,19 +300,20 @@ export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore
 
       <section className="card p-4" aria-label="Commit and sync history">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-bold text-ink">Saved changes on this phone</h2>
+          <h2 className="text-base font-bold text-ink">{onServer ? 'Saved changes' : 'Saved changes on this phone'}</h2>
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${
-              pendingSync > 0 ? 'bg-warn-soft text-warn-dark' : 'bg-confirm-soft text-confirm-dark'
+              onServer && pendingSync > 0 ? 'bg-warn-soft text-warn-dark' : 'bg-confirm-soft text-confirm-dark'
             }`}
           >
-            {online ? <CloudUpload size={14} aria-hidden /> : <CloudOff size={14} aria-hidden />}
-            Saved on this phone
+            {onServer && online ? <CloudUpload size={14} aria-hidden /> : <CloudOff size={14} aria-hidden />}
+            {onServer ? (pendingSync > 0 ? `${pendingSync} waiting for the server` : 'All on the school server') : 'Saved on this phone'}
           </span>
         </div>
         <p className="mt-1 text-xs text-slate-500">
-          Everything here is saved on this phone only. This build has no school server, so nothing is uploaded: the
-          "sent" mark below is a simulation of what a server sync would show.
+          {onServer
+            ? 'A change is marked "On school server" only after the school server accepted it. Changes made offline wait on this phone and are uploaded when the connection returns.'
+            : 'This school has no server set up, so everything stays on this phone. Download a backup regularly (Excel, with attendance history).'}
         </p>
         {syncLog.length === 0 ? (
           <p className="mt-3 text-sm text-slate-500">No commits yet.</p>
@@ -327,8 +331,8 @@ export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore
                 </span>
                 <span className="shrink-0 text-xs text-slate-500">
                   {shortTime(r.at)} ·{' '}
-                  <span className={r.synced ? 'font-semibold text-confirm-dark' : 'font-semibold text-warn-dark'}>
-                    {r.synced ? 'Sync simulated' : 'On this phone'}
+                  <span className={r.synced ? 'font-semibold text-confirm-dark' : onServer ? 'font-semibold text-warn-dark' : 'font-semibold text-slate-600'}>
+                    {r.synced ? 'On school server' : onServer ? 'Waiting to upload' : 'On this phone'}
                   </span>
                 </span>
               </li>
@@ -337,13 +341,15 @@ export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore
         )}
       </section>
 
-      <section className="card flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between" aria-label="Reset">
-        <p className="text-sm text-slate-600">Clear the current register, SMS queue, undo stack and sync log on this device.</p>
-        <button type="button" className="btn-danger-outline shrink-0" onClick={onRequestReset}>
-          <RotateCcw size={18} aria-hidden />
-          Clear Register
-        </button>
-      </section>
+      {onRequestReset && (
+        <section className="card flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between" aria-label="Reset">
+          <p className="text-sm text-slate-600">Clear the current register, SMS queue, undo stack and sync log on this device.</p>
+          <button type="button" className="btn-danger-outline shrink-0" onClick={onRequestReset}>
+            <RotateCcw size={18} aria-hidden />
+            Clear Register
+          </button>
+        </section>
+      )}
     </div>
   );
 }

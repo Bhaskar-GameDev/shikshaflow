@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { uid } from '../lib/dates';
 import { logEvent } from '../lib/audit';
+import { serverMode } from '../lib/schoolServer';
+import { useServerAuth } from './useServerAuth';
 import {
   LOCKOUT_MS,
   MAX_ATTEMPTS,
@@ -17,7 +19,10 @@ import {
   type StaffUser,
 } from './users';
 
-export type LoginResult = { ok: true } | { ok: false; reason: 'wrong' | 'locked'; attemptsLeft: number; lockedForMs: number };
+export type LoginResult =
+  | { ok: true }
+  | { ok: false; reason: 'wrong' | 'locked'; attemptsLeft: number; lockedForMs: number }
+  | { ok: false; reason: 'offline'; message: string; attemptsLeft: number; lockedForMs: number };
 
 export interface StaffDraft {
   id?: string;
@@ -28,7 +33,7 @@ export interface StaffDraft {
   pin: string;
 }
 
-export function useAuth() {
+function useLocalAuth(): Auth {
   const [users, setUsers] = useState<StaffUser[]>(loadUsers);
   const [ready, setReady] = useState(users.length > 0);
   const [sessionId, setSessionId] = useState<string | null>(loadSessionUserId);
@@ -122,7 +127,7 @@ export function useAuth() {
   );
 
   const removeStaff = useCallback(
-    (id: string): string | null => {
+    async (id: string): Promise<string | null> => {
       const target = users.find((u) => u.id === id);
       if (!target) return null;
       if (id === sessionId) return 'You cannot remove yourself while logged in.';
@@ -149,7 +154,27 @@ export function useAuth() {
     [users, persist],
   );
 
-  return { ready, users, user, login, logout, saveStaff, removeStaff, renameClassForStaff };
+  const setupSchool = useCallback(async (): Promise<string | null> => null, []);
+  return { mode: 'local', ready, users, user, login, logout, saveStaff, removeStaff, renameClassForStaff, needsSetup: false, setupSchool, expired: false };
 }
 
-export type Auth = ReturnType<typeof useAuth>;
+export interface Auth {
+  /** 'server': accounts and data live on the school server; 'local': on this phone only. */
+  mode: 'local' | 'server';
+  ready: boolean;
+  users: StaffUser[];
+  user: StaffUser | null;
+  login: (id: string, pin: string) => Promise<LoginResult>;
+  logout: () => void;
+  saveStaff: (draft: StaffDraft) => Promise<string | null>;
+  removeStaff: (id: string) => Promise<string | null>;
+  renameClassForStaff: (oldLabel: string, newLabel: string | null) => void;
+  /** Server mode: no account exists yet; the first headteacher must be created with the setup code. */
+  needsSetup: boolean;
+  setupSchool: (setupToken: string, name: string, pin: string) => Promise<string | null>;
+  /** Server mode: the session ended on the server (expired, PIN reset, account removed). */
+  expired: boolean;
+}
+
+/** The mode is decided once at start-up (main.tsx), so the same hook runs for the whole session. */
+export const useAuth: () => Auth = () => (serverMode() ? useServerAuth() : useLocalAuth());

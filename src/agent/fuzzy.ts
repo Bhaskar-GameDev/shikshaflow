@@ -142,8 +142,19 @@ function bestScore(candidate: string, rosterNames: string[]): number {
  * Words that match nobody are kept (merged) so the planner can flag them
  * instead of silently dropping them.
  */
+function bestFirstNameScore(word: string, rosterNames: string[]): number {
+  let best = 0;
+  for (const name of rosterNames) {
+    const first = normName(name).split(' ')[0];
+    if (first) best = Math.max(best, similarity(word, first));
+  }
+  return best;
+}
+
 export function segmentNames(tokens: string[], rosterNames: string[]): string[] {
+  if (tokens.length <= 1) return tokens.length === 1 ? [tokens[0]] : [];
   const names: string[] = [];
+  let anyUnknown = false;
   let unknown: string[] = [];
   const flushUnknown = (): void => {
     if (unknown.length > 0) names.push(unknown.join(' '));
@@ -155,7 +166,10 @@ export function segmentNames(tokens: string[], rosterNames: string[]): string[] 
     for (let len = Math.min(3, tokens.length - i); len >= 1; len--) {
       const candidate = tokens.slice(i, i + len).join(' ');
       const threshold = len > 1 ? 0.8 : ACCEPT;
-      if (bestScore(candidate, rosterNames) >= threshold) {
+      // Inside a longer run, a single word only stands for a student on its own when it is a
+      // first name: "Kumar" in "Kiran Kumar" is a surname, not a second child.
+      const fits = len > 1 ? bestScore(candidate, rosterNames) >= threshold : bestFirstNameScore(candidate, rosterNames) >= threshold;
+      if (fits) {
         flushUnknown();
         names.push(candidate);
         taken = len;
@@ -164,10 +178,14 @@ export function segmentNames(tokens: string[], rosterNames: string[]): string[] 
     }
     if (taken === 0) {
       unknown.push(tokens[i]);
+      anyUnknown = true;
       taken = 1;
     }
     i += taken;
   }
   flushUnknown();
+  // If any part of the run matches nobody, the run is one name the register does not have
+  // ("Kiran Kumar"): never split it into the students its pieces happen to resemble.
+  if (anyUnknown && names.length > 1) return [tokens.join(' ')];
   return names;
 }

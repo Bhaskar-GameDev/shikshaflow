@@ -64,10 +64,13 @@ export interface SpeechRecognitionState {
 
 /**
  * @param onFinal called once per finished utterance with its text and confidence (0..1, 0 when unknown)
+ * @param continuous long-form mode (reading check): keep listening through pauses and deliver the
+ *                   whole reading once, when the teacher taps stop or the browser ends the session
  */
 export function useSpeechRecognition(
   lang: string,
   onFinal: (text: string, confidence: number) => void,
+  continuous = false,
 ): SpeechRecognitionState {
   const [listening, setListening] = useState(false);
   const [interim, setInterim] = useState('');
@@ -88,24 +91,28 @@ export function useSpeechRecognition(
     setInterim('');
     const rec = new Ctor();
     rec.lang = lang;
-    rec.continuous = false;
+    rec.continuous = continuous;
     rec.interimResults = true;
     rec.maxAlternatives = 1;
+    const collected: string[] = [];
     rec.onresult = (e) => {
       let live = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const result = e.results[i];
         const alt = result[0];
         if (!alt) continue;
-        if (result.isFinal) onFinalRef.current(alt.transcript.trim(), alt.confidence || 0);
-        else live += alt.transcript;
+        if (result.isFinal) {
+          if (continuous) collected.push(alt.transcript.trim());
+          else onFinalRef.current(alt.transcript.trim(), alt.confidence || 0);
+        } else live += alt.transcript;
       }
-      setInterim(live);
+      setInterim(continuous ? [...collected, live].join(' ').trim() : live);
     };
     rec.onerror = (e) => {
       if (e.error !== 'aborted') setError(ERROR_TEXT[e.error] ?? `Speech recognition error: ${e.error}`);
     };
     rec.onend = () => {
+      if (continuous && collected.length > 0) onFinalRef.current(collected.join(' '), 0);
       setListening(false);
       setInterim('');
       recRef.current = null;
@@ -118,7 +125,7 @@ export function useSpeechRecognition(
       setError('Could not start the microphone. Try again.');
       recRef.current = null;
     }
-  }, [lang]);
+  }, [lang, continuous]);
 
   const toggle = useCallback(() => {
     if (recRef.current) stop();

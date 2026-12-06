@@ -89,32 +89,3 @@ export function atDate(date: string, now: Date = new Date()): Date {
   if (!y || !m || !d) return now;
   return new Date(y, m - 1, d, now.getHours(), now.getMinutes(), now.getSeconds());
 }
-
-/**
- * One-time repair for data written before day-wise attendance existed: opening the app used to
- * copy the register's marks (still yesterday's) into today's history. Such a day is an exact
- * copy of the previous recorded day, and no student's "last updated" stamp falls on it (nobody
- * marked anything that day). Those entries are removed so the day opens blank again.
- * Registers without an "updated" column are left untouched: there is no evidence to go on.
- */
-export function repairCarriedOverDays(history: AttendanceHistory, wb: Workbook): { history: AttendanceHistory; removed: string[] } {
-  const att = inspectWorkbook(wb).attendance;
-  const sheet = att ? wb.sheets.find((s) => s.name === att.name) : undefined;
-  const updatedCol = att?.cols.updated;
-  if (!sheet || !updatedCol) return { history, removed: [] };
-  const stampedDays = new Set(
-    sheet.rows.map((r) => String(r[updatedCol] ?? '').trim().slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)),
-  );
-  const days = Object.keys(history).sort();
-  const removed: string[] = [];
-  let previous: string | null = null;
-  for (const d of days) {
-    const same = previous !== null && JSON.stringify(history[d]) === JSON.stringify(history[previous]);
-    if (same && !stampedDays.has(d)) removed.push(d);
-    else previous = d;
-  }
-  if (removed.length === 0) return { history, removed };
-  const next = { ...history };
-  for (const d of removed) delete next[d];
-  return { history: next, removed };
-}
