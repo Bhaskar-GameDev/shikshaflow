@@ -1,0 +1,425 @@
+# ShikshaFlow: Technical and Functional Assessment
+
+| | |
+|---|---|
+| **Assessed code** | `main` @ `3f185d3` (the live Vercel deployment, status "Deployment has completed") |
+| **Live URL** | https://shikshaflow-three.vercel.app (not reachable from the assessment sandbox; the live behaviour below is derived from the same commit built locally) |
+| **Date** | 2026-12-06 |
+| **Method** | Static review of every module + execution of the real code: 156 existing tests, ~300 new scripted checks against the real parser/planner/commit functions, Playwright end-to-end runs of the production build (phone + desktop, after reload, inspecting localStorage and downloaded files), mocked network for every external API, nginx container test, `npm audit` |
+| **Evidence** | [`docs/assessment/evidence/`](assessment/evidence/): the four raw audit reports, every script and its captured output, key screenshots. Finding IDs in brackets (e.g. `[NLU-1]`) point into those raw reports |
+
+---
+
+## 1. Executive summary
+
+**The app builds, type-checks, passes all 156 tests, loads without console errors, and its happy-path demo works end to end.** Typed or demo-chip commands are previewed, saved, survive a reload, and undo exactly. The headteacher overview, the activity log, Excel export, and back-filled dates all produce correct numbers on the demo data.
+
+**But the current state is not safe for real school records.** Testing beyond the demo script found:
+
+| Severity | Count | What it means here |
+|---|---|---|
+| **Critical** | 4 | The register can silently record the opposite of what the teacher said, or a teacher can destroy/alter data they should not reach |
+| **High** | 11 | Wrong child or wrong day written, data silently lost, keys exposed, headline voice feature broken on the live site |
+| **Medium** | 21 | Features that work partially, guardrails that only warn, misleading claims, missing safeguards |
+| **Low** | 9 | Polish, edge cases, minor UX/accessibility |
+
+The four Critical issues:
+
+1. **Hindi/Telugu negation is inverted.** "Ravi Kumar absent nahi hai" marks Ravi **absent** (`SF-01`).
+2. **"All present except Ravi Kumar" marks Ravi present** (`SF-02`).
+3. **Any teacher can wipe every class's data and history**, via "Parent messages → Clear Register" (`SF-03`).
+4. **A teacher can land in and save to another teacher's class** after a user switch on a shared phone (`SF-04`).
+
+**Almost everything traces back to seven root causes (section 3).** The biggest is architectural: **there is no backend**. Because of that, API keys ship to the browser, "roles" and the audit log can be bypassed with devtools, sync is simulated, there is no backup, and two tabs overwrite each other. Patching the symptoms one by one will not fix these; the fix plan in section 7 is ordered by root cause.
+
+**Why the test suite didn't catch this:** the 156 tests are meaningful but happy-path. They use 3-12 student fixtures and the demo sentences, and contain no Hinglish/Telugu negation, near-miss names, date words, "except", role misuse, or two-tab cases. There is also **no CI**, so Vercel deploys whatever is pushed to `main`.
+
+---
+
+## 2. Scope and how each claim was verified
+
+| Area | Modules | How verified |
+|---|---|---|
+| Command understanding | `src/agent/*` (normalize, localParser, fuzzy, planner, pipeline, turn, followUp, query, multiClass, voiceReply, sms, commit, groqParser, geminiParser, schema, noise) | 77-command battery + 22 unknown names against the real 40-student demo roster through `runTurn → buildPlan → applyPlan/applyUndo`; mocked Gemini/Groq replies (valid, malformed, off-schema, injection, 4xx/5xx); captured request bodies |
+| Data and business rules | `src/store/*`, `src/lib/*` (dayAttendance, attendanceDraft, xlsxIO, audit, validation, insights, school, dates), `src/auth/*`, ReportsPanel | Vitest against real source in 3 time zones; Playwright inspecting localStorage after each action; quota filled to 5 MB; two tabs; 1,200-student Excel round trip; hand-computed attendance/risk math |
+| UI workflows | `src/App.tsx`, all 23 components | Playwright on the production build at 390, 360 and 1366 px; every flow re-checked after reload; downloads opened with SheetJS; CPU/network throttling; DOM accessibility checks |
+| Voice, APIs, deploy, security | `src/voice/*`, transcribers, speech, reading, Settings, `vite.config.ts`, Dockerfile, nginx, `.env.example` | Fake microphone feeding the real recorder; every cloud endpoint intercepted; WAV decoded from the wire; nginx container run; build with fake keys grepped; `npm audit`; CORS preflight where reachable; git history scanned for secrets |
+
+**Not verifiable from the sandbox** (section 9): the live vercel.app site itself, real Sarvam/Groq/Wispr responses, real microphones, real phones' SMS/WhatsApp handoff.
+
+---
+
+## 3. Architecture and the seven root causes
+
+```
+Browser only (React SPA, Vite build on Vercel / nginx in Docker)
+ ├─ UI (components)  ── hides buttons by role ──┐
+ ├─ Store (useShikshaStore, 1,692 lines)        │  no authorization inside
+ │    └─ localStorage: whole-object blobs per class, history keyed by student NAME
+ ├─ Agent: noise gate → schema → parser (Gemini → Groq → on-device) → planner → diff → commit/undo
+ ├─ Voice: Wispr → Sarvam → Groq Whisper → browser speech
+ └─ Direct browser calls to Google / Groq / Sarvam / Wispr with keys from build env or localStorage
+No server. No database. No CI.
+```
+
+| # | Root cause | Findings it explains |
+|---|---|---|
+| **RC-1** | **No backend.** Secrets, identity, authorization, sync, backup and the audit trail all live in the browser | SF-03, 09, 12, 13, 15, 16, 29; sync and SMS simulated |
+| **RC-2** | **Authorization is done in the UI, not the store.** Only `switchClass` checks class scope; every other mutating action trusts the caller | SF-03, 04, 28 |
+| **RC-3** | **Storage model.** Whole-object localStorage writes with no versioning, no cross-tab sync and no schema version; student **name** is the primary key; dated history is a separate store that export/import ignores | SF-09, 10, 11, 12, 16, 17, 35 |
+| **RC-4** | **The on-device parser is word-list matching with no grammar** for negation, exceptions or dates, a permissive fuzzy matcher, and **guardrails that warn instead of block**, all confirmed by a spoken "ok" | SF-01, 02, 05, 06, 07, 08, 19, 22, 23, 32 |
+| **RC-5** | **Deployment drift.** Proxy use decided by a hostname allow-list; the Vercel fix sits unmerged on a side branch; no CI | SF-14, 36, 37 |
+| **RC-6** | **Demo stand-ins never replaced.** Simulated noise meter, simulated sync, guessed Wispr protocol, "Sent" recorded on tap, demo reading results saved as real | SF-24, 25, 27, 40 |
+| **RC-7** | **Happy-path tests on tiny fixtures, and docs that describe intent rather than behaviour** | SF-20, 36, 45; every RC-4 bug ships green |
+
+---
+
+## 4. Feature status matrix
+
+✅ Working · 🟡 Partial / works with caveats · ❌ Broken · ⛔ Not implemented
+
+| Feature | Status | Notes / finding |
+|---|---|---|
+| Build, type-check, 156 unit tests | ✅ | Clean |
+| Login screen, 3 demo users, logout | ✅ | Bypassable on the device (SF-15) |
+| 5-wrong-PIN lockout | 🟡 | Resets on reload (SF-15) |
+| Teacher sees only own classes (normal path) | 🟡 | Stale scope after user switch (SF-04); "Clear Register" not gated (SF-03) |
+| Typed command → review → save → reload | ✅ | Verified via localStorage after reload |
+| Cancel, Undo (same day, LIFO, multi-class, back-dated) | ✅ | Exact deep-equality restore in every case tested |
+| Five demo chips (Hinglish, Tenglish, Which Ravi?, Multi-grade, Noisy) | ✅ | All behave as labelled |
+| English absences / phonetic names ("Seeta") | ✅ | |
+| Ambiguous first name → asks ("Which Ravi?") | ✅ | |
+| Names not in roster | ❌ | Resolved to a different child, or split into two (SF-05) |
+| Hinglish/Telugu negation | ❌ | Inverted (SF-01) |
+| "All present except X" | ❌ | X marked present (SF-02) |
+| Date words ("kal", "yesterday") for writes | ❌ | Written to today (SF-06) |
+| Read-only queries ("who was absent yesterday") | ✅ | Yes/no and "how many" questions become writes (SF-06) |
+| Roll numbers in attendance | ⛔ | (SF-22) |
+| Hindi/Telugu number words > 20 | ⛔ | Read as names (SF-22) |
+| Native-script (Devanagari/Telugu) input offline | ⛔ | Safe "not understood" (SF-26) |
+| Marks entry, out-of-range block | 🟡 | Spoken "out of" ignored; ambiguous column picks first (SF-22) |
+| Diary entry | 🟡 | Topic lost when sentence starts with "taught" (SF-44) |
+| MDM entry and checks | 🟡 | Meals > roster only warns (SF-19) |
+| Multi-class command | 🟡 | "6A aur 3B dono mein…" drops 6A (SF-41) |
+| Follow-up corrections ("make that 16", "Which Ravi" answer) | 🟡 | "Sita nahi, Pooja" adds instead of replaces (SF-32) |
+| Hands-free short replies ("confirm", "undo") via dictation | ❌ | Under 8 characters, never auto-runs (SF-32) |
+| Gemini → Groq → on-device fallback | ✅ | On every error type; worst-case wait about 49 s (SF-44) |
+| LLM output validation | 🟡 | Can stage unrelated removals/phone overwrites; `setCell` skips range check (SF-21) |
+| Manual attendance screen + unsaved guard | ✅ | No `beforeunload` guard (SF-44) |
+| Back-fill past date, future date blocked | ✅ | |
+| Day-wise history / midnight rollover | 🟡 | Repair deletes real days (SF-10); stuck after a draft at midnight (SF-38) |
+| Excel view edits, add row/column | ✅ | Core columns deletable with one tap (SF-28) |
+| Excel export (.xlsx) | 🟡 | Correct cells, but only the selected day; no history (SF-12) |
+| Excel import | ❌ | Writes old status into today, can overwrite the wrong class, real-world layouts fail (SF-11, SF-18) |
+| CSV export | 🟡 | Formula injection (SF-31) |
+| Class create/rename/delete, students add/remove | ✅ | Removal renumbers roll numbers (SF-17) |
+| Staff & PINs | ✅ | Remove staff with no confirm (SF-28) |
+| Headteacher overview numbers | ✅ | Match stored data; "Marked by" wrong after two-tab loss (SF-09) |
+| Activity log, filters, CSV | 🟡 | Editable, some events "Unknown" (SF-29) |
+| Insights / Needs attention math | ✅ | Matches hand calculation; 74.5% shown as 75% and not flagged (SF-43) |
+| Needs-attention WhatsApp text | ❌ | Always says "has been absent" (SF-30) |
+| Student profile, call / WhatsApp links | ✅ | `tel:+91…`, `wa.me/91…` correct |
+| Reports | 🟡 | Counts future days; one max-mark for all rows (SF-43) |
+| SMS drafts / "Open in SMS app" | 🟡 | Marked "Sent" on tap; iOS link format unverified (SF-40) |
+| Sync | ⛔ | Simulated by design: flips to "synced" after 1.1 s, nothing sent |
+| Reading check | 🟡 | Ignores Sarvam/Groq keys, cuts off slow readers, demo saves fake result (SF-27) |
+| Voice: browser speech | 🟡 | Chrome/Edge only; no message when unavailable (SF-42) |
+| Voice: Sarvam | ❌ on Vercel / ✅ local | Live site calls Sarvam cross-origin; fix unmerged (SF-14) |
+| Voice: Groq Whisper | 🟡 | Request format correct; Hindi/Telugu output unreadable offline (SF-26) |
+| Voice: Wispr Flow | ❌ | Protocol unverified; ignores offline mode (SF-25) |
+| WAV encoding / resampling | ✅ | Correct at 8-48 kHz |
+| Spoken replies (TTS) | 🟡 | No `voiceschanged` handling (SF-44) |
+| Noise gate | ⛔ | Driven by a simulated meter (SF-24) |
+| Offline use of the hosted site | ⛔ | No service worker; reload offline = blank page (SF-33) |
+| Multi-device / school-wide data | ⛔ | No backend (RC-1) |
+| Security headers / CSP | ⛔ | (SF-37) |
+| CI before deploy | ⛔ | (SF-36) |
+
+---
+
+## 5. Findings register
+
+| ID | Title | Sev | Status | Layer | RC |
+|---|---|---|---|---|---|
+| SF-01 | Hindi/Telugu negation inverted | Critical | Broken | Business logic | 4 |
+| SF-02 | "All present except X" marks X present | Critical | Broken | Business logic | 4 |
+| SF-03 | Any teacher can wipe the whole school; store has no authorization | Critical | Broken | Security / Architecture | 1, 2 |
+| SF-04 | Stale class scope: teacher writes to another teacher's class | Critical | Broken | Security / Frontend | 2 |
+| SF-05 | Unknown names silently resolved to a different child (or two) | High | Broken | Business logic | 4 |
+| SF-06 | Date words ignored for writes; questions become writes | High | Broken | Business logic | 4 |
+| SF-07 | "Delete Ravi's maths mark" removes the student | High | Broken | Business logic | 4 |
+| SF-08 | A head-count command silently flips earlier absentees to Present | High | Broken | Business logic | 4 |
+| SF-09 | Two open tabs: last writer wins, data and audit lost | High | Broken | Storage | 1, 3 |
+| SF-10 | "Copied day" repair deletes genuine attendance days | High | Broken | Business logic / Storage | 3 |
+| SF-11 | Excel upload: writes file's status into today; can overwrite the wrong class | High | Broken | Business logic / Frontend | 3 |
+| SF-12 | No backup path for dated attendance history | High | Not implemented | Storage / Architecture | 1, 3 |
+| SF-13 | API keys exposed (build-time keys public; Settings keys readable by any role) | High | Risk | Security / Architecture | 1 |
+| SF-14 | Sarvam voice on Vercel calls the API cross-origin; fix is unmerged | High | Broken (likely) | Configuration / API | 5 |
+| SF-15 | Client-only auth: forged session, editable roles, lockout reset, 10k PIN space | High | Risk | Security | 1 |
+| SF-16 | Storage-full failures silent; audit log halves itself | Medium | Partial | Storage | 1, 3 |
+| SF-17 | Student name is the identity; renames orphan history; roll numbers renumbered | Medium | Broken | Storage | 3 |
+| SF-18 | Real-world registers import badly (title rows, Hindi headers, CSV zeros) | Medium | Partial | Business logic | 3 |
+| SF-19 | Guardrails advisory only (meals > roster, wrong class) | Medium | Partial | Business logic | 4 |
+| SF-20 | Privacy claim "phone numbers and marks never leave the browser" is false | Medium | Broken | Security / Docs | 7 |
+| SF-21 | LLM replies can stage unrelated destructive changes; `setCell` skips range checks | Medium | Risk | Security / Business logic | 4 |
+| SF-22 | Parsing gaps: roll numbers, number words > 20, marks routing | Medium | Partial | Business logic | 4 |
+| SF-23 | Schema picks the first attendance-like tab | Medium | Partial | Business logic | 4 |
+| SF-24 | Noise gate driven by simulated meter; toggle blocks typed input; false positives | Medium | Not implemented | Business logic | 6 |
+| SF-25 | Wispr Flow: unverified protocol; sends audio while "offline" | Medium | Broken | API integration | 6 |
+| SF-26 | Hindi/Telugu script output unreadable by offline parser | Medium | Partial | API integration | 4 |
+| SF-27 | Reading check: ignores keys, cuts off slow readers, demo saves fake data | Medium | Partial | Frontend / Business logic | 6 |
+| SF-28 | Destructive one-tap actions with no confirmation or undo | Medium | Risk | Frontend | 2 |
+| SF-29 | Audit log editable and misattributed; undo crosses users | Medium | Risk | Security / Storage | 1 |
+| SF-30 | Needs-attention WhatsApp text always claims absence | Medium | Broken | Frontend | - |
+| SF-31 | CSV export formula injection | Medium | Risk | Security | - |
+| SF-32 | Spoken corrections and short replies don't work as documented | Medium | Partial | Frontend / Business logic | 4 |
+| SF-33 | No offline shell; single 935 KB bundle; blank page on slow 3G | Medium | Not implemented | Configuration / Frontend | 5 |
+| SF-34 | `xlsx` 0.18.5 high advisories; dev toolchain advisories | Medium | Risk | Security | - |
+| SF-35 | Excel dates off by one in some engines; impossible dates accepted | Medium | Risk | Business logic | 3 |
+| SF-36 | No CI; tests miss every Critical/High parser bug | Medium | Not implemented | Configuration | 5, 7 |
+| SF-37 | No CSP or security headers (nginx, Vercel) | Low | Not implemented | Security / Configuration | 5 |
+| SF-38 | Midnight rollover stuck after a draft was open | Low | Partial | Business logic | 3 |
+| SF-39 | Voice engine failure bookkeeping gaps | Low | Partial | Business logic | 6 |
+| SF-40 | SMS marked "Sent" on tap; iOS `sms:` format | Low | Partial | Frontend | 6 |
+| SF-41 | Multi-class split drops a class | Low | Partial | Business logic | 4 |
+| SF-42 | Mic silently disabled without speech support; accessibility gaps | Low | Partial | Frontend | - |
+| SF-43 | Report/insight inconsistencies (rounding, future days, max marks) | Low | Partial | Business logic | - |
+| SF-44 | Miscellaneous small defects | Low | Partial | Various | - |
+| SF-45 | README drift from actual behaviour | Low | Partial | Documentation | 7 |
+
+---
+
+## 6. Detailed findings
+
+Each finding: **Evidence** (where to reproduce), **Root cause**, **Impact & dependencies**, **Fix** (durable, with effort S < 1 day, M = 1-3 days, L = 1+ week).
+
+### Critical
+
+#### SF-01 Hindi/Telugu negation inverted `[NLU-1]`
+- **Evidence:** `evidence/nlu/battery.out`. "Ravi Kumar absent nahi hai" → `ABSENT=Ravi Kumar PRESENTx39 blockers=0`. The same for "Arjun absent ledu" and "Meena absent nahin hai wo present hai". All are confirmable with one "ok".
+- **Root cause:** `src/agent/normalize.ts:56`. The plain negators `'nahi hai'`, `'nahin hai'` and `'ledu'` are listed as **synonyms of "absent"** in `ABSENT_RE`, so "absent nahi hai" becomes "absent absent". Only English negation is handled (`normalize.ts:77-79`). The LLM prompt claims this exact sentence works, so behaviour differs depending on whether a key is set.
+- **Impact:** The default offline path writes the opposite of what was said. Absence feeds parent SMS drafts, streak alerts and MDM totals.
+- **Fix:** Treat `nahi/nahin/ledu/kaadu/not` as a **negation operator** applied to the nearest status word. Keep "nahi aaya" and "raledu" as whole verbs. When negation is ambiguous, ask instead of staging. Add table-driven tests. **M**
+
+#### SF-02 "All present except X" marks X present `[NLU-2]`
+- **Evidence:** "All present except Ravi Kumar" → `PRESENTx40`, with `unparsed=["except","ravi kumar"]`. The same for "Sita Devi ko chhod ke sab present". The only signal is a non-blocking "Some words were ignored" note.
+- **Root cause:** `localParser.ts:434-447` sets `allPresent`. Exception words are unknown, so the name falls into `unparsed`, and `planner.ts:255` applies all-present to everyone.
+- **Impact:** A very common roll-call phrasing produces a false legal record.
+- **Fix:** Parse `except / siwaay / chhod(ke|kar) / tappa / minus` into absentees. **General guardrail:** any unparsed token that fuzzy-matches a roster name must block confirmation. **S-M**
+
+#### SF-03 Any teacher can wipe the whole school `[UI-1, DATA-2]`
+- **Evidence:** `evidence/ui/screenshots/34-…`, `35-…`, `36-…`, `evidence/data/p5_teacher_wipe.cjs`. Ramesh Sir (teacher, 3B only) goes to Parent messages → Clear Register → confirm. Every class and all attendance history is deleted, and the audit records "Ramesh Sir · Teacher · Cleared all classes".
+- **Root cause:** The button is rendered for every role (`SmsExportsPanel.tsx:340-345`, wired in `App.tsx:160,174`). The menu entry is hidden for teachers, but this one isn't. More fundamentally (**RC-2**), the store's mutating actions have no authorization: `resetDemo`, `loadDemoClasses`, `createClass`, `renameClass`, `deleteClass`, `loadUploadedWorkbook`, `updateSettings`, `updateCell`, `addSheet` and `deleteSheet`. Only `switchClass` checks scope (`useShikshaStore.ts:954`).
+- **Impact:** Unrecoverable school-wide data loss (there is no backup, SF-12). Any future UI that calls these actions repeats the hole.
+- **Fix:** One `authorize(action, classLabel)` guard **inside the store**, reading the logged-in user, called by every mutating action. Gate the panel's reset to headteachers. Make "Clear register" export a backup first. Add a test that runs every destructive action as a teacher. **S-M**
+
+#### SF-04 Stale class scope after user switch `[UI-2]`
+- **Evidence:** `evidence/ui/scopeleak.js` and `screenshots/B0-sunita-on-3B.png`. Ramesh (3B) logs out. Sunita (6A only) logs in and lands on **3B**, sees parent phones, and saves "Aarav aur Diya absent". The audit records a "Sunita 3B commit". A reload fixes it.
+- **Root cause:** `App.tsx:94-102`. `setClassScope(user.classes)` and `switchClass(allowed[0])` run in the same render. `switchClass`'s closure still holds the previous user's scope (`['3B']`), so it refuses 6A ("Class 6A is not assigned to you"). The effect's dependencies don't change again, so it never retries. Nothing checks that the open workbook is in scope.
+- **Impact:** Defeats the purpose of roles on shared phones, especially in one-teacher-per-class schools.
+- **Fix:** A single store action `startSession(user)` that sets the scope and the active class atomically. Render nothing class-specific while `workbook.classLabel` is not in scope. **S**
+
+### High
+
+#### SF-05 Unknown names resolved to a different child `[NLU-3, UI-6]`
+- **Evidence:** `evidence/nlu/fuzzy_unknown.out`: 8 of 22 names not in the roster were written with no question. Ramesh → Rakesh Singh, Deepa → Deepak Gupta, "Kiran Kumar absent" → **Ravi Kumar and Kiran Rao** both absent. UI: in 3B, "Ravi Kumar absent" saved **Naveen Kumar** (`screenshots/L0-ravi-kumar-to-naveen.png`).
+- **Root cause:** `fuzzy.ts:105` accepts a single word at a 0.72 similarity score, and `planner.ts:203-211` turns a non-exact match into a note, not a blocker. `segmentNames` (`fuzzy.ts:147-172`) splits an unmatched two-word name and resolves each word separately, with surnames weighted 0.97.
+- **Impact:** Wrong child marked absent, wrong parent messaged. The same resolver is used for marks and removals.
+- **Fix:** Auto-accept only exact matches or a score of 0.9 or more with equal phonetic keys on the **first name**; otherwise ask "Did you mean X?". Never split a run into separate students without a conjunction. Show "heard 'Ravi Kumar' → Naveen Kumar" in the review. **M**
+
+#### SF-06 Date words ignored; questions become writes `[NLU-4]`
+- **Evidence:** "kal Ravi Kumar absent tha", "yesterday Sita was absent" and "ninna Meena raledu" are all written to **today**, plus 39 others marked present by the first-roll-call rule. "Was Ravi Kumar absent yesterday?" also stages Ravi absent **today**.
+- **Root cause:** `kal`, `ninna` and `today` are stop-words (`localParser.ts:245-265`). Only `query.ts` understands day words, and only for who/which/kaun questions (`query.ts:12`).
+- **Impact:** Back-dated speech silently rewrites today's roll call for the whole class.
+- **Fix:** Extract a date into `ParsedIntent.date` in both parsers. If it differs from the register date, block with "You said yesterday; switch date?". Treat yes/no and how-many questions as read-only. **M**
+
+#### SF-07 "Delete Ravi's maths mark" removes the student `[NLU-5]`
+- **Evidence:** "Ravi Kumar ka Maths mark delete karo" → `REMOVE:Ravi Kumar blockers=0`. Confirm deletes his Attendance and Marks rows. Undo restores them.
+- **Root cause:** `localParser.ts:800-803`. Removal triggers on any of remove/delete/hatao/nikalo plus any roster name, with no check for the object being deleted. It returns before marks parsing.
+- **Fix:** Require an explicit roster object ("student", "register se", "class se"). Make removal a confirmation a bare "ok" cannot satisfy. Route "delete X's mark" to clearing the mark. **S**
+
+#### SF-08 A head-count command flips earlier absentees to Present `[UI-5]`
+- **Evidence:** `evidence/ui/flow2.js`. After Arjun, Meena and Kiran were saved absent, "Ravi Teja absent, 39 present" shows "Absent (1): Ravi Teja", and the collapsed list reveals all three flipped to Present. Ravi Kumar's "absent" SMS stays queued after he flips to Present.
+- **Root cause:** When the spoken count reconciles only by treating the command as a full roll call, the planner rewrites every other row. The summary hides reversals. This contradicts the README ("later commands change only the students named").
+- **Fix:** Never change a saved Absent to Present unless that child is named. If the count requires it, ask. Always list reversals in the summary. **S-M**
+
+#### SF-09 Two open tabs: last writer wins `[DATA-1, UI-3]`
+- **Evidence:** `evidence/data/p3_twotabs.cjs` and `evidence/ui/twotab.js`. Tab A saves two absences; a stale tab B saves one. Tab A's absences, sync record **and audit event** disappear.
+- **Root cause (RC-3):** Each tab holds the full state and writes whole objects to localStorage (`useShikshaStore.ts:322-341`, `audit.ts:258-272`). There is no `storage` event listener, revision number or merge.
+- **Impact:** Silent loss of the "source of truth" history, and the headteacher's "Marked by" line becomes wrong.
+- **Fix:** Short term: listen for `storage`/`BroadcastChannel` and lock or reload stale tabs. Durable: store per-day records in IndexedDB with a revision check, and append audit events instead of rewriting them. With a backend (RC-1), the server resolves conflicts. **M**
+
+#### SF-10 "Copied day" repair deletes genuine days `[DATA-3]`
+- **Evidence:** `evidence/data/p2_repair.cjs`. On first launch (IST/UTC) the fresh demo history loses 2026-12-05, Ganesh's 3-day absence alert disappears, and the audit actor is "Unknown". Renaming a class and reloading deleted a genuine all-present day.
+- **Root cause:** `dayAttendance.ts:100-120` treats "identical to the previous day and no Last_Updated stamp that day" as proof of a copied day. But two all-present days are normal, and Last_Updated keeps only each student's latest stamp. The run-once flag is per class label, so seeding, renaming and clearing re-run it.
+- **Fix:** Remove the heuristic, or gate it on a persisted global `schemaVersion` that predates day-wise attendance. Never run it on seeded data. Introduce a versioned migration framework (see SF-16). **S**
+
+#### SF-11 Excel upload corrupts today / overwrites the wrong class `[DATA-4, UI-4]`
+- **Evidence:** `evidence/data/p7_upload.cjs`: uploading a file with old marks immediately records them as **today's** attendance. `evidence/ui/manage.js`: uploading `Class_6A_backup.xlsx` while on 7C replaced Class 6A (40 students → 1) without naming it. A file with no class label shows under "Class 6A" and is gone after reload (`screenshots/93-upload-no-class.png`).
+- **Root cause:** `loadUploadedWorkbook` (`useShikshaStore.ts:842-885`) skips `hydrateDay`, so the persistence effect saves the file's status column as today. It trusts `detectClassLabel` and silently drops an empty label. The confirm text is generic.
+- **Fix:** An import wizard: choose the target class (pre-filled), warn "Replace Class 6A: 40 → 1 students?", back up automatically, map columns, preview, and import the status column only into the date it belongs to. **M**
+
+#### SF-12 No backup of dated attendance history `[DATA-5]`
+- **Evidence:** `exportWorkbookXlsx` (`xlsxIO.ts:95-108`) writes only the visible sheets and the SMS queue. History (`attHistory.<class>`) and reading checks are never exported, and re-import puts the status into today (SF-11).
+- **Root cause (RC-1, RC-3):** History is a separate store that the file format doesn't model, and there is no server copy.
+- **Impact:** Any loss (cleared browser data, new phone, SF-03, SF-09, SF-10, SF-16) is permanent. The "portal-ready" export holds one day.
+- **Fix:** Export a day-wise `Attendance_History` sheet plus a metadata sheet with a schema version, and read it back on import. Offer JSON backup/restore. Long term: server storage. **M**
+
+#### SF-13 API keys exposed `[INT-4, UI-12]`
+- **Evidence:** Building with fake `VITE_*` keys put all four literally into `dist/assets/index-*.js`, and the Dockerfile bakes them in as build args. Settings keys sit in plaintext in `shikshaflow.settings.v1`; logged in as a teacher, `localStorage` still returns them, and teacher commands spend the headteacher's keys. The current `dist/` and git history contain **no** real keys (verified).
+- **Root cause (RC-1):** No server-side secret holder.
+- **Impact:** If the Vercel project has any `VITE_*` key set, anyone visiting the site can extract it and run up the bill. Which variables are set on Vercel could not be checked from the sandbox; **check the Vercel dashboard**.
+- **Fix:** Vercel serverless functions (or a small service behind nginx) that hold the keys and proxy Gemini, Groq and Sarvam. Never ship `VITE_*` keys in public builds. Keep Settings keys only for a self-hosted single-device mode, with a clear warning. **M**
+
+#### SF-14 Sarvam voice on Vercel: proxy fix unmerged `[INT-1, INT-2]`
+- **Evidence:** `sarvamTranscribe.ts:15-18` uses the `/sarvam-api` proxy only on localhost/LAN hosts or in dev, so on `shikshaflow-three.vercel.app` the browser calls `https://api.sarvam.ai` directly. There is no `vercel.json` on `main`. The fix (commit `f61297c`: a `vercel.json` rewrite and always using the proxy path) **exists only on branch `claude/determined-meitner-tq8ljd`**. Docker: on a real domain or a 172.x address the app also bypasses nginx, and with plain `docker run` the nginx resolver `127.0.0.11` refuses (reproduced: 502 after 5 s).
+- **Root cause (RC-5):** Proxy use is decided by a hostname allow-list rather than by whether a proxy exists, and the fix was never merged.
+- **Impact:** If Sarvam does not allow browser (CORS) calls (unverified; the code's own comments expect a block), the headline "Sarvam for Hindi/Telugu" voice fails on the live site. Every tap pays for a failed call before falling back.
+- **Fix:** Merge `f61297c`. Always use the relative path on http(s). In nginx use `${NGINX_LOCAL_RESOLVERS}` and `proxy_ssl_verify on`. Fold it into the SF-13 serverless proxy. **S**
+
+#### SF-15 Client-only auth is bypassable `[DATA-6, UI-9]`
+- **Evidence:** Lockout resets on reload (`useAuth.ts:33`, in-memory). `sessionStorage.setItem('shikshaflow.session.v1','u-rao')` + reload logs in as the headteacher. Editing `users.v1` promotes a teacher. The headteacher PIN was cracked from its stored hash in 16 ms (deterministic salt `shikshaflow:<id>`). Deleting `users.v1` restores the published PINs 1111/2222/9999.
+- **Root cause (RC-1):** Identity and roles live in editable client storage. The code itself notes it is "not account security" (`users.ts:1-5`).
+- **Impact:** Role restrictions, audit attribution (SF-29) and key protection (SF-13) can't be relied on against a curious colleague or pupil.
+- **Fix:** Short term (S): persist lockout with backoff, use PBKDF2 with a random salt, 6-digit PINs, never silently re-seed known PINs, hide demo PINs outside demo mode. Real fix (L): server-side auth.
+
+### Medium
+
+| ID | Evidence | Root cause | Fix (effort) |
+|---|---|---|---|
+| **SF-16** Storage-full silent `[DATA-7]` | `data/p6_quota.cjs`: with storage full, audit/undo/sync writes fail while the toast says "Saved on this phone"; one failed audit write drops 1,500 events | `save()` returns false and callers ignore it (`storage.ts:100`); one blob per object; no budget; no schema version | Single write function that reports failure and prompts an export; move to IndexedDB + `navigator.storage.persist()`; drop the `workbook.v1` mirror; versioned migrations (M) |
+| **SF-17** Name is the identity `[DATA-11, UI-11]` | Two "Ravi Kumar" rows collide in history; renaming orphans 3 absences; removing Sita renumbers every roll number (`ManageModal.tsx:120`) | No stable student ID | Hidden `Student_ID`, history keyed by ID, keep Roll_No as entered, cascade renames (M-L) |
+| **SF-18** Real registers import badly `[DATA-10]` | Title row → one column; Hindi headers → `role: unknown` (`schema.ts:44-49` strips non-ASCII); CSV turns roll "01" into 1 | Header assumed on row 1; ASCII-only header matcher | Score the first ~10 rows to find the header; Devanagari/Telugu header synonyms; read roll and phone as text (M) |
+| **SF-19** Advisory guardrails `[NLU-9]` | "MDM 50" (roster 40) and "Class 3B: …" while 6A is open save with one "ok" | `blocking: false` at `planner.ts:330-349, 385-393, 830-840` | Block meals > roster and a class mismatch, with an explicit override (S) |
+| **SF-20** False privacy claim `[NLU-10]` | Captured request: transcript with "Ravi Kumar 18 … 9876543210" sent to Gemini/Groq; follow-up context sends pending marks and full names | README describes only the schema part of the payload | Correct the README and Settings text; optionally redact 10+ digit runs and pending marks (S/M) |
+| **SF-21** LLM can stage unrelated changes `[NLU-11]` | Mocked reply turns "Ravi absent" into the removal of 3 other students (trace says "1 absent"); injection sets parent phones; `setCell` mark 999 not blocked | `coerceIntent` checks types, not consistency with the transcript; `setCell` path skips range checks; phone column unprotected | Gate removals/edits on cue words in the transcript; list every change type in the spoken summary; validate `setCell` like marks; protect phone (M) |
+| **SF-22** Parsing gaps `[NLU-6/7/8]` | "Roll number 5 absent" → count mismatch; "tees present" → "No student Tees"; "15 out of 25" written into a /20 column; two Maths columns → first chosen | `roll` is a stop-word; number tables stop at 20 (`normalize.ts:13-19`); no `outOf` on marks; `findSubjectColumn` returns `pool[0]` | Roll-number lookup; full 1-100 Hindi/Telugu tables; carry and check `outOf`; ask when several columns match (S each) |
+| **SF-23** First attendance tab wins `[NLU-13]` | `Attendance_Nov` before `Attendance` receives today's roll call | `schema.ts:105-114` takes tab order | Prefer the current month or ask once per workbook (S-M) |
+| **SF-24** Noise gate not real `[INT-8, NLU-12]` | Meter is random (`useNoiseMeter.ts`); with the saved "noisy" toggle, **typed** commands are rejected; "Ravi absent... Sita absent..." rejected as garbled | Demo stand-in never replaced; gate applied to typed text | Derive dB from recorder RMS; gate mic input only; don't persist the demo toggle; drop "..." as a garble marker (M) |
+| **SF-25** Wispr Flow `[INT-11, INT-3]` | Sends `{type:'append', audio, position}`, while current docs describe `audio_packets`; with the app set offline, audio still sent over WebSocket (`useVoice.ts:166` lacks `&& cloud`) | Built before API access; missing online guard | Implement against the official schema with a fixture test; add `&& cloud`; treat any 4xx as a hard failure (S-M) |
+| **SF-26** Native script unreadable `[INT-7, NLU-15]` | `parseLocal('रवि नहीं आया')` → no absentees; Groq backup for hi/te returns native script | Roman-only tokenizer; Groq called with `language=hi/te` | Transliterate Devanagari/Telugu → Roman before parsing, or request Roman output (S-M) |
+| **SF-27** Reading check `[INT-5, UI-15]` | Only `wisprKey` passed (`ReadingCheck.tsx:60`); recorder stops at 25 s or a 1.4 s pause, and the level-3 passage takes about 68 s at 30 wpm; "2" vs "two" scored missed; "Demo" saves a fake result to the real child | Reuses the short push-to-talk recorder; demo uses the real save path | Pass all keys; long-form recording mode; normalise numbers; don't persist demo runs; manual tap-to-score mode (M) |
+| **SF-28** One-tap destructive actions `[UI-10, DATA-12]` | A teacher deletes the `Status` column (voice then says "No attendance tab"); "Mark all Present", "Remove staff" and "Load demo classes" overwrite with no confirm (Load demo wipes real 6A/3B and hides other classes) | Core columns unprotected; no confirm/undo for structural or bulk edits (RC-2) | Protect core columns; route bulk edits through commit/undo; confirm and merge on Load demo (M) |
+| **SF-29** Audit log trust `[DATA-8, DATA-14, UI-19f]` | Events editable in localStorage, no hash chain; repair job logs as "Unknown"; actor not reset on logout; Ctrl+Z undoes the previous user's commit, logged as the new user | Mutable client array; module-level actor; device-global undo stack | Hash-chained append-only log; explicit actor; clear the undo stack on logout; server upload for durability (S/L) |
+| **SF-30** WhatsApp text claims absence `[UI-8]` | Chandu (100% attendance, reading flag) gets "Chandu has been absent – is everything okay?" | `RiskCard.tsx:24` hard-codes one template | Build the text from `risk.reasons`, per language (S) |
+| **SF-31** CSV formula injection `[UI-13]` | Student name `=HYPERLINK(…)` exported verbatim in register CSV and activity CSV (.xlsx export is safe) | No CSV cell escaping (`xlsxIO.ts:122-127`, `ActivityLog.tsx:91-98`) | Prefix `= + - @ \t \r` with `'`; validate imported names (S) |
+| **SF-32** Corrections & short replies `[UI-7]` | "Sita nahi, Pooja absent" keeps Sita and adds Pooja; "confirm"/"undo" dictated never auto-run | No "X nahi" removal grammar; auto-run requires ≥ 8 characters (`VoiceHub.tsx:28`) | Auto-run known reply words regardless of length; parse "X nahi / not X" as a removal (S-M) |
+| **SF-33** No offline shell / heavy bundle `[UI-17]` | Offline reload → blank page; slow 3G + 6× CPU → 7.2 s blank; one 935 KB chunk including SheetJS | Plain SPA; no service worker; no code-splitting | vite-plugin-pwa precache; inline loading shell; lazy-load SheetJS, Manage, Reports, Excel view (S-M) |
+| **SF-34** Dependency advisories `[INT-10]` | `npm audit --omit=dev`: xlsx high (prototype pollution, ReDoS), no npm fix; full audit 7 (2 critical, dev only) | SheetJS stopped publishing to npm at 0.18.5; vite 5 / vitest 2 | Install xlsx from cdn.sheetjs.com (0.20.x); upgrade vite/vitest (S-M) |
+| **SF-35** Date parsing `[DATA-9, DATA-14]` | Excel serial dates import a day early under Node in Asia/Kolkata (Chromium fine; Firefox/Safari untested); `"31-02-2026"` accepted; `"12/05/2026"` read as May 12 | Relies on SheetJS local-Date conversion; no date validation | `cellDates:false` + existing UTC conversion; validate by round-trip (S) |
+| **SF-36** No CI; tests miss real failures `[NLU-18]` | `.github/` absent, 0 workflows; Vercel deploys every push; 98 agent tests use 3-12 students and demo sentences | Tests built around the demo script | GitHub Action running `tsc`, `vitest` and `build` on PRs, required before merge; turn the 77-command battery into a table-driven test on the 40-student roster (S + M) |
+
+### Low
+
+| ID | Summary | Fix |
+|---|---|---|
+| **SF-37** `[INT-9]` | No CSP, X-Frame-Options, nosniff, Referrer-Policy or Permissions-Policy (nginx or Vercel); nginx version disclosed; `index.html` cacheable | Add the headers in nginx and `vercel.json`; `server_tokens off`; `no-cache` on `index.html` (S) |
+| **SF-38** `[DATA-13]` | A draft open at midnight → app stays on yesterday afterwards (banner warns); `dayRef` updated before the dirty check (`useShikshaStore.ts:1168-1175`) | Update `dayRef` only when the rollover happens (S) |
+| **SF-39** `[INT-6]` | A rejected Sarvam key is retried on every tap when Groq succeeds; going offline mid-recording sends to Wispr with an empty key and the stop button stops working | Capture the engine and key at recording start; record dead engines on any hard failure (S) |
+| **SF-40** `[UI-14]` | "Open in SMS app" marks "Sent" even if nothing opened; iOS needs `&body=` (unverified) | Status "Opened"; ask "Did you send it?" on return; choose the separator per platform (S) |
+| **SF-41** `[NLU-14]` | "6A aur 3B dono mein sab present" marks only 3B; multi-class questions are ignored | Share the predicate across empty segments; pass queries through (S) |
+| **SF-42** `[UI-16, UI-18]` | Mic greys out with no reason in Firefox; no focus trap in modals; unlabeled inputs; 15 px buttons; some contrast below WCAG | Inline hint + "Type instead"; shared focus-trapped `<Modal>`; 44 px targets (S-M) |
+| **SF-43** `[DATA-14]` | 74.5% shows as 75% and isn't flagged; Reports counts future days and uses row 1's max marks for all rows | Compare unrounded values; filter `<= today`; per-row max (S) |
+| **SF-44** misc | Diary topic lost after "taught" (`localParser.ts:601-610`); back-fill stamps the current time; MDM rows out of date order; no `beforeunload` guard for drafts; SheetViewer mounted twice on phones; activity CSV filename uses the UTC date; worst-case LLM wait about 49 s (no global deadline); resampler has no anti-alias filter; no `voiceschanged` listener | Individually S |
+| **SF-45** | README drift: demo chip names and "Undo Last Commit" button; "does not do its own speech recognition"; engine order missing Sarvam; "rejects input above 70 dB"; "works fully offline"; privacy statement (SF-20) | Rewrite README sections to match behaviour; mark simulated features clearly (S) |
+
+---
+
+## 7. Dependencies between issues and recommended order of work
+
+```
+RC-1 No backend ──► SF-13 keys, SF-15 auth, SF-29 audit, SF-12 backup, SF-09 conflicts, sync
+     │
+     └─ RC-2 store authorization (SF-03, SF-04, SF-28) can be done now, without a backend,
+             and becomes the server-side check later
+
+RC-3 storage model ──► SF-17 stable IDs must come before SF-12 history export and SF-11 import wizard
+                       (otherwise exported history is keyed by names that change)
+                   └─► schemaVersion/migrations must come before removing SF-10's heuristic safely
+
+RC-4 parser grammar ──► SF-01/02/06/07/32 share one fix: a small intent grammar
+                        (negation operator, exception list, date phrase, object of verb)
+                   └─► "block when unsure" policy (SF-05, SF-19, SF-21) is a separate small change
+                        in the planner that protects against every future parser gap
+
+SF-36 CI + table-driven tests should land FIRST, so each fix above is locked in
+```
+
+### Phase 0: today (hours)
+1. Merge the Vercel fix `f61297c` (SF-14).
+2. Hide "Clear Register" for teachers (SF-03, symptom-level stop-gap) and add `&& cloud` for Wispr (SF-25).
+3. Check the Vercel dashboard: remove any `VITE_*` API keys from the public project (SF-13).
+4. Add a CI workflow (`tsc -b`, `vitest run`, `vite build`) and make it required for `main` (SF-36).
+
+### Phase 1: record correctness (about 1 week)
+5. Convert the 77-command battery into a table-driven test on the 40-student roster (SF-36).
+6. Parser grammar: negation operator, exceptions, date phrases, removal object, roll numbers, number words to 100 (SF-01, 02, 06, 07, 22).
+7. Planner "block when unsure" policy: non-exact names, unparsed roster names, reversals of saved marks, meals > roster, class mismatch, LLM changes not supported by the transcript (SF-05, 08, 19, 21).
+8. Store-level `authorize()` + atomic `startSession(user)` (SF-03, 04, 28).
+
+### Phase 2: data integrity (about 1-2 weeks)
+9. Stable `Student_ID` + `schemaVersion` + migrations; remove the day-repair heuristic (SF-17, 10).
+10. IndexedDB with per-day records, revision checks and cross-tab locking; surface write failures (SF-09, 16).
+11. History in export/import + import wizard + real-world header detection (SF-12, 11, 18, 35).
+12. CSV escaping, WhatsApp text, xlsx from the SheetJS CDN (SF-31, 30, 34).
+
+### Phase 3: architecture (2-4 weeks)
+13. Minimal backend (Vercel functions + a hosted DB such as Supabase or Firebase): key-holding proxy for AI and voice, real accounts and roles, server-side authorization, server copy of records and audit log, real sync (RC-1: SF-13, 15, 29, 12; sync).
+14. PWA offline shell, code-splitting, security headers (SF-33, 37).
+15. Replace the demo stand-ins: real noise level, verified Wispr protocol, reading-check long-form mode (SF-24, 25, 27).
+
+---
+
+## 8. What was verified as working (evidence summary)
+
+- **Build and tests:** `tsc -b` clean, `vitest` 156/156, production build OK, no console errors in any flow.
+- **Commit/undo engine:** never mutates its input; undo is an exact deep-equal restore for attendance + MDM + SMS, marks, diary, add/remove students, column edits, multi-class and back-dated history (`evidence/nlu/commit_undo.out`).
+- **Schema detection:** renamed, reordered and extra columns, missing tabs, duplicate exact names (asks) (`noise_schema.out`).
+- **Business math:** attendance %, streaks, the 75% rule, below-pass marks and MDM totals all match hand calculation on demo data; day boundaries correct in UTC, IST and LA (`evidence/data/logic.audit.test.ts`).
+- **Excel round trip:** 1,200 students exported and re-imported with 0 cell differences; formula strings stored as text in .xlsx.
+- **UI flows after reload:** login and logout for all users, typed command → save, cancel, undo, all demo chips, manual attendance + guard, back-fill and future-date block, Excel view edits, class and student management, staff PINs, headteacher overview numbers, activity log filters, `tel:`/`wa.me` links, 360 px layout.
+- **Voice plumbing:** WAV encoding correct at 8-48 kHz; Sarvam and Groq request formats match the docs; Gemini endpoint reachable with correct CORS; fallback chain Sarvam → Groq → browser behaves as described; no XSS sinks; `sms:`/`tel:` links not injectable.
+- **No secrets** in the current build output or anywhere in git history.
+
+---
+
+## 9. Not verified (and how to close each gap)
+
+| Gap | Why | How to close |
+|---|---|---|
+| Live vercel.app behaviour, its env vars and response headers | Sandbox network blocks vercel.app | Open DevTools on the live site: Network tab during a Sarvam mic tap (CORS error?), Sources → search the JS for `AIza`/`gsk_`; check Vercel → Settings → Environment Variables |
+| Whether Sarvam and Groq allow browser CORS | Hosts blocked | Same DevTools check, or `curl -X OPTIONS` from an unrestricted machine |
+| Real Gemini/Groq model behaviour on negation/dates | No keys or network | Run the evidence battery with a real key |
+| Real Wispr protocol | Invite-only API, docs unreachable | Test with an approved key |
+| Real microphones, low-end Android performance, iOS `sms:` | No devices | Manual device test pass |
+| Firefox/Safari date import (SF-35) | Only Chromium + Node available | Run `evidence/data/xlsxdate.audit.test.ts` logic in those browsers |
+| Full `docker compose up --build` | `npm ci` failed inside the sandbox's Docker (network quirk) | Run locally; nginx stage was tested separately |
+
+---
+
+## Appendix A: Mapping to raw audit IDs
+
+| Consolidated | Raw IDs |
+|---|---|
+| SF-01…08 | NLU-1, NLU-2, UI-1+DATA-2, UI-2, NLU-3+UI-6, NLU-4, NLU-5, UI-5 |
+| SF-09…15 | DATA-1+UI-3, DATA-3, DATA-4+UI-4, DATA-5, INT-4+UI-12, INT-1+INT-2, DATA-6+UI-9 |
+| SF-16…36 | DATA-7, DATA-11+UI-11, DATA-10, NLU-9, NLU-10, NLU-11, NLU-6/7/8, NLU-13, INT-8+NLU-12, INT-11+INT-3, INT-7+NLU-15, INT-5+UI-15, UI-10+DATA-12, DATA-8+UI-19f, UI-8, UI-13, UI-7, UI-17, INT-10, DATA-9, NLU-18 |
+| SF-37…45 | INT-9, DATA-13, INT-6, UI-14, NLU-14, UI-16+UI-18, DATA-14, NLU-16/17+UI-19+INT-12, UI-19i+INT-12 |
+
+## Appendix B: Reproducing the evidence
+
+The scripts were written against absolute paths in the assessment sandbox. To re-run them, adjust the paths at the top of each script to your checkout, then:
+
+```bash
+npx vite-node docs/assessment/evidence/nlu/battery.ts
+```
+
+```bash
+npx vite build && npx vite preview --port 4174
+```
+
+```bash
+node docs/assessment/evidence/ui/scopeleak.js
+```
+
+Each `*.out` / `*.json` file next to a script is the output captured during this assessment.
