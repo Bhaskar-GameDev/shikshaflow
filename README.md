@@ -28,10 +28,12 @@ npm install
 npm run dev            # http://localhost:5173
 npm run build          # strict type-check + production build in dist/
 npm run build:single   # one self-contained dist-single/index.html (works from a pen drive, no server)
-npm test               # 274 tests: parser, guardrails, day-wise attendance, storage, server API, two-phone sync
+npm test               # 381 tests (395 with TEST_DATABASE_URL): parser, guardrails, attendance, storage, server API, two-phone sync
 ```
 
-No API key is needed. The default parser is deterministic TypeScript and works fully offline.
+No API key is needed. The on-device parser is deterministic TypeScript and needs no connection: typed commands,
+taps, review / save / undo and Excel import / export all work offline. Speech is the part that needs a network
+(see [Voice engines](#voice-engines)); offline, type the update or use a dictation keyboard.
 
 ## School server: accounts and sync
 
@@ -66,34 +68,50 @@ The Excel library loads on demand, so the first screen is about half the size it
 
 ## Try it in 60 seconds
 
-Tap the five **Simulate voice** chips in order:
+Phone-only mode starts with two demo classes: **6A** (40 students) and **3B** (32), with two weeks of history
+(menu -> *Load demo classes* restores them). Log in as Lakshmi Ma'am (1111), open Class 6A, tap
+**Speak an update** and open **Demo and troubleshooting**. The scripted demos play the whole voice flow with no
+mic and no key:
 
-1. **Hinglish Admin** - marks two students absent, adds today's MDM row, drafts a Hindi parent SMS.
-2. **Tenglish Marks** - "Seeta" is matched to Sita Devi; Meena's 25/20 is blocked in amber until fixed.
-3. **Ambiguous Name** - "Ravi" matches two students, so the agent asks instead of guessing.
-4. **Daily Diary** - appends a diary row and cross-checks the head-count against Attendance.
-5. **Noisy Classroom** - garbled audio is rejected before it can be misread.
+1. **Hinglish** - two students absent, the meal count, and a parent message drafted in Hindi.
+2. **Tenglish** - the same in Telugu-English.
+3. **Which Ravi?** - "Ravi" matches two students, so the agent asks instead of guessing.
+4. **Multi-grade** - one sentence for 6A and 3B; each class is planned against its own register.
+5. **Noisy class** - a simulated recording where the voice is barely above the background; it is rejected.
 
-Then press **Undo Last Commit**, flip the **Online** toggle to see commits queue, or upload your own `.xlsx`.
+Nothing is written until you press **Save**. After a save, **Undo** (on the result card, or say "undo") puts the
+register back. *Try it offline (until reload)* in the same section switches the online services off for that
+sitting, to see what works with no signal; it is never saved, so a reload is always back online.
 
-## Voice: Wispr Flow API
+The header's **min saved** counter is a conservative estimate per save (`src/lib/timeSaved.ts`).
 
-The big mic records the teacher, converts the audio to base64 16 kHz 16-bit mono WAV
-(`src/voice/wav.ts`) and sends it to the **Wispr Flow API**: WebSocket first, REST if the socket
-fails (`src/voice/wisprFlow.ts`). The card shows "Transcribed by Wispr Flow · 0.42s".
+## Voice engines
 
-- **Key:** Settings -> Wispr Flow API key (marked *experimental*). There is no build-time key any more.
-- **No key = the next engine:** Sarvam, then Groq, then the browser's speech recognition; the badge says which.
-- **The protocol is still unverified.** Wispr's API is invite-only and its docs could not be reached when this was
-  built. Every endpoint and message field is in the `WISPR` block at the top of `src/voice/wisprFlow.ts`; check them
-  against the docs once a developer account is approved. Offline, Wispr is never called.
+The mic uses the first of these that is available: **Wispr Flow -> Sarvam AI -> Groq Whisper -> the browser's own
+speech recognition**. The cloud engines are used only when online and only when a key is set (Settings in phone-only
+mode, server environment variables on a school server). The badge under the mic names the engine in use, and the
+card shows e.g. "Transcribed by Sarvam AI · 0.6s". If a key is rejected (any 4xx) or the service cannot be reached,
+that engine is skipped from then on and the mic says so: a failed Sarvam recording is retried on Groq when there is
+a Groq key, otherwise the teacher is asked to tap the mic and say it again.
 
-## Demo
+- **Sarvam AI (recommended)**: `saaras:v3`, `mode: translit` (`src/lib/sarvamTranscribe.ts`). It writes Hindi,
+  Telugu and Hinglish in Roman script.
+- **Groq Whisper**: `whisper-large-v3-turbo`, 16 kHz WAV (`src/lib/groqTranscribe.ts`).
+- **Browser speech** (Chrome / Edge): needs internet on most phones. In a browser with no speech recognition
+  (Firefox, some in-app browsers) the mic says so and the teacher types instead.
+- **Wispr Flow API (experimental, unverified)**: WebSocket first, REST if the socket fails
+  (`src/voice/wisprFlow.ts`). Wispr's API is invite-only and its docs could not be reached from the build
+  environment, so the message format has never been checked against the real service. Every endpoint and field is
+  in the `WISPR` block at the top of that file. Treat it as not working until someone with a developer account
+  confirms it.
 
-First launch opens straight into **Class 6A** (40 students) and **3B** (32) with two weeks of history
-(menu -> *Load demo classes* restores them). The four **Try it** buttons play a full voice flow with
-no mic: Hinglish, Tenglish, *Which Ravi?* and *Noisy class*. The header's **min saved** counter is a
-conservative estimate per commit (`src/lib/timeSaved.ts`).
+Recordings are resampled to 16 kHz with a low-pass filter first (`src/voice/wav.ts`). A recording keeps the
+engine and key it started with, even if Settings change while the teacher is speaking.
+
+**Hindi and Telugu script.** If an engine returns देवनागरी or తెలుగు instead of Roman letters, the transcript is
+romanised on the phone before parsing (`src/agent/translit.ts`), so "रवि कुमार और सीता अब्सेंट हैं" is read the
+same as "Ravi Kumar aur Sita absent hain". This is a pronunciation-level conversion matched against the class
+list by sound; unusual spellings can still miss, and then the agent asks.
 
 ## Day-wise register
 
@@ -111,7 +129,7 @@ Attendance is kept per day. The register's single `Status` column shows the sele
 ## Roles: teacher and headteacher
 
 The app opens on a **"Who is using the phone?"** screen: pick your profile, enter a 4-digit PIN
-(phone-only: 5 wrong tries = 30 s lockout; school server: 15 minutes, on every phone). Demo staff: **Lakshmi Ma'am** 1111 (teacher, 6A + 3B, multi-grade),
+(phone-only: 5 wrong tries lock the profile for 30 s, doubling each time up to 15 minutes, and a reload does not reset it; school server: 15 minutes, on every phone). Demo staff: **Lakshmi Ma'am** 1111 (teacher, 6A + 3B, multi-grade),
 **Ramesh Sir** 2222 (teacher, 3B), **Rao Sir** 9999 (headteacher).
 
 | | Teacher | Headteacher |
@@ -160,23 +178,23 @@ logins, logouts, wrong PINs and lockouts.
 - **Multi-grade**: "6A mein Ravi absent, 3B mein Aarav absent" plans each class against its own register,
   saves both with one Confirm, and Undo reverts both (`src/agent/multiClass.ts`).
 
-## Hands-free with Wispr Flow
+## Hands-free with a dictation app
 
-ShikshaFlow does not do its own speech recognition for this: [Wispr Flow](https://wisprflow.ai) types what the
-teacher says into the command box, and the app takes it from there. Wispr Flow needs internet.
+Separately from the mic button, any dictation tool that types into the focused box works: the phone keyboard's
+mic, or a desktop app such as [Wispr Flow](https://wisprflow.ai). The dictation tool does the speech recognition;
+ShikshaFlow reads what it typed.
 
-1. Install Wispr Flow and set it to dictate in **English / Roman script** (the local parser reads Roman script).
-2. Open ShikshaFlow. The command box keeps focus, so the Wispr hotkey always types into it.
-3. Hold the hotkey and speak, e.g. "Ravi absent, 11 present, MDM 10". With **Auto-run on** (the default), the agent
-   runs by itself about a second after Wispr finishes typing and reads the summary aloud.
-4. Keep talking to the card:
-   - "confirm" / "haan theek hai" saves, "cancel" discards, "undo" reverts the last commit.
+1. Open ShikshaFlow and choose *Type instead*. The command box keeps focus, so dictation lands in it.
+2. Speak, e.g. "Ravi absent, 11 present, MDM 10". With **Dictation auto-run on** (the default), the agent runs by
+   itself about a second after the dictation finishes typing and reads the summary aloud.
+3. Keep talking to the card:
+   - "confirm" / "haan theek hai" saves, "cancel" discards, "undo" reverts the last save.
    - When it asks "Which Ravi?", answer with the name ("Ravi Teja"), an ordinal ("pehla wala", "second one",
      "rendava"), or "skip".
 
-Auto-run triggers only when a whole phrase lands at once (dictation or paste); typing by hand never auto-runs.
-The last auto-run phrase is shown under the box with an **Edit** link. Answers are matched in
-`src/agent/voiceReply.ts`.
+Auto-run triggers when a whole phrase lands at once (dictation or paste), or when one of those reply words is
+dictated on its own; typing letter by letter never auto-runs. The last auto-run phrase is shown under the box with
+an **Edit** link. Answers are matched in `src/agent/voiceReply.ts`.
 
 ## How a command flows
 
@@ -184,7 +202,8 @@ The last auto-run phrase is shown under the box with an **Edit** link. Answers a
 | --- | --- | --- |
 | 1. Noise gate | `src/agent/noise.ts` | Rejects recordings where the voice is under 10 dB above the background, garbled transcripts, and low-confidence speech. Typed text is never rejected for noise |
 | 2. Inspect workbook | `src/agent/schema.ts` | Works out which tab is attendance / MDM / marks / diary from its columns - no hard-coded names |
-| 3. Parse | `src/agent/localParser.ts` or `groqParser.ts` | Turns speech into a structured intent |
+| 3. Parse | `geminiParser.ts` -> `groqParser.ts` -> `localParser.ts` | Turns speech into a structured intent. An AI call that takes over 20 s is abandoned and the next parser is used |
+| 3b. Check the AI | `src/agent/verify.ts` | Every name, number, phone number and removal in an AI answer must be traceable to what was actually said; anything else is blocked until the teacher says yes |
 | 4. Route + validate | `src/agent/planner.ts`, `fuzzy.ts` | Levenshtein + phonetic name matching, ambiguity detection, range and head-count checks |
 | 5. Stage | `src/components/DiffCard.tsx` | `[Tab] Row -> Column: Old -> New`, parent SMS drafts, spoken summary |
 | 6. Commit / undo | `src/agent/commit.ts` | The only code that writes to the workbook; every commit is reversible |
@@ -196,16 +215,16 @@ resolution chip or an auto-fix rebuilds the whole plan, so totals, warnings and 
 
 ```
 src/
-  agent/        pipeline, parsers, fuzzy matching, guardrails, planner, commit/undo, SMS templates, tests
-  components/   Header, VoiceHub, DiffCard, SheetViewer, SmsExportsPanel, SettingsModal, ...
-  data/         default Class 6A workbook, demo chips
-  store/        application state, localStorage persistence, undo stack, SMS queue, offline sync queue
-  hooks/        Web Speech recognition
+  agent/        pipeline, parsers, romanisation, AI cross-check, fuzzy matching, planner, commit/undo, SMS templates, tests
+  components/   Header, VoiceHub, DiffCard, SheetViewer, ImportDialog, SmsExportsPanel, SettingsModal, ...
+  data/         default Class 6A workbook, demo classes and scripted demos
+  store/        application state, localStorage persistence, undo stack, SMS queue
+  hooks/        Web Speech recognition, modal focus handling
   voice/        recorder, WAV encoding, speech engines, noise measurement (signal.ts)
-  lib/schoolServer.ts, lib/serverSync.ts   server detection, login, sync queue
+  lib/          xlsx import/export (SheetJS), import column mapping, dates, speech synthesis,
+                schoolServer.ts + serverSync.ts (server detection, login, sync queue)
 server/         the school server: routes, auth, Postgres and in-memory stores, tests
 api/router.ts   Vercel function entry point
-  lib/          xlsx import/export (SheetJS), dates, speech synthesis
 ```
 
 ## Optional Groq mode
@@ -229,9 +248,12 @@ GEMINI_API_KEY=...   # understands the command (src/agent/geminiParser.ts)
 
 On a school server these are server environment variables (never sent to phones). In phone-only mode, type them
 into Settings (headteacher login). Command parsing order: Gemini -> Groq -> on-device
-parser. Gemini only extracts meaning into a strict JSON shape that is re-validated; name matching, guardrails and
-the diff stay deterministic, and phone numbers and marks are never sent. If a voice key is rejected or unreachable,
-the mic switches to the next engine (in the end the phone's own speech) and says so.
+parser. The AI only extracts meaning into a strict JSON shape that is re-validated and then checked against the
+transcript (`src/agent/verify.ts`); name matching, guardrails and the diff stay deterministic. What the AI
+service receives is the same as in Groq mode above: the words spoken (including any name, mark or phone number the
+teacher said aloud), the tab and column names, and the pending change on a follow-up. The class list and the phone
+numbers and marks already in the register are not sent. If a voice key is rejected or unreachable, the mic switches
+to the next engine (in the end the phone's own speech) and says so.
 
 ## Daily home and manual attendance
 
@@ -260,27 +282,16 @@ class, the register date, a short summary of the pending preview and any open qu
 
 - "Sorry, make that 16" revises the pending value; if it could be several values the app asks which.
 - "Also mark Sita absent" adds to the preview and keeps what is there.
+- "Sita nahi, Pooja" / "not Sita, Pooja" / "Sita ki jagah Pooja" takes Sita out of the preview and puts Pooja in
+  her place. This is handled on the phone, before any AI is asked.
 - "Ravi Teja" answers "Which Ravi?" without repeating the command.
 - "Who was absent yesterday?" is answered from the attendance saved on this phone and changes nothing.
 - If the AI fails mid-correction the preview is kept and a recovery message is shown. The card's
   "How this was handled" list shows which parser handled the turn (Gemini, Groq or on-device) and what failed.
 
-## Sarvam AI voice (recommended)
-
-With `SARVAM_API_KEY` on the school server (or Settings -> Sarvam AI speech key), the mic sends audio to Sarvam AI
-(`saaras:v3`, `mode: translit`, `src/lib/sarvamTranscribe.ts`). Sarvam writes Hindi, Telugu and Hinglish in Roman
-script, which the on-device parser reads. If a Sarvam call fails, the same recording is retried on Groq Whisper.
-Engine order: Wispr Flow -> Sarvam AI -> Groq Whisper -> browser speech (cloud engines only when online).
-
-## Groq voice transcription
-
-When there is no Wispr Flow key but there is a Groq key, the mic records with the same recorder
-(auto-stops after a pause) and sends a 16 kHz WAV to Groq Whisper (`whisper-large-v3-turbo`,
-`src/lib/groqTranscribe.ts`). Engine order: Wispr Flow -> Groq Whisper (online only) -> browser speech.
-The badge shows "Groq Whisper" and the card shows "Transcribed by Groq Whisper · 0.6s".
-
-The key is `GROQ_API_KEY` on the school server, or Settings in phone-only mode. A key saved in Settings
-overrides the server's.
+Voice keys work the same way: `SARVAM_API_KEY` / `GROQ_API_KEY` on the school server, or Settings in phone-only
+mode. A key saved in Settings overrides the server's. The engines and their order are under
+[Voice engines](#voice-engines).
 
 ## Data on this phone: backup, import and two tabs
 
@@ -292,6 +303,12 @@ overrides the server's.
   register's Status column is not saved as today's attendance, because the file does not say which day
   it is for. Files whose student names repeat are refused. Title rows above the header, Hindi/Telugu
   column titles, roll numbers like "01" and day-first dates (05/12/2026 = 5 December) are understood.
+- **Columns can be matched by hand.** The dialog shows which tab and columns were read as the student list
+  ("Read as: Sr | Pupil | Mobile") with a sample row. If the name column could not be recognised it asks; otherwise
+  the choices are under *Change which columns are used*. The chosen columns are renamed to the standard ones on
+  import (`src/lib/importMapping.ts`), so voice commands and reports find them.
+- **Exports are in date order.** Meal and diary rows saved for an earlier day are stored where they were added
+  (Undo depends on that) and sorted by date in the .xlsx and CSV files.
 - **Every student has a hidden permanent `Student_ID`.** Renaming a student carries their attendance
   history, marks and reading checks to the new name. Removing a student no longer renumbers the
   others' roll numbers. A name that is already in the class cannot be added again.
@@ -311,11 +328,17 @@ overrides the server's.
 - **Sync** - real when a school server is configured (see above). In phone-only mode nothing is uploaded and the
   badge says "This phone only".
 - **Reading check** - uses every voice engine (Sarvam, Groq, browser) in long-form mode: pauses up to 5 s and
-  readings up to 2.5 minutes. The demo reading is shown but never saved. Results are not synced to the server yet.
-- **Wispr Flow** - protocol unverified (see above).
-- **"Simulate offline"** in Settings is a developer toggle for testing the offline path.
+  readings up to 2.5 minutes. The demo reading is shown but never saved. On a school server, reading checks travel
+  with the class register and are merged by check, so two phones never overwrite each other's.
+- **Wispr Flow** - protocol unverified (see [Voice engines](#voice-engines)).
+- **"Try it offline (until reload)"** under *Demo and troubleshooting* is a test switch for the offline path. It is
+  not saved.
+- **Phone-only logins** - PINs on the device keep colleagues out of each other's registers on a shared phone. They
+  are not security against someone who can open the browser's developer tools. Only the school server gives real
+  accounts.
 - **SMS** - messages are drafted and queued; "Open in SMS app" hands the text to the phone's own
-  messaging app. Nothing is sent automatically.
+  messaging app. Nothing is sent automatically, and the app cannot see whether the teacher pressed send: a message
+  shows "Opened - not confirmed" until the teacher answers "Did you send it?".
 
 ## Notes for production
 
@@ -323,10 +346,13 @@ overrides the server's.
   `nginx.conf`; `vite preview` serves the same ones.
 - `xlsx` comes from SheetJS's own CDN (0.20.3, `https://cdn.sheetjs.com`): the npm package stopped at
   0.18.5, which has known advisories for parsing untrusted files. `npm install` needs that host.
-- Browser speech recognition (Chrome/Edge) needs internet. Offline, dictate into the transcript box with
-  Wispr Flow or type; the agent itself needs no connection.
-- The local parser reads Roman-script Hinglish/Tenglish. Native-script (Devanagari/Telugu) transcripts
-  need Groq mode.
+- Browser speech recognition (Chrome/Edge) needs internet. Offline, type or use the keyboard's own dictation;
+  the agent itself needs no connection.
+- The on-device parser reads Roman-script Hinglish / Tenglish and romanised Devanagari / Telugu
+  (`src/agent/translit.ts`). It knows the register vocabulary (attendance, meals, marks, diary, SMS), not free
+  conversation; anything else needs an AI key.
+- A month-named tab ("Attendance_Dec") is preferred over other months' tabs when a workbook has several of the
+  same kind (`src/agent/schema.ts`).
 
 ## Docker
 
@@ -334,6 +360,9 @@ Build and run the production build served by nginx:
 
 ```bash
 docker build -t shikshaflow .
+```
+
+```bash
 docker run -p 8080:80 shikshaflow
 ```
 
@@ -344,3 +373,7 @@ docker compose up -d --build
 ```
 
 Then open http://localhost:8080.
+
+`nginx.conf` is installed as a template: when the container starts, the Sarvam proxy (`/sarvam-api/`) is pointed
+at the DNS servers the container itself uses, so it works with plain `docker run` as well as Compose, and it
+checks Sarvam's certificate before forwarding a recording.

@@ -20,6 +20,60 @@ export const USERS_KEY = 'shikshaflow.users.v1';
 export const SESSION_KEY = 'shikshaflow.session.v1';
 export const MAX_ATTEMPTS = 5;
 export const LOCKOUT_MS = 30_000;
+export const MAX_LOCKOUT_MS = 15 * 60_000;
+/** Wrong-PIN counts for phone-only logins. Kept on the phone so that reloading the page does not give five fresh tries. */
+export const PIN_FAILURES_KEY = 'shikshaflow.pinFailures.v1';
+
+export interface PinFailure {
+  /** Wrong PINs since the last lock or success. */
+  count: number;
+  /** Locked until this time (ms); 0 when not locked. */
+  until: number;
+  /** Locks in a row with no successful login between them; each one doubles the wait. */
+  locks: number;
+}
+
+export type PinFailures = Record<string, PinFailure>;
+
+export function loadPinFailures(): PinFailures {
+  try {
+    const v = JSON.parse(window.localStorage.getItem(PIN_FAILURES_KEY) ?? '{}') as unknown;
+    if (typeof v !== 'object' || v === null || Array.isArray(v)) return {};
+    const out: PinFailures = {};
+    for (const [id, f] of Object.entries(v as Record<string, Partial<PinFailure> | null>)) {
+      if (f && typeof f.count === 'number' && typeof f.until === 'number' && typeof f.locks === 'number') out[id] = { count: f.count, until: f.until, locks: f.locks };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function savePinFailures(all: PinFailures): void {
+  try {
+    window.localStorage.setItem(PIN_FAILURES_KEY, JSON.stringify(all));
+  } catch {
+    /* storage full or blocked: the counts then last only until reload */
+  }
+}
+
+/**
+ * The record after one more wrong PIN. The fifth wrong PIN locks the profile: 30 s the first time,
+ * then twice as long each time (1, 2, 4, 8 min) up to 15 minutes, until a correct PIN resets it.
+ * A phone clock set backwards cannot shorten a lock by more than the lock's own length.
+ */
+export function afterWrongPin(prev: PinFailure | undefined, now: number): PinFailure {
+  const f = prev ?? { count: 0, until: 0, locks: 0 };
+  const count = f.count + 1;
+  if (count < MAX_ATTEMPTS) return { count, until: 0, locks: f.locks };
+  return { count: 0, until: now + Math.min(LOCKOUT_MS * 2 ** f.locks, MAX_LOCKOUT_MS), locks: f.locks + 1 };
+}
+
+/** Milliseconds this profile is still locked for (0 = not locked). */
+export function lockedForMs(f: PinFailure | undefined, now: number): number {
+  if (!f || f.until <= now) return 0;
+  return Math.min(f.until - now, MAX_LOCKOUT_MS);
+}
 
 export const ROLE_LABEL: Record<Role, string> = { teacher: 'Teacher', headteacher: 'Headteacher' };
 

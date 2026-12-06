@@ -20,7 +20,7 @@ export function StorageWarning({ problem, onBackup }: Props) {
           ? "This phone's storage is full: the latest change was NOT saved."
           : 'This browser is not letting ShikshaFlow save (private mode?): changes will be lost when the page closes.'}
       </p>
-      <button type="button" className="btn-primary min-h-10" onClick={onBackup}>
+      <button type="button" className="btn-primary" onClick={onBackup}>
         <Download size={16} aria-hidden />
         Download backup
       </button>

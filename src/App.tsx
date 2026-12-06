@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { ArrowLeft, LogOut } from 'lucide-react';
 import { useAuth } from './auth/useAuth';
 import { StorageWarning } from './components/StorageWarning';
@@ -29,8 +29,25 @@ const StudentsModal = lazy(() => import('./components/StudentProfile').then((m) 
 
 const PANEL_TITLE: Record<Panel, string> = { sheet: 'Live register', sms: 'Parent messages', reports: 'Reports' };
 
+/** Tailwind's `lg` breakpoint: the two-pane desktop layout starts here. */
+const DESKTOP_QUERY = '(min-width: 1024px)';
+function useIsDesktop(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      const mq = window.matchMedia(DESKTOP_QUERY);
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    },
+    () => window.matchMedia(DESKTOP_QUERY).matches,
+    () => false,
+  );
+}
+
 export default function App() {
   const store = useShikshaStore();
+  // The register grid is heavy. On a phone the side pane is only hidden by CSS, so it used to be
+  // mounted there too, and twice while a panel was open (SF-44). Each layout now mounts its own.
+  const isDesktop = useIsDesktop();
   const auth = useAuth();
   const user = auth.user;
   const isHead = user?.role === 'headteacher';
@@ -180,15 +197,17 @@ export default function App() {
             readingRequest={readingRequest}
           />
         </section>
-        <section aria-label="Live register" className="hidden h-full min-h-0 lg:block">
-          <SheetViewer store={store} onRequestReset={isHead ? requestReset : null} />
-        </section>
+        {isDesktop && (
+          <section aria-label="Live register" className="hidden h-full min-h-0 lg:block">
+            <SheetViewer store={store} onRequestReset={isHead ? requestReset : null} />
+          </section>
+        )}
       </main>
 
-      {panel && (
+      {panel && !isDesktop && (
         <div className="fixed inset-0 z-30 flex flex-col bg-canvas lg:hidden" role="dialog" aria-label={PANEL_TITLE[panel]}>
           <div className="flex shrink-0 items-center gap-2 bg-ink px-2 py-2 text-white">
-            <button type="button" onClick={() => setPanel(null)} className="inline-flex h-10 w-10 items-center justify-center rounded-lg hover:bg-white/15">
+            <button type="button" onClick={() => setPanel(null)} className="icon-btn hover:bg-white/15">
               <ArrowLeft size={20} aria-hidden />
               <span className="sr-only">Back</span>
             </button>
@@ -263,8 +282,8 @@ export default function App() {
         classLabels={store.classList.map((c) => c.label)}
         studentCount={store.classStudentCount}
         onCancel={cancelUpload}
-        onConfirm={(label) => {
-          if (pendingUpload && store.importWorkbook(pendingUpload, label)) setPendingUpload(null);
+        onConfirm={(label, workbook) => {
+          if (pendingUpload && store.importWorkbook({ ...pendingUpload, workbook }, label)) setPendingUpload(null);
         }}
       />}
       </Suspense>

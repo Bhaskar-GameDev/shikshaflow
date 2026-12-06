@@ -3,11 +3,27 @@ import type { ReadingCheck } from './reading';
 
 /** Per-student facts for the profile screen and the "needs attention" alert. Pure functions. */
 
+/** Below this attendance percentage a student is flagged. Compared against the unrounded value. */
+export const ATTENDANCE_FLOOR = 75;
+
+/**
+ * A percentage as shown to the teacher. Whole numbers, except when rounding would lift the value
+ * onto a cut-off it is really below: 74.5% used to be shown as "75%" next to a "below 75%" flag, or
+ * not flagged at all (SF-43). Those values keep one decimal, cut not rounded (74.96 -> "74.9").
+ */
+export function pctText(value: number, cutoffs: number[] = [ATTENDANCE_FLOOR]): string {
+  const rounded = Math.round(value);
+  if (cutoffs.some((c) => value < c && rounded >= c)) return (Math.floor(value * 10 + 1e-9) / 10).toFixed(1); // 1e-9: 0.596 * 100 is 59.59999… in floating point and must still read 59.6
+  return String(rounded);
+}
+
 export interface AttendanceStats {
   present: number;
   absent: number;
-  /** 0..100, null when nothing is recorded yet. */
+  /** 0..100, NOT rounded, null when nothing is recorded yet. Compare this; show `pctLabel`. */
   pct: number | null;
+  /** `pct` for display ("92", or "74.5" just under the 75% line), null when nothing is recorded. */
+  pctLabel: string | null;
   /** Consecutive recorded days absent, counting back from the latest recorded day. */
   absentStreak: number;
   /** ISO dates absent in the current month (from `today`), newest first. */
@@ -38,7 +54,8 @@ export function attendanceFor(name: string, history: AttendanceHistory, today: s
   const absentThisMonth = dates.filter((d) => d.startsWith(month) && history[d]?.[name] === 'Absent').reverse();
   const recent = dates.slice(-14).map((date) => ({ date, status: history[date]?.[name] ?? '' }));
   const total = present + absent;
-  return { present, absent, pct: total > 0 ? Math.round((present / total) * 100) : null, absentStreak, absentThisMonth, recent };
+  const pct = total > 0 ? (present / total) * 100 : null;
+  return { present, absent, pct, pctLabel: pct === null ? null : pctText(pct), absentStreak, absentThisMonth, recent };
 }
 
 export interface MarkStat {
@@ -68,7 +85,6 @@ export interface Risk {
   score: number;
 }
 
-const ATTENDANCE_FLOOR = 75;
 const STREAK_ALERT = 3;
 const READING_FLOOR = 0.6;
 const PASS = 0.35;
@@ -92,14 +108,15 @@ export function computeRisks(
       score += 10 + att.absentStreak;
     }
     if (att.pct !== null && att.present + att.absent >= 5 && att.pct < ATTENDANCE_FLOOR) {
-      reasons.push(`Attendance ${att.pct}%`);
+      reasons.push(`Attendance ${att.pctLabel}%`);
       score += 6;
     }
     const checks = reading.filter((r) => r.student === name).sort((a, b) => a.at.localeCompare(b.at));
     const last = checks[checks.length - 1];
     const prev = checks[checks.length - 2];
     if (last && last.accuracy < READING_FLOOR) {
-      reasons.push(`Reading accuracy ${Math.round(last.accuracy * 100)}%`);
+      // Same rule as attendance: 59.6% must not read "60%" beside a "below 60%" flag.
+      reasons.push(`Reading accuracy ${pctText(last.accuracy * 100, [READING_FLOOR * 100])}%`);
       score += 5;
     } else if (last && prev && last.wpm < prev.wpm * 0.8) {
       reasons.push(`Reading speed dropped ${prev.wpm} → ${last.wpm} wpm`);
@@ -125,7 +142,7 @@ export function parentMessage(name: string, classLabel: string, reasons: string[
   for (const r of reasons) {
     let m: RegExpExecArray | null;
     if ((m = /^Absent (\d+) days in a row/.exec(r))) parts.push(`has been absent for ${m[1]} days in a row`);
-    else if ((m = /^Attendance (\d+)%/.exec(r))) parts.push(`has come to school on only ${m[1]}% of days`);
+    else if ((m = /^Attendance ([\d.]+)%/.exec(r))) parts.push(`has come to school on only ${m[1]}% of days`);
     else if (/^Reading/.test(r)) {
       if (!parts.includes('needs some extra help with reading')) parts.push('needs some extra help with reading');
     } else if ((m = /^Below pass in (\d+) subjects/.exec(r))) parts.push(`is finding ${m[1]} subjects difficult`);

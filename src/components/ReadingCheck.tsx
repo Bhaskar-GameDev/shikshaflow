@@ -128,8 +128,8 @@ export function ReadingCheck({ store, preset, onOpenProfile }: { store: ShikshaS
               ))}
             </select>
           </label>
-          <div>
-            <span className="label">Level</span>
+          <div role="group" aria-label="Reading level">
+            <span className="label" aria-hidden>Level</span>
             <div className="mt-1 flex gap-1">
               {([1, 2, 3] as const).map((l) => (
                 <button
@@ -141,6 +141,8 @@ export function ReadingCheck({ store, preset, onOpenProfile }: { store: ShikshaS
                     setPassageIndex(0);
                     setResult(null);
                   }}
+                  aria-pressed={level === l}
+                  aria-label={`Level ${l}`}
                   className={`h-11 w-11 rounded-lg border-2 text-base font-bold ${level === l ? 'border-ink bg-ink text-white' : 'border-slate-300 bg-white text-slate-700'}`}
                 >
                   {l}
@@ -165,7 +167,7 @@ export function ReadingCheck({ store, preset, onOpenProfile }: { store: ShikshaS
               setResult(null);
               setLive('');
             }}
-            className="text-xs font-bold text-ink hover:underline disabled:opacity-50"
+            className="-my-2 inline-flex min-h-11 items-center text-xs font-bold text-ink hover:underline disabled:opacity-50"
           >
             Another passage
           </button>
@@ -202,9 +204,9 @@ export function ReadingCheck({ store, preset, onOpenProfile }: { store: ShikshaS
                   ? 'Checking the reading…'
                   : `Hand the phone to ${student.split(' ')[0] || 'the student'} and tap`}
           </p>
-          {voice.error && <p className="text-xs font-medium text-red-800">{voice.error}</p>}
+          {voice.error && <p className="text-xs font-medium text-red-800" role="alert">{voice.error}</p>}
           {!busy && !result && (
-            <button type="button" onClick={() => void playDemo()} className="btn-ghost min-h-10 px-3 text-xs">
+            <button type="button" onClick={() => void playDemo()} className="btn-ghost px-3 text-xs">
               <Play size={14} aria-hidden />
               Demo: student reads (not saved)
             </button>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useModalFocus } from '../hooks/useModalFocus';
 import { Cpu, Eye, EyeOff, KeyRound, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { serverInfo } from '../lib/schoolServer';
 import { DEFAULT_GROQ_MODEL, LANG_LABEL, type Settings, type SmsLangSetting } from '../types';
@@ -45,12 +46,9 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
     setMicLang(settings.micLang);
     setSmsLang(settings.smsLang);
     setReveal(false);
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, settings, onClose]);
+    return undefined;
+  }, [open, settings]);
+  const dialogRef = useModalFocus<HTMLFormElement>(open, onClose);
 
   if (!open) return null;
   const server = serverInfo();
@@ -61,6 +59,7 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 sm:items-center sm:p-4" onClick={onClose}>
       <form
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-title"

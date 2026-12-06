@@ -39,9 +39,16 @@ export interface SmsItem {
   phone: string;
   lang: Lang;
   text: string;
-  status: 'Queued' | 'Sent';
+  status: SmsStatus;
   createdAt: string;
 }
+
+/**
+ * Queued: drafted, still on this phone. Opened: handed to the phone's SMS app, but the app cannot
+ * see whether the teacher pressed send, so it is NOT counted as sent until they say so (SF-40).
+ * Sent: the teacher confirmed it went.
+ */
+export type SmsStatus = 'Queued' | 'Opened' | 'Sent';
 
 export interface CellChange {
   sheet: string;

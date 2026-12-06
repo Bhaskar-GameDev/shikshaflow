@@ -26,38 +26,38 @@ export function RiskCard({ store, onOpenProfile }: { store: ShikshaStore; onOpen
             : null;
           return (
             <li key={r.name} className="flex items-center gap-2 px-3 py-2.5">
-              <button type="button" onClick={() => onOpenProfile(r.name)} className="min-w-0 flex-1 text-left">
+              <button type="button" onClick={() => onOpenProfile(r.name)} className="min-h-11 min-w-0 flex-1 text-left">
                 <span className="block truncate text-sm font-bold text-slate-800">{r.name}</span>
                 <span className="block truncate text-xs text-amber-800">{r.reasons.join(' · ')}</span>
               </button>
               {links && (
                 <>
-                  <a href={links.tel} className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 hover:bg-slate-50" title={`Call ${first}'s parent`}>
+                  <a href={links.tel} className="icon-btn border border-slate-300 hover:bg-slate-50" title={`Call ${first}'s parent`}>
                     <Phone size={16} aria-hidden />
-                    <span className="sr-only">Call parent</span>
+                    <span className="sr-only">Call {r.name}'s parent</span>
                   </a>
                   <a
                     href={links.whatsapp}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-confirm text-white hover:bg-confirm-dark"
+                    className="icon-btn bg-confirm text-white hover:bg-confirm-dark"
                     title={`WhatsApp ${first}'s parent`}
                   >
                     <MessageCircle size={16} aria-hidden />
-                    <span className="sr-only">WhatsApp parent</span>
+                    <span className="sr-only">WhatsApp {r.name}'s parent</span>
                   </a>
                 </>
               )}
-              <button type="button" onClick={() => onOpenProfile(r.name)} className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 hover:bg-slate-50">
+              <button type="button" onClick={() => onOpenProfile(r.name)} className="icon-btn border border-slate-300 hover:bg-slate-50">
                 <UserRound size={16} aria-hidden />
-                <span className="sr-only">Open profile</span>
+                <span className="sr-only">Open {r.name}'s profile</span>
               </button>
             </li>
           );
         })}
       </ul>
       {risks.length > 3 && (
-        <button type="button" onClick={() => setExpanded((e) => !e)} className="w-full border-t border-slate-100 py-2 text-xs font-bold text-ink hover:bg-slate-50">
+        <button type="button" onClick={() => setExpanded((e) => !e)} aria-expanded={expanded} className="min-h-11 w-full border-t border-slate-100 py-2 text-xs font-bold text-ink hover:bg-slate-50">
           {expanded ? 'Show fewer' : `Show all ${risks.length}`}
         </button>
       )}

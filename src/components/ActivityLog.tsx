@@ -1,8 +1,9 @@
 import { csvSafe } from '../lib/csv';
 import { useEffect, useMemo, useState } from 'react';
+import { useModalFocus } from '../hooks/useModalFocus';
 import { ChevronDown, Download, History, Search, ShieldCheck, X } from 'lucide-react';
 import { api, serverMode } from '../lib/schoolServer';
-import { ACTION_GROUP, ACTION_LABEL, useAuditLog, type AuditEvent } from '../lib/audit';
+import { ACTION_GROUP, ACTION_LABEL, activityCsvFileName, useAuditLog, type AuditEvent } from '../lib/audit';
 
 type Group = 'all' | 'absent' | 'attendance' | 'records' | 'messages' | 'reading' | 'access' | 'admin';
 
@@ -54,12 +55,7 @@ export function ActivityLog({
       setOpenId(null);
     }
   }, [open, initialQuery]);
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  const dialogRef = useModalFocus<HTMLDivElement>(open, onClose);
 
   const scoped = useMemo(
     () =>
@@ -102,7 +98,7 @@ export function ActivityLog({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `ShikshaFlow_activity_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = activityCsvFileName(new Date());
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -115,6 +111,7 @@ export function ActivityLog({
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 sm:items-center sm:p-4" onClick={onClose}>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Activity log"
@@ -125,12 +122,12 @@ export function ActivityLog({
           <History size={20} aria-hidden />
           <h2 className="flex-1 text-lg font-bold">Activity log</h2>
           {isHeadteacher && (
-            <button type="button" onClick={exportCsv} className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-white/15 px-3 text-sm font-semibold hover:bg-white/25">
+            <button type="button" onClick={exportCsv} className="inline-flex h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg bg-white/15 px-3 text-sm font-semibold hover:bg-white/25" aria-label="Download the activity shown as a CSV file">
               <Download size={16} aria-hidden />
               <span className="hidden sm:inline">CSV</span>
             </button>
           )}
-          <button type="button" onClick={onClose} className="inline-flex h-10 w-10 items-center justify-center rounded-lg hover:bg-white/20">
+          <button type="button" onClick={onClose} className="icon-btn hover:bg-white/20">
             <X size={20} aria-hidden />
             <span className="sr-only">Close</span>
           </button>
@@ -139,16 +136,17 @@ export function ActivityLog({
         <div className="shrink-0 space-y-2 border-b border-slate-200 p-3">
           {isHeadteacher && serverMode() && <ServerLogCheck />}
           <label className="relative block">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden />
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" aria-hidden />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search a student, e.g. Ravi"
+              aria-label="Search the activity log"
               className="h-11 w-full rounded-lg border-2 border-slate-300 pl-9 pr-3 text-sm focus:border-ink"
             />
           </label>
           <div className="flex gap-2">
-            <select value={cls} onChange={(e) => setCls(e.target.value)} className="h-10 min-w-0 flex-1 rounded-lg border-2 border-slate-300 bg-white px-2 text-sm" aria-label="Class">
+            <select value={cls} onChange={(e) => setCls(e.target.value)} className="h-11 min-w-0 flex-1 rounded-lg border-2 border-slate-300 bg-white px-2 text-sm" aria-label="Show activity for class">
               <option value="all">All classes</option>
               {classes.map((c) => (
                 <option key={c} value={c}>
@@ -156,7 +154,7 @@ export function ActivityLog({
                 </option>
               ))}
             </select>
-            <select value={person} onChange={(e) => setPerson(e.target.value)} className="h-10 min-w-0 flex-1 rounded-lg border-2 border-slate-300 bg-white px-2 text-sm" aria-label="Person">
+            <select value={person} onChange={(e) => setPerson(e.target.value)} className="h-11 min-w-0 flex-1 rounded-lg border-2 border-slate-300 bg-white px-2 text-sm" aria-label="Show activity by person">
               <option value="all">Everyone</option>
               {people.map((p) => (
                 <option key={p} value={p}>
@@ -195,8 +193,8 @@ export function ActivityLog({
                   <li key={e.id}>
                     {header && <p className="sticky top-0 z-10 bg-slate-100 px-4 py-1 text-xs font-bold text-slate-600">{day}</p>}
                     <div className="border-b border-slate-100 px-4 py-2.5">
-                      <button type="button" onClick={() => setOpenId(expanded ? null : e.id)} className="flex w-full items-start gap-3 text-left" aria-expanded={expanded}>
-                        <span className="w-12 shrink-0 pt-0.5 font-mono text-xs text-slate-500">{e.at.slice(11, 16)}</span>
+                      <button type="button" onClick={() => setOpenId(expanded ? null : e.id)} className="flex min-h-11 w-full items-start gap-3 text-left" aria-expanded={expanded}>
+                        <span className="w-12 shrink-0 pt-0.5 font-mono text-xs text-slate-600">{e.at.slice(11, 16)}</span>
                         <span className="min-w-0 flex-1">
                           <span className="block text-sm font-semibold text-slate-800">{e.summary}</span>
                           <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
@@ -215,7 +213,7 @@ export function ActivityLog({
                             </span>
                           )}
                         </span>
-                        {e.details.length > 0 && <ChevronDown size={16} className={`mt-1 shrink-0 text-slate-400 transition-transform ${expanded ? 'rotate-180' : ''}`} aria-hidden />}
+                        {e.details.length > 0 && <ChevronDown size={16} className={`mt-1 shrink-0 text-slate-500 transition-transform ${expanded ? 'rotate-180' : ''}`} aria-hidden />}
                       </button>
                       {expanded && (
                         <ul className="ml-[3.75rem] mt-2 space-y-0.5 border-l-2 border-slate-200 pl-3">
@@ -258,7 +256,7 @@ function ServerLogCheck() {
   };
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
-      <button type="button" onClick={() => void check()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border-2 border-slate-300 px-2.5 font-semibold text-slate-700 hover:bg-slate-50">
+      <button type="button" onClick={() => void check()} className="inline-flex h-11 items-center gap-1.5 rounded-lg border-2 border-slate-300 px-2.5 font-semibold text-slate-700 hover:bg-slate-50">
         <ShieldCheck size={14} aria-hidden />
         Check school server log
       </button>

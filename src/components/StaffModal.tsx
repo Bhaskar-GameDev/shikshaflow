@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { useModalFocus } from '../hooks/useModalFocus';
+import { ConfirmDialog } from './ConfirmDialog';
 import { KeyRound, Pencil, Plus, School, Trash2, UserRound, X } from 'lucide-react';
 import type { Auth, StaffDraft } from '../auth/useAuth';
 import { ROLE_LABEL, type StaffUser } from '../auth/users';
@@ -10,19 +12,16 @@ export function StaffModal({ auth, open, classLabels, onClose, onSaved }: { auth
   const [draft, setDraft] = useState<StaffDraft | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [removing, setRemoving] = useState<StaffUser | null>(null);
+  const dialogRef = useModalFocus<HTMLDivElement>(open, onClose);
 
   useEffect(() => {
     if (open) {
       setDraft(null);
       setError(null);
+      setRemoving(null);
     }
   }, [open]);
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
   if (!open) return null;
 
   const edit = (u: StaffUser): void => {
@@ -41,10 +40,20 @@ export function StaffModal({ auth, open, classLabels, onClose, onSaved }: { auth
     onSaved(draft.id ? `Saved ${draft.name.trim()}.` : `Added ${draft.name.trim()}.`);
     setDraft(null);
   };
+  /** "Teacher, Class 6A, 3B" / "Headteacher, all classes": said in the confirmation so the wrong row is noticed before it is gone. */
+  const describe = (u: StaffUser): string => `${ROLE_LABEL[u.role]}, ${u.role === 'teacher' ? (u.classes.length > 0 ? `Class ${u.classes.join(', ')}` : 'no class assigned') : 'all classes'}`;
+  const remove = async (u: StaffUser): Promise<void> => {
+    setRemoving(null);
+    const err = await auth.removeStaff(u.id);
+    if (err) setError(err);
+    else onSaved(`Removed ${u.name}.`);
+  };
 
   return (
+    <>
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 sm:items-center sm:p-4" onClick={onClose}>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Staff and PINs"
@@ -78,18 +87,17 @@ export function StaffModal({ auth, open, classLabels, onClose, onSaved }: { auth
                         {u.role === 'teacher' ? ` · Class ${u.classes.join(', ') || 'none'}` : ' · all classes'}
                       </span>
                     </span>
-                    <button type="button" onClick={() => edit(u)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg hover:bg-slate-100">
+                    <button type="button" onClick={() => edit(u)} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg hover:bg-slate-100">
                       <Pencil size={16} aria-hidden />
                       <span className="sr-only">Edit {u.name}</span>
                     </button>
                     <button
                       type="button"
-                      onClick={async () => {
-                        const err = await auth.removeStaff(u.id);
-                        if (err) setError(err);
-                        else onSaved(`Removed ${u.name}.`);
+                      onClick={() => {
+                        setError(null);
+                        setRemoving(u);
                       }}
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-danger hover:bg-danger-soft"
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-danger hover:bg-danger-soft"
                     >
                       <Trash2 size={16} aria-hidden />
                       <span className="sr-only">Remove {u.name}</span>
@@ -192,5 +200,20 @@ export function StaffModal({ auth, open, classLabels, onClose, onSaved }: { auth
         </div>
       </div>
     </div>
+    {/* Outside the backdrop above, so a tap on this dialog's own backdrop does not also close Staff & PINs. */}
+    <ConfirmDialog
+      open={removing !== null}
+      title={removing ? `Remove ${removing.name}?` : ''}
+      body={
+        removing
+          ? `${removing.name} (${describe(removing)}) will no longer be able to log in${auth.mode === 'server' ? '' : ' on this phone'}, and their PIN is deleted. The registers and the activity log they saved stay as they are. To let them in again you must add them again with a new PIN.`
+          : ''
+      }
+      confirmLabel={removing ? `Remove ${removing.name}` : 'Remove'}
+      tone="danger"
+      onCancel={() => setRemoving(null)}
+      onConfirm={() => removing && void remove(removing)}
+    />
+    </>
   );
 }

@@ -104,7 +104,7 @@ export async function runTurn(input: TurnInput): Promise<TurnOutcome> {
   const at = atDate(input.date, now);
   const transcript = input.transcript.trim();
   const classLabel = input.workbook.classLabel;
-  const planOpts = { now: at, smsLang: input.smsLang };
+  const planOpts = { now: at, smsLang: input.smsLang, enteredAt: now };
   const pending = pendingInScope(input.staged, classLabel, input.date);
   const pendingPlan = pending ? buildPlan(pending, input.workbook, planOpts) : null;
 
@@ -132,6 +132,7 @@ export async function runTurn(input: TurnInput): Promise<TurnOutcome> {
     geminiKey: input.geminiKey,
     online: input.online,
     context: buildTurnContext(pending, pendingPlan, input.date, now),
+    pendingIntent: pending?.intent ?? null,
     now,
   });
 

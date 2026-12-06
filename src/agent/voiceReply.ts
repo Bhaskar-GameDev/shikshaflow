@@ -1,4 +1,5 @@
 import { normName, scoreName } from './fuzzy';
+import { romanize } from './translit';
 import { SKIP, type Plan, type PlanFix } from './types';
 
 /**
@@ -30,7 +31,7 @@ function clean(text: string): string {
 /** Turns a short spoken reply into the fix for the first open question on the card, or null if it isn't an answer. */
 export function resolveSpokenReply(transcript: string, plan: Plan | null): PlanFix | null {
   if (!plan || plan.ambiguities.length === 0) return null;
-  const raw = normName(transcript);
+  const raw = normName(romanize(transcript));
   if (!raw || raw.split(' ').length > 6) return null;
   const open = plan.ambiguities[0];
 
