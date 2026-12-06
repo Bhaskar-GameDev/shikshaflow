@@ -1,12 +1,13 @@
 import { inspectWorkbook } from '../agent/schema';
-import type { AttendanceHistory, CellValue, Workbook } from '../types';
+import type { CellValue, StoredHistory, Workbook } from '../types';
 import { toISODate } from './dates';
+import { STUDENT_ID_COL } from './students';
 
 /**
  * Day-wise attendance.
  *
  * A register has ONE status column, so it can only show one day at a time. The dated
- * AttendanceHistory (ISO date -> student -> status) is the source of truth; the status
+ * history (ISO date -> Student_ID -> status) is the source of truth; the status
  * column is just the view of the selected day. Every time a register is opened, a class
  * is switched, the date is changed or midnight passes, the column is reloaded from the
  * history for that day - blank when the day has no roll call yet - so yesterday's marks
@@ -14,7 +15,12 @@ import { toISODate } from './dates';
  */
 
 export type DayStatus = 'Present' | 'Absent' | '';
+/** One day's marks by student key: the Student_ID, or the name for a row that has no ID yet. */
 export type DaySnapshot = Record<string, DayStatus>;
+
+function studentKey(row: Record<string, CellValue>, name: string): string {
+  return String(row[STUDENT_ID_COL] ?? '').trim() || name;
+}
 
 export function classifyStatus(v: CellValue | undefined): DayStatus {
   const t = String(v ?? '').trim().toLowerCase();
@@ -40,23 +46,31 @@ export function snapshotDay(wb: Workbook): DaySnapshot | null {
   for (const r of sheet.rows) {
     const name = String(r[cols.name] ?? '').trim();
     if (!name) continue;
-    day[name] = classifyStatus(r[cols.status]);
-    if (day[name]) any = true;
+    const key = studentKey(r, name);
+    day[key] = classifyStatus(r[cols.status]);
+    if (day[key]) any = true;
   }
   return any ? day : null;
 }
 
-/** Stores the register's marks under `date` (or removes the day when nothing is marked). */
-export function recordDay(history: AttendanceHistory, wb: Workbook, date: string): AttendanceHistory {
+/**
+ * Stores the register's marks under `date` (or removes the day when nothing is marked). Marks of
+ * students who have since left the register stay in the day: they are part of the record.
+ */
+export function recordDay(history: StoredHistory, wb: Workbook, date: string): StoredHistory {
   const day = snapshotDay(wb);
-  const next = { ...history };
-  if (day) next[date] = day;
+  const kept: DaySnapshot = {};
+  const left = wb.left ?? {};
+  for (const [key, st] of Object.entries(history[date] ?? {})) if (left[key] && st) kept[key] = st;
+  const next: Record<string, DaySnapshot> = { ...history };
+  if (day) next[date] = { ...kept, ...day };
+  else if (Object.keys(kept).length > 0) next[date] = kept;
   else delete next[date];
-  return next;
+  return next as StoredHistory;
 }
 
 /** Loads `date` from the history into the register's status column (blank for an unmarked day). */
-export function hydrateDay(wb: Workbook, history: AttendanceHistory, date: string): Workbook {
+export function hydrateDay(wb: Workbook, history: StoredHistory, date: string): Workbook {
   const cols = attendanceColumns(wb);
   if (!cols) return wb;
   const day = history[date];
@@ -72,7 +86,7 @@ export function hydrateDay(wb: Workbook, history: AttendanceHistory, date: strin
         ...s,
         rows: s.rows.map((r) => {
           const name = String(r[cols.name] ?? '').trim();
-          return { ...r, [cols.status]: word(day?.[name] ?? '') };
+          return { ...r, [cols.status]: word(day?.[studentKey(r, name)] ?? '') };
         }),
       };
     }),

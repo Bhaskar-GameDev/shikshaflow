@@ -3,6 +3,7 @@ import { createDefaultWorkbook } from '../data/defaultWorkbook';
 import { DEMO_CLASSES, buildDemoHistory, buildDemoWorkbook } from '../data/demoClasses';
 import { toISODate } from '../lib/dates';
 import { hydrateDay } from '../lib/dayAttendance';
+import { asStored } from '../lib/studentHistory';
 import type { Workbook } from '../types';
 import { parseLocal, detectCommand, detectLanguage } from './localParser';
 import { splitByClass } from './multiClass';
@@ -28,7 +29,7 @@ const TODAY = toISODate(NOW);
 function demo6A(): { wb: Workbook; history: ReturnType<typeof buildDemoHistory> } {
   const c = DEMO_CLASSES[0];
   const history = buildDemoHistory('6A', c.names, NOW);
-  return { wb: hydrateDay(buildDemoWorkbook('6A', c.names, NOW), history, TODAY), history };
+  return { wb: hydrateDay(buildDemoWorkbook('6A', c.names, NOW), asStored(history), TODAY), history };
 }
 
 type Keys = { geminiKey?: string };

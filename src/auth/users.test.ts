@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LOCKOUT_MS, MAX_LOCKOUT_MS, afterWrongPin, classesFor, demoUsers, hashPin, isValidPin, lockedForMs, loadPinFailures, savePinFailures, verifyPin, type PinFailure } from './users';
+import { LOCKOUT_MS, MAX_LOCKOUT_MS, afterWrongPin, classesFor, demoUsers, hashPin, isValidPin, lockedForMs, loadPinFailures, rememberPinLength, rememberedPinLength, savePinFailures, verifyPin, type PinFailure } from './users';
 import { installMemoryStorage } from '../test/memoryStorage';
 
 describe('staff profiles', () => {
@@ -17,9 +17,25 @@ describe('staff profiles', () => {
     expect(await verifyPin(lakshmi, '111')).toBe(false);
   });
 
-  it('accepts only 4-digit PINs', () => {
+  it('accepts PINs of 4 or 6 digits', async () => {
     expect(isValidPin('0420')).toBe(true);
-    expect(['', '123', '12345', '12a4'].some(isValidPin)).toBe(false);
+    expect(isValidPin('042019')).toBe(true);
+    expect(['', '123', '12345', '1234567', '12a4', '12345a'].some(isValidPin)).toBe(false);
+    const user = { id: 'u-x', name: 'X', role: 'teacher' as const, classes: [], pinHash: await hashPin('u-x', '482913') };
+    expect(await verifyPin(user, '482913')).toBe(true);
+    // The first four digits of a 6-digit PIN are not the PIN.
+    expect(await verifyPin(user, '4829')).toBe(false);
+  });
+
+  it('remembers on the phone how long a profile’s PIN is, and can forget it', () => {
+    installMemoryStorage();
+    expect(rememberedPinLength('u-x')).toBeNull();
+    rememberPinLength('u-x', 6);
+    rememberPinLength('u-y', 4);
+    expect(rememberedPinLength('u-x')).toBe(6);
+    rememberPinLength('u-x', null);
+    expect(rememberedPinLength('u-x')).toBeNull();
+    expect(rememberedPinLength('u-y')).toBe(4);
   });
 
   it('scopes teachers to their classes and headteachers to all', async () => {

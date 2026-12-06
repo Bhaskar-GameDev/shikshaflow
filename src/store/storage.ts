@@ -1,6 +1,6 @@
 import type { ReadingCheck } from '../lib/reading';
 import { readJson, writeJson } from '../lib/persist';
-import { DEFAULT_SETTINGS, type AttendanceHistory, type Settings, type SmsItem, type SyncRecord, type UndoRecord, type Workbook } from '../types';
+import { DEFAULT_SETTINGS, type StoredHistory, type Settings, type SmsItem, type SyncRecord, type UndoRecord, type Workbook } from '../types';
 
 /** localStorage persistence. Every read is validated; every write tolerates a full or blocked store. */
 
@@ -130,22 +130,23 @@ export function attHistoryKey(label: string): string {
   return `shikshaflow.attHistory.${label || '_default'}.v1`;
 }
 
-export function loadAttendanceHistory(label: string): AttendanceHistory {
+/** A class's dated attendance, keyed by Student_ID (see lib/studentHistory.ts). */
+export function loadAttendanceHistory(label: string): StoredHistory {
   const v = read(attHistoryKey(label));
-  if (!isRecord(v)) return {};
-  const out: AttendanceHistory = {};
+  const out = {} as Record<string, Record<string, 'Present' | 'Absent' | ''>> as StoredHistory;
+  if (!isRecord(v)) return out;
   for (const [date, day] of Object.entries(v)) {
     if (!isRecord(day)) continue;
     const cleanDay: Record<string, 'Present' | 'Absent' | ''> = {};
     for (const [name, st] of Object.entries(day)) {
       if (st === 'Present' || st === 'Absent' || st === '') cleanDay[name] = st;
     }
-    out[date] = cleanDay;
+    (out as Record<string, typeof cleanDay>)[date] = cleanDay;
   }
   return out;
 }
 
-export function saveAttendanceHistory(label: string, history: AttendanceHistory): boolean {
+export function saveAttendanceHistory(label: string, history: StoredHistory): boolean {
   return save(attHistoryKey(label), history);
 }
 

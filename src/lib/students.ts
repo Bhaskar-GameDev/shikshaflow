@@ -1,5 +1,5 @@
 import { inspectWorkbook } from '../agent/schema';
-import type { AttendanceHistory, Workbook } from '../types';
+import type { Workbook } from '../types';
 import type { ReadingCheck } from './reading';
 
 /**
@@ -10,10 +10,11 @@ import type { ReadingCheck } from './reading';
  * export/import - so the app can tell "Ravi was renamed Ravi Kumar" from "Ravi left and a new Ravi
  * Kumar joined".
  *
- * Dated history, marks rows and reading checks are still looked up by name (every report and the
- * agent read them that way). That stays correct because names are unique within a class at every
- * entry point (manage screen, voice "add student", Excel view edit, upload), and a rename is
- * carried into every place the old name was stored.
+ * Dated attendance is stored under this ID (lib/studentHistory.ts). Marks rows and reading checks
+ * are still looked up by name, and so are voice commands: a teacher says a name, not an ID. That
+ * stays correct because names are unique within a class at every entry point (manage screen,
+ * voice "add student", Excel view edit, upload), and a rename is carried into the marks rows and
+ * the reading checks.
  */
 
 export const STUDENT_ID_COL = 'Student_ID';
@@ -81,22 +82,6 @@ export function renameInWorkbook(wb: Workbook, renames: Rename[]): Workbook {
       return touched ? { ...s, rows } : s;
     }),
   };
-}
-
-/** Moves every dated entry from the old name to the new one. Two-way swaps work. */
-export function renameInHistory(history: AttendanceHistory, renames: Rename[]): AttendanceHistory {
-  const real = renames.filter((r) => r.from.trim() && r.to.trim() && r.from.trim() !== r.to.trim());
-  if (real.length === 0) return history;
-  const out: AttendanceHistory = {};
-  for (const [date, day] of Object.entries(history)) {
-    const next: typeof day = {};
-    for (const [name, st] of Object.entries(day)) {
-      const hit = real.find((x) => x.from.trim() === name);
-      next[hit ? hit.to.trim() : name] = st;
-    }
-    out[date] = next;
-  }
-  return out;
 }
 
 export function renameInReadingChecks(checks: ReadingCheck[], renames: Rename[]): ReadingCheck[] {
