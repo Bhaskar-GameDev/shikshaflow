@@ -1,3 +1,4 @@
+import { STUDENT_ID_COL } from '../lib/students';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, CalendarDays, CheckCheck, Download, Eye, MessageSquareText, Pencil, Plus, Search, Table2, Trash2, Utensils, X } from 'lucide-react';
 import { ROLE_LABEL, inspectWorkbook, type Mutation } from '../agent';
@@ -335,7 +336,9 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
   const schema = useMemo(() => inspectWorkbook(workbook), [workbook]);
   const tabNames = [...workbook.sheets.map((s) => s.name), SMS_TAB, REPORTS_TAB];
   const active = tabNames.includes(store.activeTab) ? store.activeTab : tabNames[0];
-  const sheet = workbook.sheets.find((s) => s.name === active);
+  const stored = workbook.sheets.find((s) => s.name === active);
+  // The permanent Student_ID is bookkeeping, not something a teacher edits: keep it off the grid.
+  const sheet = stored && stored.columns.includes(STUDENT_ID_COL) ? { ...stored, columns: stored.columns.filter((c) => c !== STUDENT_ID_COL) } : stored;
   const stagedHere = useMemo(() => (plan ? plan.mutations.filter((m) => m.sheet === active) : []), [plan, active]);
   const role = schema.sheets.find((s) => s.name === active)?.role ?? 'unknown';
 

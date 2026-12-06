@@ -114,3 +114,22 @@ export function computeRisks(
   }
   return risks.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
 }
+
+/**
+ * The WhatsApp / SMS text for a "needs attention" student, built from the actual reasons. It used to
+ * say "has been absent" for every student, including ones flagged only for reading or marks (SF-30).
+ */
+export function parentMessage(name: string, classLabel: string, reasons: string[]): string {
+  const first = name.split(' ')[0];
+  const parts: string[] = [];
+  for (const r of reasons) {
+    let m: RegExpExecArray | null;
+    if ((m = /^Absent (\d+) days in a row/.exec(r))) parts.push(`has been absent for ${m[1]} days in a row`);
+    else if ((m = /^Attendance (\d+)%/.exec(r))) parts.push(`has come to school on only ${m[1]}% of days`);
+    else if (/^Reading/.test(r)) {
+      if (!parts.includes('needs some extra help with reading')) parts.push('needs some extra help with reading');
+    } else if ((m = /^Below pass in (\d+) subjects/.exec(r))) parts.push(`is finding ${m[1]} subjects difficult`);
+  }
+  const what = parts.length === 0 ? 'is on my list to talk to you about' : parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+  return `Namaste, this is ${first}'s class teacher (Class ${classLabel}). ${first} ${what}. Could you please call me so we can talk?`;
+}

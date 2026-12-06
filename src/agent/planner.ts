@@ -794,9 +794,25 @@ export function buildPlan(
       }
 
       let addOffset = 0;
+      const taken = new Set(attRoster.map((e) => e.name.trim().toLowerCase()));
       for (const s of intent.addStudents) {
         const cleanName = titleCase(s.name.trim());
         if (!cleanName) continue;
+        // Names are a student's identity in the dated history: a second "Ravi Kumar" would share
+        // the first one's attendance. Never add a name that is already in the class (SF-17).
+        if (taken.has(cleanName.toLowerCase())) {
+          warn({
+            id: `add-duplicate-${cleanName}`,
+            kind: 'unknown-name',
+            tone: 'amber',
+            title: `${cleanName} is already in the class`,
+            message: `Not added again. If this is a different child, add them with a surname or initial (for example "${cleanName} B").`,
+            blocking: false,
+            fixes: [],
+          });
+          continue;
+        }
+        taken.add(cleanName.toLowerCase());
 
         let roll = s.roll ? s.roll.trim() : '';
         if (!roll) {

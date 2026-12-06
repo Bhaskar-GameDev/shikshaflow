@@ -1,7 +1,11 @@
 import type { ReadingCheck } from '../lib/reading';
+import { readJson, writeJson } from '../lib/persist';
 import { DEFAULT_SETTINGS, type AttendanceHistory, type Settings, type SmsItem, type SyncRecord, type UndoRecord, type Workbook } from '../types';
 
 /** localStorage persistence. Every read is validated; every write tolerates a full or blocked store. */
+
+/** Global storage format version (see migrations.ts). Survives "Clear register". */
+export const SCHEMA_VERSION_KEY = 'shikshaflow.schemaVersion';
 
 export const KEYS = {
   workbook: 'shikshaflow.workbook.v1',
@@ -46,13 +50,57 @@ export function saveActiveClassLabel(label: string): void {
   save(KEYS.activeClass, label);
 }
 
+/** The revision of each class register this tab last read or wrote. */
+const seenRev = new Map<string, number>();
+
 export function loadClassWorkbook(label: string): Workbook | null {
   const v = read(classWorkbookKey(label));
-  return isWorkbook(v) ? v : null;
+  if (!isWorkbook(v)) return null;
+  seenRev.set(label, typeof v.rev === 'number' ? v.rev : 0);
+  return v;
 }
 
-export function saveClassWorkbook(label: string, wb: Workbook): void {
-  save(classWorkbookKey(label), wb);
+/** Revision currently in storage for a class (0 when missing or unversioned). */
+export function storedClassRev(label: string): number {
+  const v = read(classWorkbookKey(label));
+  return isRecord(v) && typeof v.rev === 'number' ? v.rev : 0;
+}
+
+/** True when another tab saved this class after this tab last read it. */
+export function classChangedElsewhere(label: string): boolean {
+  return seenRev.has(label) && storedClassRev(label) !== seenRev.get(label);
+}
+
+export type SaveResult = 'saved' | 'unchanged' | 'conflict' | 'failed';
+
+const withoutRev = (wb: Workbook): string => JSON.stringify({ ...wb, rev: 0 });
+
+/**
+ * Saves a class register.
+ * - 'conflict': another tab saved a different version since this tab read it; nothing was written.
+ *   The caller must reload (loadClassWorkbook) instead of overwriting the other tab's work.
+ * - 'unchanged': storage already holds exactly this register.
+ * `force` is for deliberate replacements (upload, demo seed, new class).
+ */
+export function saveClassWorkbook(label: string, wb: Workbook, opts: { force?: boolean } = {}): SaveResult {
+  const key = classWorkbookKey(label);
+  const stored = read(key);
+  const storedWb = isWorkbook(stored) ? stored : null;
+  const storedRev = storedWb && typeof storedWb.rev === 'number' ? storedWb.rev : 0;
+  if (storedWb && withoutRev(storedWb) === withoutRev(wb)) {
+    seenRev.set(label, storedRev);
+    return 'unchanged';
+  }
+  if (!opts.force && storedWb && seenRev.has(label) && seenRev.get(label) !== storedRev) return 'conflict';
+  const rev = storedRev + 1;
+  if (!save(key, { ...wb, rev })) return 'failed';
+  seenRev.set(label, rev);
+  return 'saved';
+}
+
+/** Test hook. */
+export function resetRevisionsForTests(): void {
+  seenRev.clear();
 }
 
 export function deleteClassWorkbook(label: string): void {
@@ -97,34 +145,25 @@ export function loadAttendanceHistory(label: string): AttendanceHistory {
   return out;
 }
 
-export function saveAttendanceHistory(label: string, history: AttendanceHistory): void {
-  save(attHistoryKey(label), history);
+export function saveAttendanceHistory(label: string, history: AttendanceHistory): boolean {
+  return save(attHistoryKey(label), history);
 }
 
 function read(key: string): unknown {
-  try {
-    const raw = window.localStorage.getItem(key);
-    return raw === null ? null : (JSON.parse(raw) as unknown);
-  } catch {
-    return null;
-  }
+  return readJson(key);
 }
 
-/** Returns false when the value could not be stored (quota exceeded, private mode, sandbox). */
+/** Returns false when the value could not be stored (quota exceeded, private mode, sandbox); the failure is also reported to the store. */
 export function save(key: string, value: unknown): boolean {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-    return true;
-  } catch {
-    return false;
-  }
+  return writeJson(key, value);
 }
 
 export function clearAll(): void {
   try {
     // Every ShikshaFlow key, including per-class workbooks and attendance histories.
-    // Staff profiles, PINs and the activity log survive: clearing the register is itself a logged action.
-    const ours = Object.keys(window.localStorage).filter((k) => k.startsWith('shikshaflow.') && k !== 'shikshaflow.users.v1' && k !== 'shikshaflow.audit.v1');
+    // Staff profiles, PINs, the activity log and the storage version survive: clearing the register is itself a logged action.
+    const keep = new Set(['shikshaflow.users.v1', 'shikshaflow.audit.v1', SCHEMA_VERSION_KEY]);
+    const ours = Object.keys(window.localStorage).filter((k) => k.startsWith('shikshaflow.') && !keep.has(k));
     for (const key of ours) window.localStorage.removeItem(key);
   } catch {
     /* storage unavailable - nothing to clear */

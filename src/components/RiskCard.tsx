@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { MessageCircle, Phone, TriangleAlert, UserRound } from 'lucide-react';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { contactLinks, useClassInsights } from './StudentProfile';
+import { parentMessage } from '../lib/insights';
 
 /** "Needs attention": the students the teacher should follow up on today, most urgent first. */
 export function RiskCard({ store, onOpenProfile }: { store: ShikshaStore; onOpenProfile: (name: string) => void }) {
@@ -21,7 +22,7 @@ export function RiskCard({ store, onOpenProfile }: { store: ShikshaStore; onOpen
           const s = students.find((x) => x.name === r.name);
           const first = r.name.split(' ')[0];
           const links = s
-            ? contactLinks(s.phone, `Namaste, this is ${first}'s class teacher (Class ${store.workbook.classLabel}). ${first} has been absent - is everything okay? Please call me.`)
+            ? contactLinks(s.phone, parentMessage(r.name, store.workbook.classLabel, r.reasons))
             : null;
           return (
             <li key={r.name} className="flex items-center gap-2 px-3 py-2.5">
