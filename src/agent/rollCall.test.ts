@@ -33,7 +33,7 @@ async function say(transcript: string, label: '6A' | '3B' = '6A', wb?: Workbook)
     date: TODAY,
     history: d.history,
     staged: null,
-    noiseDb: 30,
+    signal: null,
     confidence: null,
     groqKey: '',
     groqModel: 'llama-3.3-70b-versatile',

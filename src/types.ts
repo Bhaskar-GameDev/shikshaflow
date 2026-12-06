@@ -97,7 +97,6 @@ export interface Settings {
   micLang: string;
   smsLang: SmsLangSetting;
   online: boolean;
-  noisy: boolean;
   /** Run the agent as soon as a dictation app (Wispr Flow) finishes typing into the command box. */
   autoRun: boolean;
   /** Wispr Flow API key. Empty -> the phone's own speech recognition. */
@@ -135,7 +134,6 @@ export const DEFAULT_SETTINGS: Settings = {
   micLang: 'en-IN',
   smsLang: 'auto',
   online: true,
-  noisy: false,
   autoRun: true,
   wisprKey: '',
   sarvamKey: '',

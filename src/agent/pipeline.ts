@@ -7,6 +7,7 @@ import { parseWithGroq, type ParserTurnContext } from './groqParser';
 import { detectCommand, type ParserContext } from './localParser';
 import { detectRegisterQuery } from './query';
 import { assessSignal } from './noise';
+import type { SignalLevel } from '../voice/signal';
 import { buildRoster } from './planner';
 import { inspectWorkbook, normHeader, type WorkbookSchema } from './schema';
 import { isEmptyIntent, type AgentCommand, type ParsedIntent, type ParserSource, type Plan, type RegisterQuery, type TraceStep } from './types';
@@ -25,7 +26,8 @@ import { isEmptyIntent, type AgentCommand, type ParsedIntent, type ParserSource,
 export interface PipelineInput {
   transcript: string;
   workbook: Workbook;
-  noiseDb: number;
+  /** How far the voice rose above the background; null for typed text or when no audio level exists. */
+  signal: SignalLevel | null;
   /** Speech-recognition confidence when the transcript came straight from the mic. */
   confidence: number | null;
   groqKey: string;
@@ -70,7 +72,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   const transcript = input.transcript.trim();
 
   // 1. Noise gate
-  const signal = assessSignal(transcript, input.noiseDb, input.confidence);
+  const signal = assessSignal(transcript, input.signal, input.confidence);
   trace.push({ id: 'noise', label: 'Noise gate', detail: signal.detail, status: signal.ok ? 'ok' : 'fail' });
   if (!signal.ok) return { kind: 'noise', trace };
 

@@ -59,7 +59,7 @@ describe('student identity (SF-17)', () => {
       date: '2026-12-07',
       history: {},
       staged: null,
-      noiseDb: 30,
+      signal: null,
       confidence: null,
       groqKey: '',
       groqModel: 'llama-3.3-70b-versatile',

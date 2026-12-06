@@ -1,3 +1,4 @@
+import type { SignalLevel } from '../voice/signal';
 import { toISODate, uid } from '../lib/dates';
 import { atDate } from '../lib/dayAttendance';
 import type { AttendanceHistory, SmsLangSetting, Workbook } from '../types';
@@ -35,7 +36,7 @@ export interface TurnInput {
   history: AttendanceHistory;
   /** The edit waiting for Confirm, if any. */
   staged: StagedState | null;
-  noiseDb: number;
+  signal: SignalLevel | null;
   confidence: number | null;
   groqKey: string;
   groqModel: string;
@@ -124,7 +125,7 @@ export async function runTurn(input: TurnInput): Promise<TurnOutcome> {
   const result = await runPipeline({
     transcript,
     workbook: input.workbook,
-    noiseDb: input.noiseDb,
+    signal: input.signal,
     confidence: input.confidence,
     groqKey: input.groqKey,
     groqModel: input.groqModel,

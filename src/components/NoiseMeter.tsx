@@ -1,42 +1,55 @@
-import { NOISE_REJECT_DB } from '../agent';
+import { MIN_SNR_DB } from '../agent';
+import type { SignalLevel } from '../voice/signal';
 
 interface NoiseMeterProps {
-  db: number;
-  noisy: boolean;
-  onToggleNoisy: () => void;
+  /** Live microphone level 0..1 while recording. */
+  level: number;
+  recording: boolean;
+  /** Measured from the last recording; null before the first one or for the browser recogniser. */
+  last: SignalLevel | null;
 }
 
 const SEGMENTS = 18;
-const MIN_DB = 25;
-const MAX_DB = 95;
+/** The bar is full at 40 dB above the background. */
+const FULL_SNR = 40;
 
-/** Live ambient-noise meter (simulated) with the switch that turns the classroom noisy. */
-export function NoiseMeter({ db, noisy, onToggleNoisy }: NoiseMeterProps) {
-  const lit = Math.round(((Math.min(MAX_DB, Math.max(MIN_DB, db)) - MIN_DB) / (MAX_DB - MIN_DB)) * SEGMENTS);
-  const tooLoud = db >= NOISE_REJECT_DB;
-  const state = tooLoud ? 'Too noisy' : db >= 55 ? 'Moderate' : 'Quiet';
-  const tone = tooLoud ? 'text-danger' : db >= 55 ? 'text-warn-dark' : 'text-confirm-dark';
+/**
+ * Voice clarity, measured from the microphone (SF-24). While recording: the live input level.
+ * After: how far the voice rose above the background noise in that recording. Below
+ * MIN_SNR_DB the recording is rejected as too noisy. There is no "simulate noisy classroom"
+ * switch any more: it was saved in settings and made the app reject typed commands.
+ */
+export function NoiseMeter({ level, recording, last }: NoiseMeterProps) {
+  const snr = last?.snrDb ?? null;
+  const fill = recording ? Math.min(1, level) : snr === null ? 0 : Math.min(1, Math.max(0, snr / FULL_SNR));
+  const lit = Math.round(fill * SEGMENTS);
+  const tooNoisy = !recording && snr !== null && snr < MIN_SNR_DB;
+  const okish = snr !== null && snr < MIN_SNR_DB + 8;
+  const state = recording ? 'Listening' : snr === null ? 'Not measured yet' : tooNoisy ? 'Too noisy' : okish ? 'Some noise' : 'Clear';
+  const tone = tooNoisy ? 'text-danger' : !recording && okish ? 'text-warn-dark' : 'text-confirm-dark';
+  const value = recording ? '' : snr === null ? '' : `${Math.round(snr)} dB above background · `;
 
   return (
     <div className="min-w-0 flex-1">
       <div className="flex items-baseline justify-between gap-2">
-        <span className="label">Ambient noise · simulated</span>
+        <span className="label">Voice clarity · from the mic</span>
         <span className={`text-sm font-bold tabular-nums ${tone}`} aria-live="off">
-          {Math.round(db)} dB · {state}
+          {value}
+          {state}
         </span>
       </div>
       <div
         className="mt-1.5 flex h-5 items-end gap-[3px]"
         role="meter"
-        aria-label="Ambient noise level"
-        aria-valuemin={MIN_DB}
-        aria-valuemax={MAX_DB}
-        aria-valuenow={Math.round(db)}
-        aria-valuetext={`${Math.round(db)} decibels, ${state}`}
+        aria-label={recording ? 'Microphone level' : 'Voice above background noise, last recording'}
+        aria-valuemin={0}
+        aria-valuemax={recording ? 100 : FULL_SNR}
+        aria-valuenow={recording ? Math.round(level * 100) : Math.round(snr ?? 0)}
+        aria-valuetext={state}
       >
         {Array.from({ length: SEGMENTS }, (_, i) => {
-          const segmentDb = MIN_DB + ((i + 1) / SEGMENTS) * (MAX_DB - MIN_DB);
-          const colour = segmentDb >= NOISE_REJECT_DB ? 'bg-danger' : segmentDb >= 55 ? 'bg-warn' : 'bg-confirm';
+          const at = ((i + 1) / SEGMENTS) * FULL_SNR;
+          const colour = recording ? 'bg-ink' : at <= MIN_SNR_DB ? 'bg-danger' : at <= MIN_SNR_DB + 8 ? 'bg-warn' : 'bg-confirm';
           return (
             <span
               key={i}
@@ -46,20 +59,10 @@ export function NoiseMeter({ db, noisy, onToggleNoisy }: NoiseMeterProps) {
           );
         })}
       </div>
-      <label className="mt-2 flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3">
-        <input
-          type="checkbox"
-          className="peer sr-only"
-          checked={noisy}
-          onChange={onToggleNoisy}
-          aria-label="Simulate noisy classroom"
-        />
-        <span
-          aria-hidden
-          className="relative h-6 w-11 shrink-0 rounded-full bg-slate-300 transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:bg-warn peer-checked:after:translate-x-5 peer-focus-visible:ring-2 peer-focus-visible:ring-amber-400"
-        />
-        <span className="text-sm font-semibold text-slate-700">Simulate noisy classroom</span>
-      </label>
+      <p className="mt-1.5 text-xs text-slate-500">
+        Measured from each recording: recordings where the voice is less than {MIN_SNR_DB} dB above the classroom noise are rejected.
+        Typed commands are never rejected for noise.
+      </p>
     </div>
   );
 }

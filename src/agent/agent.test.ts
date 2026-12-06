@@ -337,10 +337,16 @@ describe('guardrails', () => {
     expect(plan.smsDrafts.map((d) => d.studentName)).toEqual(['Kiran Rao', 'Divya Sri']);
   });
   it('rejects noisy and garbled audio', () => {
-    expect(assessSignal('Ravi Kumar absent', 85, null).reason).toBe('ambient');
-    expect(assessSignal(chip('noisy-classroom'), 40, null).reason).toBe('garbled');
-    expect(assessSignal('Ravi Kumar absent', 40, 0.3).reason).toBe('low-confidence');
-    expect(assessSignal('Ravi Kumar absent', 40, 0.9).ok).toBe(true);
+    const noisy = { floorDb: -30, speechDb: -25, snrDb: 5 };
+    const clear = { floorDb: -55, speechDb: -20, snrDb: 35 };
+    expect(assessSignal('Ravi Kumar absent', noisy, null).reason).toBe('ambient');
+    expect(assessSignal(chip('noisy-classroom'), clear, null).reason).toBe('garbled');
+    expect(assessSignal('Ravi Kumar absent', clear, 0.3).reason).toBe('low-confidence');
+    expect(assessSignal('Ravi Kumar absent', clear, 0.9).ok).toBe(true);
+    // Typed text has no audio level and is never rejected as noise (SF-24).
+    expect(assessSignal('Ravi Kumar absent', null, null).ok).toBe(true);
+    // Pauses written as "..." are not garble.
+    expect(assessSignal('Ravi absent... Sita absent...', clear, null).ok).toBe(true);
   });
   it('recognises spoken control words', () => {
     expect(detectCommand('Confirm')).toBe('confirm');

@@ -1,3 +1,4 @@
+import { DEMO_NOISY_SIGNAL } from './demoScenarios';
 import { describe, expect, it } from 'vitest';
 import { assessSignal, buildParserContext, buildPlan, inspectWorkbook, parseLocal, splitByClass } from '../agent';
 import { DEMO_CLASSES, buildDemoWorkbook } from './demoClasses';
@@ -39,7 +40,7 @@ describe('demo scenarios against demo class 6A', () => {
 
   it('Noisy class: rejected by the noise gate', () => {
     const s = DEMO_SCENARIOS.find((x) => x.id === 'noisy')!;
-    expect(assessSignal(s.transcript, 84, null).ok).toBe(false);
+    expect(assessSignal(s.transcript, DEMO_NOISY_SIGNAL, null).ok).toBe(false);
   });
 
   it('Multi-grade: splits into 6A and 3B, each planned against its own register', () => {
