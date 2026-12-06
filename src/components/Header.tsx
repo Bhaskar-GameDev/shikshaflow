@@ -1,4 +1,5 @@
 import { ChevronDown, Menu, WifiOff } from 'lucide-react';
+import { SyncBadge } from './SyncBadge';
 
 interface HeaderProps {
   classLabel: string;
@@ -39,8 +40,9 @@ export function Header(props: HeaderProps) {
           {props.userName && <span className="min-w-0 truncate text-sm text-white/85">{props.userName}</span>}
         </div>
 
+        <SyncBadge />
         {!props.online && (
-          <span className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-warn px-3 text-xs font-bold" role="status" title="No internet. Your work is saved on this phone; speaking may be limited.">
+          <span className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-warn px-3 text-xs font-bold" role="status" title="No internet. Your work is saved on this phone and uploaded later if this school has a server; speaking may be limited.">
             <WifiOff size={14} aria-hidden />
             Offline
           </span>

@@ -81,6 +81,8 @@ import {
   saveReadingChecks,
 } from './storage';
 import { isFirstLaunch } from './migrations';
+import { serverInfo, serverMode } from '../lib/schoolServer';
+import { classDeleted, classRenamed, onPushed, onRemoteChange, onSyncNotice, useServerSync } from '../lib/serverSync';
 import { ensureStudentIds, renameInHistory, renameInReadingChecks, renameInWorkbook, type Rename } from '../lib/students';
 import { onWriteFailure, onWriteSuccess, type WriteFailure } from '../lib/persist';
 
@@ -196,7 +198,8 @@ export function useShikshaStore() {
     if (list.length > 0) return list;
     // First launch on this device: open straight into a ready demo class instead of an empty wizard.
     // After "Clear register" the device is not new, so it stays empty until someone loads data.
-    return isFirstLaunch() ? seedDemoClasses() : [];
+    // Against a real school server the classes come from the server, never from demo data.
+    return isFirstLaunch() && (!serverMode() || serverInfo()?.demo) ? seedDemoClasses() : [];
   });
 
   const [activeClassLabel, setActiveClassLabel] = useState<string>(() => {
@@ -300,7 +303,6 @@ export function useShikshaStore() {
   }, []);
 
   const online = settings.online && browserOnline;
-  const offlineBacklog = useRef(false);
 
   // ── Derived: the staged plan is always rebuilt from (intent + decisions, workbook) ──
   const plan: Plan | null = useMemo(
@@ -528,28 +530,44 @@ export function useShikshaStore() {
     };
   }, []);
 
+  // Real sync (school server mode). There used to be a 1.1-second timer here that marked every
+  // change "synced" although nothing was uploaded anywhere. Now a change is marked as on the
+  // server only when the server has accepted that class; without a server nothing is marked.
+  const syncState = useServerSync();
+  useEffect(() => setSyncing(syncState.busy), [syncState.busy]);
   useEffect(() => {
-    if (pendingSync === 0) {
-      setSyncing(false);
-      return undefined;
-    }
-    if (!online) {
-      offlineBacklog.current = true;
-      setSyncing(false);
-      return undefined;
-    }
-    setSyncing(true);
-    const count = pendingSync;
-    const id = window.setTimeout(() => {
-      setSyncLog((log) => log.map((r) => (r.synced ? r : { ...r, synced: true })));
-      setSyncing(false);
-      if (offlineBacklog.current) {
-        offlineBacklog.current = false;
-        showToast(`Back online. Your ${count} change${count === 1 ? ' is' : 's are'} still saved on this phone (no school server in this build).`, 'ok');
+    const offPushed = onPushed((label) =>
+      setSyncLog((log) => (log.some((r) => !r.synced && r.classLabel === label) ? log.map((r) => (!r.synced && r.classLabel === label ? { ...r, synced: true } : r)) : log)),
+    );
+    const offNotice = onSyncNotice((text, tone) => showToast(text, tone));
+    const offRemote = onRemoteChange(() => {
+      const list = loadClassList();
+      setClassList(list);
+      const active = workbookRef.current.classLabel;
+      if (active && !list.some((c) => c.label === active)) {
+        const next = list[0]?.label ?? '';
+        replaceWorkbook(next ? loadClassForDay(next, toISODate(new Date())) ?? createDefaultWorkbook(next) : createDefaultWorkbook(''));
+        setAttendanceHistory(next ? loadAttendanceHistory(next) : {});
+        setActiveClassLabel(next);
+        saveActiveClassLabel(next);
+        if (next) showToast(`Class ${active} is no longer on the school server for you. Showing Class ${next}.`, 'info');
+      } else if (!active && list[0]) {
+        const next = list[0].label;
+        replaceWorkbook(loadClassForDay(next, toISODate(new Date())) ?? createDefaultWorkbook(next));
+        setAttendanceHistory(loadAttendanceHistory(next));
+        setActiveClassLabel(next);
+        saveActiveClassLabel(next);
+      } else if (reloadOpenClass()) {
+        showToast(`Class ${active} was updated from the school server.`, 'info');
       }
-    }, 1100);
-    return () => window.clearTimeout(id);
-  }, [online, pendingSync, showToast]);
+    });
+    return () => {
+      offPushed();
+      offNotice();
+      offRemote();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const flash = useCallback((keys: string[], tone: Highlight['tone']) => {
     const map: Record<string, true> = {};
@@ -1108,6 +1126,11 @@ export function useShikshaStore() {
   /** Loads the ready-made demo classes (6A with 40 students, 3B with 32) and opens 6A. */
   const loadDemoClasses = useCallback(() => {
     if (!may('school')) return;
+    if (serverMode() && !serverInfo()?.demo) {
+      // The demo would be uploaded over the school's real 6A / 3B registers.
+      showToast('Demo data cannot be loaded on a school server. Use a demo deployment instead.', 'warn');
+      return;
+    }
     const metas = seedDemoClasses();
     const first = metas[0].label;
     setClassList(metas);
@@ -1229,6 +1252,7 @@ export function useShikshaStore() {
       fileName: `Class_${newLabel.replace(/\s+/g, '_')}_Register.xlsx`,
     };
     saveClassWorkbook(newLabel, renamed, { force: true });
+    classRenamed(oldLabel, newLabel);
     // deleteClassWorkbook also drops the old label's attendance history, so move it first.
     saveAttendanceHistory(newLabel, loadAttendanceHistory(oldLabel));
     saveReadingChecks(newLabel, loadReadingChecks(oldLabel));
@@ -1253,6 +1277,7 @@ export function useShikshaStore() {
     if (!may('school')) return;
     logEvent('class_delete', `Deleted Class ${label}`, { classLabel: label });
     deleteClassWorkbook(label);
+    classDeleted(label);
     setClassList((list) => {
       const updated = list.filter((c) => c.label !== label);
       saveClassList(updated);

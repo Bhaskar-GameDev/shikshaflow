@@ -1,3 +1,4 @@
+import { aiRoute } from './schoolServer';
 /**
  * Speech-to-text through Sarvam AI (Saaras), built for Indian languages and code-mixed speech.
  *
@@ -44,10 +45,11 @@ export async function transcribeWithSarvam(args: { audio: Blob; apiKey: string; 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SARVAM.timeoutMs);
   try {
-    const res = await fetch(SARVAM.url, {
+    const route = aiRoute('sarvam-stt', args.apiKey, { url: SARVAM.url, headers: { [SARVAM.keyHeader]: args.apiKey } });
+    const res = await fetch(route.url, {
       method: 'POST',
       signal: controller.signal,
-      headers: { [SARVAM.keyHeader]: args.apiKey },
+      headers: route.headers,
       body: form,
     });
     if (!res.ok) {
