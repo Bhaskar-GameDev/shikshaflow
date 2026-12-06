@@ -330,7 +330,7 @@ function SheetGrid({
 }
 
 /** Right column: the live multi-tab workbook, with staged edits previewed in place and commits pulsed in emerald. */
-export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; onRequestReset: () => void }) {
+export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; onRequestReset: (() => void) | null }) {
   const { workbook, plan, highlight, smsQueue, attendanceDate } = store;
   const schema = useMemo(() => inspectWorkbook(workbook), [workbook]);
   const tabNames = [...workbook.sheets.map((s) => s.name), SMS_TAB, REPORTS_TAB];

@@ -84,7 +84,8 @@ function SmsCard({ item, store }: { item: SmsItem; store: ShikshaStore }) {
 }
 
 /** SMS queue, portal exports, and the commit / sync history. */
-export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore; onRequestReset: () => void }) {
+/** `onRequestReset` is null for teachers: only a headteacher may clear the register. */
+export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore; onRequestReset: (() => void) | null }) {
   const { smsQueue, workbook, syncLog, online, pendingSync } = store;
   const [composing, setComposing] = useState(false);
   const [studentName, setStudentName] = useState('');
@@ -337,13 +338,15 @@ export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore
         )}
       </section>
 
-      <section className="card flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between" aria-label="Reset">
-        <p className="text-sm text-slate-600">Clear the current register, SMS queue, undo stack and sync log on this device.</p>
-        <button type="button" className="btn-danger-outline shrink-0" onClick={onRequestReset}>
-          <RotateCcw size={18} aria-hidden />
-          Clear Register
-        </button>
-      </section>
+      {onRequestReset && (
+        <section className="card flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between" aria-label="Reset">
+          <p className="text-sm text-slate-600">Clear the current register, SMS queue, undo stack and sync log on this device.</p>
+          <button type="button" className="btn-danger-outline shrink-0" onClick={onRequestReset}>
+            <RotateCcw size={18} aria-hidden />
+            Clear Register
+          </button>
+        </section>
+      )}
     </div>
   );
 }
