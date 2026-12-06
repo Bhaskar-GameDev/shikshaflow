@@ -30,7 +30,7 @@ The four Critical issues:
 3. **Any teacher can wipe every class's data and history**, via "Parent messages → Clear Register" (`SF-03`).
 4. **A teacher can land in and save to another teacher's class** after a user switch on a shared phone (`SF-04`).
 
-> **Status (Phase 0 + Phase 1, branch `claude/jolly-galileo-axqfrj`):** all four Critical issues and SF-05 to SF-08, SF-14, SF-19, SF-20 and SF-22 are fixed and covered by tests, and SF-21, SF-28 and SF-29 are partly fixed. Section 7 has the details and what is still open. The rest of this report describes the code as assessed.
+> **Status (Phases 0-2, branch `claude/jolly-galileo-axqfrj`):** all 4 Critical and 9 of the 11 High findings are fixed and covered by tests (open: SF-13 keys, SF-15 client-only auth, both needing the Phase 3 backend). Medium fixes: SF-16, 17, 19, 20, 22, 30, 31, 35; partly fixed: SF-18, 21, 25, 28, 29, 34, 36. Section 7 has the details and what is still open. The rest of this report describes the code as assessed.
 
 **Almost everything traces back to seven root causes (section 3).** The biggest is architectural: **there is no backend**. Because of that, API keys ship to the browser, "roles" and the audit log can be bypassed with devtools, sync is simulated, there is no backup, and two tabs overwrite each other. Patching the symptoms one by one will not fix these; the fix plan in section 7 is ordered by root cause.
 
@@ -78,11 +78,11 @@ No server. No database. No CI.
 
 ## 4. Feature status matrix
 
-✅ Working · 🟡 Partial / works with caveats · ❌ Broken · ⛔ Not implemented · **P0 / P1** = changed by the Phase 0 / Phase 1 fixes on branch `claude/jolly-galileo-axqfrj` (the rest of the row describes the original state)
+✅ Working · 🟡 Partial / works with caveats · ❌ Broken · ⛔ Not implemented · **P0 / P1 / P2** = changed by the Phase 0 / 1 / 2 fixes on branch `claude/jolly-galileo-axqfrj` (the rest of the row describes the original state)
 
 | Feature | Status | Notes / finding |
 |---|---|---|
-| Build, type-check, 156 unit tests | ✅ | Clean. 211 after Phase 1 |
+| Build, type-check, 156 unit tests | ✅ | Clean. 211 after Phase 1, 233 after Phase 2 |
 | Login screen, 3 demo users, logout | ✅ | Bypassable on the device (SF-15) |
 | 5-wrong-PIN lockout | 🟡 | Resets on reload (SF-15) |
 | Teacher sees only own classes (normal path) | ✅ P1 | Was 🟡: stale scope (SF-04), ungated clear (SF-03). Now enforced in the store (Phase 1) |
@@ -109,17 +109,17 @@ No server. No database. No CI.
 | LLM output validation | 🟡 | Removals, phone overwrites and filled-column deletes now need a yes; `setCell` range-checks marks and refuses formulas (Phase 1). Still open: checking the change against the transcript (SF-21) |
 | Manual attendance screen + unsaved guard | ✅ | No `beforeunload` guard (SF-44) |
 | Back-fill past date, future date blocked | ✅ | |
-| Day-wise history / midnight rollover | 🟡 | Repair deletes real days (SF-10); stuck after a draft at midnight (SF-38) |
+| Day-wise history / midnight rollover | 🟡 P2 | Repair heuristic removed (SF-10 fixed, P2); still stuck after a draft at midnight (SF-38) |
 | Excel view edits, add row/column | ✅ | Core columns now protected (Phase 1); "Mark all Present" still no confirm (SF-28) |
-| Excel export (.xlsx) | 🟡 | Correct cells, but only the selected day; no history (SF-12) |
-| Excel import | ❌ | Writes old status into today, can overwrite the wrong class, real-world layouts fail (SF-11, SF-18) |
-| CSV export | 🟡 | Formula injection (SF-31) |
-| Class create/rename/delete, students add/remove | ✅ | Removal renumbers roll numbers (SF-17) |
+| Excel export (.xlsx) | ✅ P2 | Was 🟡 (SF-12). Now includes every recorded day (`Attendance_History`) and can be opened again to restore |
+| Excel import | 🟡 P2 | Was ❌. Asks for the target class, backs up what it replaces, restores history, never writes the file's status into today (SF-11); title rows, Hindi/Telugu headers, "01" rolls, day-first dates read (SF-18). Still no column-mapping step |
+| CSV export | ✅ P2 | Formula-looking text is escaped (SF-31) |
+| Class create/rename/delete, students add/remove | ✅ P2 | Roll numbers kept on removal; renames keep history (SF-17 fixed) |
 | Staff & PINs | ✅ | Remove staff with no confirm (SF-28) |
-| Headteacher overview numbers | ✅ | Match stored data; "Marked by" wrong after two-tab loss (SF-09) |
+| Headteacher overview numbers | ✅ | Match stored data; the two-tab loss behind the wrong "Marked by" is fixed (SF-09, P2) |
 | Activity log, filters, CSV | 🟡 | Editable, some events "Unknown" (SF-29) |
 | Insights / Needs attention math | ✅ | Matches hand calculation; 74.5% shown as 75% and not flagged (SF-43) |
-| Needs-attention WhatsApp text | ❌ | Always says "has been absent" (SF-30) |
+| Needs-attention WhatsApp text | ✅ P2 | Was ❌ (SF-30). Built from the student's real reasons (English) |
 | Student profile, call / WhatsApp links | ✅ | `tel:+91…`, `wa.me/91…` correct |
 | Reports | 🟡 | Counts future days; one max-mark for all rows (SF-43) |
 | SMS drafts / "Open in SMS app" | 🟡 | Marked "Sent" on tap; iOS link format unverified (SF-40) |
@@ -151,16 +151,16 @@ No server. No database. No CI.
 | SF-06 | Date words ignored for writes; questions become writes | High | Broken → **Fixed (P1)** | Business logic | 4 |
 | SF-07 | "Delete Ravi's maths mark" removes the student | High | Broken → **Fixed (P1)** | Business logic | 4 |
 | SF-08 | A head-count command silently flips earlier absentees to Present | High | Broken → **Fixed (P1)** | Business logic | 4 |
-| SF-09 | Two open tabs: last writer wins, data and audit lost | High | Broken | Storage | 1, 3 |
-| SF-10 | "Copied day" repair deletes genuine attendance days | High | Broken | Business logic / Storage | 3 |
-| SF-11 | Excel upload: writes file's status into today; can overwrite the wrong class | High | Broken | Business logic / Frontend | 3 |
-| SF-12 | No backup path for dated attendance history | High | Not implemented | Storage / Architecture | 1, 3 |
+| SF-09 | Two open tabs: last writer wins, data and audit lost | High | Broken → **Fixed (P2)** | Storage | 1, 3 |
+| SF-10 | "Copied day" repair deletes genuine attendance days | High | Broken → **Fixed (P2)** | Business logic / Storage | 3 |
+| SF-11 | Excel upload: writes file's status into today; can overwrite the wrong class | High | Broken → **Fixed (P2)** | Business logic / Frontend | 3 |
+| SF-12 | No backup path for dated attendance history | High | Not implemented → **Fixed (P2: file backup)** | Storage / Architecture | 1, 3 |
 | SF-13 | API keys exposed (build-time keys public; Settings keys readable by any role) | High | Risk | Security / Architecture | 1 |
 | SF-14 | Sarvam voice on Vercel calls the API cross-origin; fix is unmerged | High | Broken (likely) → **Fixed (P0)** | Configuration / API | 5 |
 | SF-15 | Client-only auth: forged session, editable roles, lockout reset, 10k PIN space | High | Risk | Security | 1 |
-| SF-16 | Storage-full failures silent; audit log halves itself | Medium | Partial | Storage | 1, 3 |
-| SF-17 | Student name is the identity; renames orphan history; roll numbers renumbered | Medium | Broken | Storage | 3 |
-| SF-18 | Real-world registers import badly (title rows, Hindi headers, CSV zeros) | Medium | Partial | Business logic | 3 |
+| SF-16 | Storage-full failures silent; audit log halves itself | Medium | Partial → **Fixed (P2: reported)** | Storage | 1, 3 |
+| SF-17 | Student name is the identity; renames orphan history; roll numbers renumbered | Medium | Broken → **Fixed (P2)** | Storage | 3 |
+| SF-18 | Real-world registers import badly (title rows, Hindi headers, CSV zeros) | Medium | Partial → **Partial (P2)** | Business logic | 3 |
 | SF-19 | Guardrails advisory only (meals > roster, wrong class) | Medium | Partial → **Fixed (P1)** | Business logic | 4 |
 | SF-20 | Privacy claim "phone numbers and marks never leave the browser" is false | Medium | Broken → **Fixed (P1, docs)** | Security / Docs | 7 |
 | SF-21 | LLM replies can stage unrelated destructive changes; `setCell` skips range checks | Medium | Risk → **Partial (P1)** | Security / Business logic | 4 |
@@ -172,12 +172,12 @@ No server. No database. No CI.
 | SF-27 | Reading check: ignores keys, cuts off slow readers, demo saves fake data | Medium | Partial | Frontend / Business logic | 6 |
 | SF-28 | Destructive one-tap actions with no confirmation or undo | Medium | Risk → **Partial (P1)** | Frontend | 2 |
 | SF-29 | Audit log editable and misattributed; undo crosses users | Medium | Risk → **Partial (P1: undo)** | Security / Storage | 1 |
-| SF-30 | Needs-attention WhatsApp text always claims absence | Medium | Broken | Frontend | - |
-| SF-31 | CSV export formula injection | Medium | Risk | Security | - |
+| SF-30 | Needs-attention WhatsApp text always claims absence | Medium | Broken → **Fixed (P2)** | Frontend | - |
+| SF-31 | CSV export formula injection | Medium | Risk → **Fixed (P2)** | Security | - |
 | SF-32 | Spoken corrections and short replies don't work as documented | Medium | Partial | Frontend / Business logic | 4 |
 | SF-33 | No offline shell; single 935 KB bundle; blank page on slow 3G | Medium | Not implemented | Configuration / Frontend | 5 |
-| SF-34 | `xlsx` 0.18.5 high advisories; dev toolchain advisories | Medium | Risk | Security | - |
-| SF-35 | Excel dates off by one in some engines; impossible dates accepted | Medium | Risk | Business logic | 3 |
+| SF-34 | `xlsx` 0.18.5 high advisories; dev toolchain advisories | Medium | Risk → **Partial (P2: xlsx fixed)** | Security | - |
+| SF-35 | Excel dates off by one in some engines; impossible dates accepted | Medium | Risk → **Fixed (P2)** | Business logic | 3 |
 | SF-36 | No CI; tests miss every Critical/High parser bug | Medium | Not implemented → **Partial (P0+P1)** | Configuration | 5, 7 |
 | SF-37 | No CSP or security headers (nginx, Vercel) | Low | Not implemented | Security / Configuration | 5 |
 | SF-38 | Midnight rollover stuck after a draft was open | Low | Partial | Business logic | 3 |
@@ -408,10 +408,65 @@ The rule behind all four items: **a command may be saved with one tap, or one sp
 - Spoken corrections such as "Sita nahi, Pooja" and short dictated replies (SF-32) are still open.
 
 ### Phase 2: data integrity (about 1-2 weeks)
-9. Stable `Student_ID` + `schemaVersion` + migrations; remove the day-repair heuristic (SF-17, 10).
-10. IndexedDB with per-day records, revision checks and cross-tab locking; surface write failures (SF-09, 16).
-11. History in export/import + import wizard + real-world header detection (SF-12, 11, 18, 35).
-12. CSV escaping, WhatsApp text, xlsx from the SheetJS CDN (SF-31, 30, 34).
+9. ✅ **Stable identity, versioned storage, no guessing repairs** (SF-17, SF-10).
+   - **Storage version and migrations:** a global `shikshaflow.schemaVersion` plus numbered migrations in `src/store/migrations.ts`. They run once per device from `main.tsx`, before anything reads storage, and the version survives "Clear register".
+     - Step 1 moves a lone legacy register into class storage and deletes the duplicate `workbook.v1` mirror, which halves storage use.
+     - Step 2 gives every student a permanent `Student_ID`.
+   - **The copied-day repair heuristic is deleted**, so no attendance day is ever removed by a guess. A fresh install is detected by "no data and no version", so clearing the register no longer re-seeds the demo on reload.
+   - **Student identity** (`src/lib/students.ts`):
+     - The ID is hidden in the grid, protected as a core column, and kept through export and import.
+     - A rename (manage screen or Excel-view edit) carries every day of history, the marks row and reading checks to the new name.
+     - Removing a student keeps everyone else's roll numbers.
+     - A name already in the class can't be added again, whether by voice, the manage screen, an Excel-view rename or an import.
+   - **Design choice:** dated history is still keyed by name. That is equivalent while names are unique per class and every rename cascades, and it avoids rewriting the ten modules that read history. A re-key by ID belongs with the Phase 3 server schema.
+10. ✅ **Two tabs and full storage** (SF-09, SF-16), done with revisions on localStorage rather than IndexedDB (see the note below).
+   - **Two tabs:**
+     - Every class register carries a `rev`. `saveClassWorkbook` refuses to overwrite a revision this tab didn't read and reports `conflict`. The store then shows the newer register and says "NOT saved: … changed in another tab".
+     - Tabs listen for `storage` events, so they normally pick up each other's saves within a moment, and a pending voice preview is rebuilt on the fresh register.
+     - Registers re-read from storage are never written back.
+     - Today's history is written only when this tab's attendance column changed. This closes a race found while verifying: a tab could reload half-way through another tab's save, and a marks edit would then wipe that tab's attendance.
+     - The activity log merges with what is stored instead of overwriting it.
+   - **Full storage:** every write goes through `lib/persist.ts`, which reports failures.
+     - A warning stays on screen with a *Download backup* button until that key saves again.
+     - "Saved on this phone" is shown only after the write succeeded.
+     - The audit log no longer drops half its events when storage is full.
+     - `navigator.storage.persist()` is requested.
+11. ✅ **History in export and import, and a safe import** (SF-12, SF-11, SF-18 in part, SF-35).
+   - **Export:** the .xlsx now carries `Attendance_History` (every day, one row per student) and `ShikshaFlow_Info`, so the export is a full backup.
+   - **Import dialog:**
+     - asks which class the file is for and shows "Class 6A will be replaced: 40 → 1 students", in red when the file has fewer students;
+     - downloads a backup of the class (with history) before replacing it;
+     - restores history from the file;
+     - never saves the file's Status column as today's attendance;
+     - refuses files with repeated names.
+   - **Reading files:**
+     - the header row is detected among the first ten rows, so title rows are skipped;
+     - Hindi and Telugu column titles are understood;
+     - CSV is read as text, so "01" rolls, 10-digit phones and day-first dates survive;
+     - Excel date cells are converted in UTC, so the day is the same in every time zone (tested in IST, PST and NZ);
+     - impossible dates such as 31-02 are rejected.
+12. ✅ **Small items** (SF-31, SF-30, SF-34):
+   - CSV cells starting with `= + - @` get an apostrophe, in both the register CSV and the activity CSV.
+   - The needs-attention WhatsApp text is built from the student's real reasons.
+   - `xlsx` now comes from cdn.sheetjs.com (0.20.3). `npm audit --omit=dev` reports 0 vulnerabilities.
+
+**Verified:**
+- `tsc -b`, 233/233 tests, `build` and `build:single` all pass.
+- New unit tests cover migrations, quota reporting, audit merging, revision conflicts, identity and renames, xlsx and CSV reading, history round-trip, CSV escaping and parent messages.
+- Playwright on the production build (`evidence/ui/phase2-*.js`):
+  - **Two tabs:** tab B prepares a marks change, tab A saves attendance and meals, then tab B saves. Both changes are kept and both commits are in the log. The race above reproduced 1 run in 3 before the fix, and 0 in 10 after.
+  - **Full storage:** a toast says "NOT saved…", the warning banner stays up, and after space is freed it clears and the next save works. The demo history has all 10 days (SF-10).
+  - **Import:** a one-student "Class_6A_backup.xlsx" opened while on 3B names Class 6A, warns 40 → 1 and can be cancelled. Re-importing the export downloads `Backup_Class_6A_…xlsx` first and restores all 10 days exactly. A file opened as a new class 7C does not turn its Status column into today's attendance.
+  - **Rename:** "Sana Qureshi" (4 absences) → "Sana Qureshi Rao" keeps all 4 absences, the same ID and the marks row. Removing roll 01 leaves 02, 03, 04… unchanged.
+  - The Phase 1 access checks still pass.
+
+**Not done / still open:**
+- **IndexedDB was not adopted.** The revision checks fix the lost-update bug on localStorage, and a full phone is now reported, but capacity is still about 5 MB per site. Moving storage now would be done twice, because Phase 3 makes the server the source of truth. It is a candidate for the offline cache then.
+- **No column-mapping step in the import (rest of SF-18).** A register with unusual headers imports, but the manage screen still assumes English column names.
+- **Dev tooling advisories.** `npm audit` still reports 6 dev-only advisories (vite 5, vitest 2, esbuild); upgrading to vite 6/vitest 3 is a separate change (rest of SF-34).
+- **English-only parent message.** The WhatsApp text is English only, as before.
+- **History is still keyed by name** (see the design choice in item 9).
+- **The setup for `npm install` changed.** It now needs cdn.sheetjs.com, which Vercel and GitHub Actions can reach. This sandbox needed a network allowance for it.
 
 ### Phase 3: architecture (2-4 weeks)
 13. Minimal backend (Vercel functions + a hosted DB such as Supabase or Firebase): key-holding proxy for AI and voice, real accounts and roles, server-side authorization, server copy of records and audit log, real sync (RC-1: SF-13, 15, 29, 12; sync).
