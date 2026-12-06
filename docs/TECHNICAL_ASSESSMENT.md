@@ -346,10 +346,10 @@ SF-36 CI + table-driven tests should land FIRST, so each fix above is locked in
 ```
 
 ### Phase 0: today (hours)
-1. Merge the Vercel fix `f61297c` (SF-14).
-2. Hide "Clear Register" for teachers (SF-03, symptom-level stop-gap) and add `&& cloud` for Wispr (SF-25).
-3. Check the Vercel dashboard: remove any `VITE_*` API keys from the public project (SF-13).
-4. Add a CI workflow (`tsc -b`, `vitest run`, `vite build`) and make it required for `main` (SF-36).
+1. ✅ Merge the Vercel fix `f61297c` (SF-14). Done on branch `claude/jolly-galileo-axqfrj`, live once merged to `main`.
+2. ✅ Hide "Clear Register" for teachers (SF-03, symptom-level stop-gap) and add `&& cloud` for Wispr (SF-25). Verified in the browser: teacher sees no button, headteacher's clear still works; with the app offline, Wispr is no longer chosen and no WebSocket opens. The store-level `authorize()` (Phase 1, item 8) is still needed.
+3. ⏳ Check the Vercel dashboard: remove any `VITE_*` API keys from the public project (SF-13). Needs the project owner.
+4. ✅ Add a CI workflow (`.github/workflows/ci.yml`: tests, type-check + build, single-file build). ⏳ Making it a required check on `main` needs a repository admin. Still open from SF-14: the Docker `resolver 127.0.0.11` problem with plain `docker run` (compose works).
 
 ### Phase 1: record correctness (about 1 week)
 5. Convert the 77-command battery into a table-driven test on the 40-student roster (SF-36).
