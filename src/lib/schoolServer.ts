@@ -54,6 +54,26 @@ export function setServerInfoForTests(next: ServerInfo | null): void {
   info = next;
 }
 
+let notSetUp = false;
+/**
+ * True when this site has the school server but nobody has switched it on (no database or session
+ * secret in its settings). The app then runs on this phone only; the login screen says so.
+ */
+export function serverNotSetUp(): boolean {
+  return notSetUp;
+}
+
+/** A phone that has used the school server before stays in that mode while the server cannot be used. */
+function fromCache(): ServerInfo | null {
+  try {
+    const cached = JSON.parse(window.localStorage.getItem(INFO_KEY) ?? 'null') as ServerInfo | null;
+    if (cached?.configured) info = { ...cached, needsSetup: false, offlineAtStart: true };
+  } catch {
+    /* no cache */
+  }
+  return info;
+}
+
 /** Asks /api/health whether a school server is here. Gives up quickly so a static host is never slowed down. */
 export async function detectServer(timeoutMs = 2500): Promise<ServerInfo | null> {
   if (typeof window === 'undefined' || !/^https?:$/.test(window.location.protocol)) return null;
@@ -63,13 +83,7 @@ export async function detectServer(timeoutMs = 2500): Promise<ServerInfo | null>
   } catch {
     // No connection. A phone that has used the school server before stays in that mode (its data
     // and accounts are the server's); its changes wait on the phone until the connection returns.
-    try {
-      const cached = JSON.parse(window.localStorage.getItem(INFO_KEY) ?? 'null') as ServerInfo | null;
-      if (cached?.configured) info = { ...cached, needsSetup: false, offlineAtStart: true };
-    } catch {
-      /* no cache */
-    }
-    return info;
+    return fromCache();
   }
   try {
     // A static host answers with the app's own index.html: only a JSON reply from our server counts.
@@ -83,6 +97,10 @@ export async function detectServer(timeoutMs = 2500): Promise<ServerInfo | null>
     };
     if (!res.ok || !(res.headers.get('content-type') ?? '').includes('application/json')) return forget();
     const body = (await res.json()) as Partial<ServerInfo> & { server?: boolean };
+    // The server is set up but its database did not answer: the same as no connection. Dropping to
+    // phone-only here would show this phone's own profiles and registers instead of the school's.
+    if (body.server === true && body.configured && !body.reachable) return fromCache();
+    notSetUp = body.server === true && !body.configured;
     if (body.server !== true || !body.configured || !body.reachable) return forget();
     info = {
       configured: true,

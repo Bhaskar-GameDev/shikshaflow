@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Cloud, Delete, KeyRound, LoaderCircle, Mic, School, Smartphone, UserRound } from 'lucide-react';
-import { serverInfo } from '../lib/schoolServer';
+import { serverInfo, serverNotSetUp } from '../lib/schoolServer';
 import type { Auth } from '../auth/useAuth';
-import { DEMO_STAFF, ROLE_LABEL, type StaffUser } from '../auth/users';
+import { DEMO_STAFF, PIN_MAX, PIN_RULE, ROLE_LABEL, isValidPin, rememberPinLength, rememberedPinLength, type StaffUser } from '../auth/users';
 
 const initials = (name: string): string =>
   name
@@ -14,7 +14,7 @@ const initials = (name: string): string =>
     .slice(0, 2)
     .toUpperCase();
 
-/** Shared-phone login: pick your profile, then a big 4-digit PIN pad. */
+/** Shared-phone login: pick your profile, then a big PIN pad (PINs are 4 or 6 digits). */
 export function LoginScreen({ auth }: { auth: Auth }) {
   const [picked, setPicked] = useState<StaffUser | null>(null);
   const [pin, setPin] = useState('');
@@ -29,6 +29,13 @@ export function LoginScreen({ auth }: { auth: Auth }) {
     return () => window.clearInterval(id);
   }, [lockedUntil]);
   const locked = lockedUntil > now;
+  /**
+   * How many digits this profile's PIN has, when this phone knows: the PIN is then checked as soon
+   * as the last digit is in. Phone-only profiles carry it (older ones are 4 digits); for a school
+   * server profile it is what last worked on this phone. Not known: the teacher taps OK.
+   */
+  const [lengthUnknown, setLengthUnknown] = useState(false);
+  const pinLength = !picked || lengthUnknown ? null : auth.mode === 'local' ? (picked.pinLength ?? 4) : rememberedPinLength(picked.id);
 
   const submit = async (full: string): Promise<void> => {
     if (!picked) return;
@@ -37,6 +44,12 @@ export function LoginScreen({ auth }: { auth: Auth }) {
     setChecking(false);
     if (res.ok) return;
     setPin('');
+    // The PIN may have been changed on another phone to one of a different length: stop checking
+    // at the old length, or a longer PIN could never be typed in.
+    if (auth.mode === 'server' && res.reason !== 'offline') {
+      rememberPinLength(picked.id, null);
+      setLengthUnknown(true);
+    }
     if (res.reason === 'locked') {
       setLockedUntil(Date.now() + res.lockedForMs);
       setNow(Date.now());
@@ -49,11 +62,15 @@ export function LoginScreen({ auth }: { auth: Auth }) {
   };
 
   const press = (d: string): void => {
-    if (checking || locked || pin.length >= 4) return;
+    if (checking || locked || pin.length >= PIN_MAX) return;
     const next = pin + d;
     setError(null);
     setPin(next);
-    if (next.length === 4) void submit(next);
+    if (next.length === (pinLength ?? PIN_MAX)) void submit(next);
+  };
+  const confirm = (): void => {
+    if (checking || locked || !isValidPin(pin)) return;
+    void submit(pin);
   };
 
   useEffect(() => {
@@ -61,11 +78,19 @@ export function LoginScreen({ auth }: { auth: Auth }) {
     const onKey = (e: KeyboardEvent): void => {
       if (/^\d$/.test(e.key)) press(e.key);
       else if (e.key === 'Backspace') setPin((p) => p.slice(0, -1));
-      else if (e.key === 'Escape') setPicked(null);
+      else if (e.key === 'Enter') confirm();
+      else if (e.key === 'Escape') back();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
+
+  const back = (): void => {
+    setPicked(null);
+    setPin('');
+    setError(null);
+    setLengthUnknown(false);
+  };
 
   const showDemo = auth.mode === 'local' || !!serverInfo()?.demo;
   const demoPin = picked && showDemo ? DEMO_STAFF.find((d) => d.id === picked.id)?.pin : undefined;
@@ -86,6 +111,12 @@ export function LoginScreen({ auth }: { auth: Auth }) {
         {auth.mode === 'server' ? <Cloud size={13} aria-hidden /> : <Smartphone size={13} aria-hidden />}
         {auth.mode === 'server' ? 'School server: accounts and registers are shared' : 'This phone only: no school server'}
       </p>
+      {auth.mode === 'local' && (
+        <p className="mt-2 max-w-sm text-center text-xs text-white/75">
+          Registers and PINs are kept on this phone. A PIN keeps colleagues out of each other&rsquo;s classes; it does not protect the data from someone who has the phone.
+          {serverNotSetUp() && ' This site has a school server that is not switched on yet: once it is, registers are shared between phones and kept safe on the server (docs/DEPLOYMENT.md).'}
+        </p>
+      )}
       {auth.expired && (
         <p className="mt-3 max-w-sm rounded-lg bg-amber-100 px-3 py-2 text-center text-sm font-semibold text-amber-900" role="status">
           Your session ended (time limit, PIN change or account change). Please log in again. Unsaved changes stay on this phone.
@@ -143,17 +174,21 @@ export function LoginScreen({ auth }: { auth: Auth }) {
         </section>
       ) : (
         <section className="mt-8 flex w-full max-w-xs flex-col items-center" aria-label={`Enter PIN for ${picked.name}`}>
-          <button type="button" onClick={() => setPicked(null)} className="mb-2 inline-flex min-h-11 items-center gap-1 self-start pr-3 text-sm font-semibold text-white/85 hover:text-white">
+          <button type="button" onClick={back} className="mb-2 inline-flex min-h-11 items-center gap-1 self-start pr-3 text-sm font-semibold text-white/85 hover:text-white">
             <ArrowLeft size={16} aria-hidden />
             Back
           </button>
           <p className="text-lg font-bold">{picked.name}</p>
           <p className="mb-4 flex items-center gap-1.5 text-sm text-white/80">
             <KeyRound size={14} aria-hidden />
-            Enter your 4-digit PIN
+            {pinLength ? `Enter your ${pinLength}-digit PIN` : 'Enter your PIN, then tap OK'}
           </p>
-          <div className={`mb-2 flex gap-3 ${error ? 'animate-[shake_0.3s]' : ''}`} aria-live="polite" aria-label={`${pin.length} of 4 digits entered`}>
-            {[0, 1, 2, 3].map((i) => (
+          <div
+            className={`mb-2 flex gap-3 ${error ? 'animate-[shake_0.3s]' : ''}`}
+            aria-live="polite"
+            aria-label={pinLength ? `${pin.length} of ${pinLength} digits entered` : `${pin.length} digit${pin.length === 1 ? '' : 's'} entered`}
+          >
+            {Array.from({ length: Math.max(pinLength ?? 4, pin.length) }, (_, i) => (
               <span key={i} className={`h-4 w-4 rounded-full border-2 border-white ${i < pin.length ? 'bg-white' : ''}`} />
             ))}
           </div>
@@ -166,7 +201,13 @@ export function LoginScreen({ auth }: { auth: Auth }) {
                 {d}
               </button>
             ))}
-            <span />
+            {pinLength ? (
+              <span />
+            ) : (
+              <button type="button" onClick={confirm} disabled={locked || checking || !isValidPin(pin)} className="h-16 rounded-2xl bg-white text-xl font-bold text-ink hover:bg-white/90 disabled:bg-white/15 disabled:text-white/50">
+                OK
+              </button>
+            )}
             <button type="button" onClick={() => press('0')} disabled={locked || checking} className="h-16 rounded-2xl bg-white/15 text-2xl font-bold hover:bg-white/25 disabled:opacity-40">
               0
             </button>
@@ -195,7 +236,7 @@ function SetupSchool({ auth }: { auth: Auth }) {
       className="mt-8 w-full max-w-sm space-y-3 rounded-2xl bg-white p-5 text-slate-800 shadow-lg"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (!/^\d{4}$/.test(pin)) return setError('Choose a 4-digit PIN.');
+        if (!isValidPin(pin)) return setError(`Choose a PIN. ${PIN_RULE}`);
         setBusy(true);
         const err = await auth.setupSchool(code.trim(), name.trim(), pin);
         setBusy(false);
@@ -215,8 +256,8 @@ function SetupSchool({ auth }: { auth: Auth }) {
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} className="mt-1 h-11 w-full rounded-lg border-2 border-slate-300 px-3" />
           </label>
           <label className="block text-sm font-semibold">
-            4-digit PIN
-            <input value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} inputMode="numeric" type="password" autoComplete="new-password" className="mt-1 h-11 w-full rounded-lg border-2 border-slate-300 px-3" />
+            PIN, 6 digits (4 also works)
+            <input value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, PIN_MAX))} inputMode="numeric" type="password" autoComplete="new-password" className="mt-1 h-11 w-full rounded-lg border-2 border-slate-300 px-3" />
           </label>
           {error && <p className="text-sm font-semibold text-red-800" role="alert">{error}</p>}
           <button type="submit" disabled={busy} className="btn-primary min-h-11 w-full disabled:opacity-50">

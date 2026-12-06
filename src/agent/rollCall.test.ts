@@ -4,6 +4,7 @@ import { applyPlan } from './commit';
 import { DEMO_CLASSES, buildDemoHistory, buildDemoWorkbook } from '../data/demoClasses';
 import { toISODate } from '../lib/dates';
 import { hydrateDay } from '../lib/dayAttendance';
+import { asStored } from '../lib/studentHistory';
 import type { Workbook } from '../types';
 
 /**
@@ -22,7 +23,7 @@ const TODAY = toISODate(NOW);
 function demo(label: '6A' | '3B'): { wb: Workbook; history: ReturnType<typeof buildDemoHistory> } {
   const c = DEMO_CLASSES.find((x) => x.label === label)!;
   const history = buildDemoHistory(label, c.names, NOW);
-  return { wb: hydrateDay(buildDemoWorkbook(label, c.names, NOW), history, TODAY), history };
+  return { wb: hydrateDay(buildDemoWorkbook(label, c.names, NOW), asStored(history), TODAY), history };
 }
 
 async function say(transcript: string, label: '6A' | '3B' = '6A', wb?: Workbook): Promise<TurnResult> {

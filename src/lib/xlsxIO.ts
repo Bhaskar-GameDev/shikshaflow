@@ -2,7 +2,8 @@ import * as XLSX from 'xlsx';
 import { csvSafe } from './csv';
 import { detectClassLabel, normHeader } from '../agent/schema';
 import { normalizeDateCell, toISODate } from './dates';
-import { SMS_TAB, type AttendanceHistory, type CellValue, type Row, type SheetData, type SmsItem, type Workbook } from '../types';
+import { SMS_TAB, type CellValue, type FormerStudent, type Row, type SheetData, type SmsItem, type StoredHistory, type Workbook } from '../types';
+import { historyPeople, type HistoryPerson } from './studentHistory';
 
 /** Real .xlsx in, real .xlsx / .csv out (SheetJS). Everything stays in the browser. */
 
@@ -120,29 +121,42 @@ function readSheet(name: string, ws: XLSX.WorkSheet): SheetData | null {
 
 export interface ParsedUpload {
   workbook: Workbook;
-  /** Day-wise attendance from a ShikshaFlow export (null for any other file). */
-  history: AttendanceHistory | null;
+  /**
+   * Day-wise attendance from a ShikshaFlow export (null for any other file): date -> student ->
+   * status, where the student is the Student_ID when the file has one for that line and the name
+   * otherwise. `historyToIds` puts it onto the register's IDs.
+   */
+  history: UploadedHistory | null;
+  /** Who each ID in `history` is (the file names them, including students who have left). */
+  historyNames: Record<string, FormerStudent>;
   /** The class the file was exported from, when it says so. */
   exportedClass: string | null;
 }
 
-function readHistory(sheet: SheetData | null): AttendanceHistory | null {
+export type UploadedHistory = Record<string, Record<string, 'Present' | 'Absent' | ''>>;
+
+function readHistory(sheet: SheetData | null): { history: UploadedHistory; names: Record<string, FormerStudent> } | null {
   if (!sheet) return null;
   const col = (re: RegExp) => sheet.columns.find((c) => re.test(normHeader(c)));
   const dateCol = col(/^date$/);
   const nameCol = col(/name/);
   const statusCol = col(/status/);
   if (!dateCol || !nameCol || !statusCol) return null;
-  const history: AttendanceHistory = {};
+  const idCol = col(/^student_?id$/);
+  const rollCol = col(/roll/);
+  const history: UploadedHistory = {};
+  const names: Record<string, FormerStudent> = {};
   for (const r of sheet.rows) {
     const date = normalizeDateCell(r[dateCol] ?? null);
     const name = String(r[nameCol] ?? '').trim();
     const st = String(r[statusCol] ?? '').trim();
     if (!date || !name) continue;
     const status = st === 'Present' || st === 'Absent' ? st : '';
-    (history[date] ??= {})[name] = status;
+    const id = idCol ? String(r[idCol] ?? '').trim() : '';
+    (history[date] ??= {})[id || name] = status;
+    if (id) names[id] = rollCol && r[rollCol] !== null && r[rollCol] !== '' ? { name, roll: r[rollCol] } : { name };
   }
-  return history;
+  return { history, names };
 }
 
 function readInfo(sheet: SheetData | null): Record<string, string> {
@@ -176,9 +190,11 @@ export async function parseWorkbookFile(file: File): Promise<ParsedUpload> {
   if (sheets.length === 0) throw new Error('This file has no tabs with a header row.');
   const info = readInfo(infoSheet);
   const exportedClass = info.Class?.trim() || null;
+  const uploaded = readHistory(historySheet);
   return {
     workbook: { fileName: file.name, classLabel: exportedClass ?? detectClassLabel({ sheets }, file.name), isDemo: false, sheets },
-    history: readHistory(historySheet),
+    history: uploaded?.history ?? null,
+    historyNames: uploaded?.names ?? {},
     exportedClass,
   };
 }
@@ -227,17 +243,20 @@ function stamp(): string {
 }
 
 /** Every recorded day as one row per student, oldest first: the backup of the dated register (SF-12). */
-export function historySheet(history: AttendanceHistory, rolls: Map<string, CellValue> = new Map()): SheetData {
+export function historySheet(history: StoredHistory, people: Map<string, HistoryPerson> = new Map()): SheetData {
   const rows: Row[] = [];
   for (const date of Object.keys(history).sort()) {
-    for (const [name, status] of Object.entries(history[date])) {
-      rows.push({ Date: date, Roll_No: rolls.get(name) ?? null, Student_Name: name, Status: status || null });
+    for (const [key, status] of Object.entries(history[date])) {
+      const who = people.get(key);
+      // The Student_ID is what ties a line to its student when the file is opened again: names can
+      // change, and a student who has left is in no other tab.
+      rows.push({ Date: date, Roll_No: who?.roll ?? null, Student_Name: who?.name ?? key, Status: status || null, Student_ID: who && who.name !== key ? key : null });
     }
   }
-  return { name: HISTORY_TAB, columns: ['Date', 'Roll_No', 'Student_Name', 'Status'], rows };
+  return { name: HISTORY_TAB, columns: ['Date', 'Roll_No', 'Student_Name', 'Status', 'Student_ID'], rows };
 }
 
-function infoSheet(workbook: Workbook, history: AttendanceHistory): SheetData {
+function infoSheet(workbook: Workbook, history: StoredHistory): SheetData {
   const days = Object.keys(history).sort();
   const pairs: [string, CellValue][] = [
     ['App', 'ShikshaFlow'],
@@ -257,14 +276,12 @@ function infoSheet(workbook: Workbook, history: AttendanceHistory): SheetData {
  * dated history is given, an Attendance_History tab plus a ShikshaFlow_Info tab - so this file is
  * also a complete backup that can be opened again to restore the class.
  */
-export function exportWorkbookXlsx(workbook: Workbook, smsQueue: SmsItem[], opts: { history?: AttendanceHistory; fileName?: string } = {}): string {
+export function exportWorkbookXlsx(workbook: Workbook, smsQueue: SmsItem[], opts: { history?: StoredHistory; fileName?: string } = {}): string {
   const book = XLSX.utils.book_new();
   const used = new Set<string>();
   const extra: SheetData[] = [];
   if (opts.history) {
-    const att = workbook.sheets.find((s) => s.columns.includes('Student_Name') && s.columns.includes('Roll_No'));
-    const rolls = new Map<string, CellValue>((att?.rows ?? []).map((r) => [String(r.Student_Name ?? '').trim(), r.Roll_No ?? null]));
-    extra.push(historySheet(opts.history, rolls), infoSheet(workbook, opts.history));
+    extra.push(historySheet(opts.history, historyPeople(workbook)), infoSheet(workbook, opts.history));
   }
   for (const sheet of [...workbook.sheets.map(inDateOrder), ...(smsQueue.length > 0 ? [smsSheet(smsQueue)] : []), ...extra]) {
     let name = sheet.name.replace(/[\\/?*[\]:]/g, '_').slice(0, 31) || 'Sheet';

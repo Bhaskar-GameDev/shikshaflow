@@ -44,6 +44,31 @@ describe('storage migrations (SF-10, SF-16)', () => {
     expect(storage.getItem('shikshaflow.dayRepair.7C.v1')).toBeNull();
   });
 
+  it('dated attendance moves from student names onto Student_IDs (step 3)', async () => {
+    const m = await fresh();
+    const wb = {
+      fileName: 'Class_7C.xlsx',
+      classLabel: '7C',
+      isDemo: false,
+      sheets: [{ name: 'Attendance', columns: ['Student_Name', 'Status', 'Student_ID'], rows: [{ Student_Name: 'Asha', Status: '', Student_ID: 'SA' }, { Student_Name: 'Ravi', Status: '', Student_ID: 'SR' }] }],
+    };
+    storage.setItem(m.classWorkbookKey('7C'), JSON.stringify(wb));
+    storage.setItem(m.KEYS.classList, JSON.stringify([{ label: '7C', fileName: wb.fileName, createdAt: '2026-12-01' }]));
+    // As version 2 stored it: by name. Meena has since left the class.
+    storage.setItem(m.attHistoryKey('7C'), JSON.stringify({ '2026-12-01': { Asha: 'Absent', Ravi: 'Present', Meena: 'Absent' } }));
+    storage.setItem(m.SCHEMA_VERSION_KEY, '2');
+    const r = m.runMigrations();
+    expect(r.applied).toEqual(['Store dated attendance by Student_ID']);
+    const day = m.loadAttendanceHistory('7C')['2026-12-01'];
+    expect(day.SA).toBe('Absent');
+    expect(day.SR).toBe('Present');
+    const left = m.loadClassWorkbook('7C')!.left!;
+    const [meenaId] = Object.keys(left);
+    expect(left[meenaId]).toEqual({ name: 'Meena' });
+    expect(day[meenaId]).toBe('Absent');
+    expect(Object.keys(day).sort()).toEqual(['SA', 'SR', meenaId].sort());
+  });
+
   it('runs each step once: a second launch applies nothing', async () => {
     const m = await fresh();
     storage.setItem('shikshaflow.classList.v1', '[]');

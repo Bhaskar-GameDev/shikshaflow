@@ -174,16 +174,16 @@ export function StaffModal({ auth, open, classLabels, onClose, onSaved }: { auth
               <label className="block">
                 <span className="label flex items-center gap-1">
                   <KeyRound size={14} aria-hidden />
-                  {draft.id ? 'New PIN (leave empty to keep)' : '4-digit PIN'}
+                  {draft.id ? 'New PIN, 6 digits (leave empty to keep)' : 'PIN, 6 digits (4 also works)'}
                 </span>
                 <input
                   value={draft.pin}
-                  onChange={(e) => setDraft({ ...draft, pin: e.target.value.replace(/\D/g, '').slice(0, 4) })}
+                  onChange={(e) => setDraft({ ...draft, pin: e.target.value.replace(/\D/g, '').slice(0, 6) })}
                   inputMode="numeric"
                   type="password"
                   autoComplete="new-password"
-                  placeholder="••••"
-                  className="mt-1 h-11 w-32 rounded-lg border-2 border-slate-300 px-3 text-center font-mono text-lg tracking-[0.4em] focus:border-ink"
+                  placeholder="••••••"
+                  className="mt-1 h-11 w-44 rounded-lg border-2 border-slate-300 px-3 text-center font-mono text-lg tracking-[0.4em] focus:border-ink"
                 />
               </label>
               {error && <p className="text-sm font-semibold text-red-800" role="alert">{error}</p>}

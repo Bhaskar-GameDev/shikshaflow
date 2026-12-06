@@ -16,7 +16,7 @@ import {
   type ServerUser,
 } from '../lib/schoolServer';
 import { startSync, stopSync } from '../lib/serverSync';
-import { ROLE_LABEL, type StaffUser } from './users';
+import { PIN_RULE, ROLE_LABEL, isValidPin, rememberPinLength, type StaffUser } from './users';
 import type { LoginResult, StaffDraft } from './useAuth';
 
 /**
@@ -95,6 +95,7 @@ export function useServerAuth() {
       const res = await api<{ token: string; expiresAt: number; user: ServerUser }>('auth/login', { method: 'POST', body: { id, pin }, auth: false });
       saveServerSession({ token: res.token, expiresAt: res.expiresAt, user: res.user });
       void rememberOfflineLogin(res.user, pin);
+      rememberPinLength(res.user.id, pin.length);
       setExpired(false);
       setUser(asStaff(res.user));
       return { ok: true };
@@ -139,14 +140,17 @@ export function useServerAuth() {
   const saveStaff = useCallback(
     async (draft: StaffDraft): Promise<string | null> => {
       if (draft.role === 'teacher' && draft.classes.length === 0) return 'Assign at least one class.';
-      if (!draft.id && !/^\d{4}$/.test(draft.pin)) return 'Set a 4-digit PIN.';
-      if (draft.pin && !/^\d{4}$/.test(draft.pin)) return 'PIN must be exactly 4 digits.';
+      if (!draft.id && !isValidPin(draft.pin)) return `Set a PIN. ${PIN_RULE}`;
+      if (draft.pin && !isValidPin(draft.pin)) return PIN_RULE;
       try {
         await api(`staff/${encodeURIComponent(draft.id ?? 'new')}`, {
           method: 'PUT',
           body: { name: draft.name.trim(), role: draft.role, classes: draft.classes, ...(draft.pin ? { pin: draft.pin } : {}) },
         });
-        if (draft.id && draft.pin) forgetOfflineLogin(draft.id);
+        if (draft.id && draft.pin) {
+          forgetOfflineLogin(draft.id);
+          rememberPinLength(draft.id, draft.pin.length);
+        }
         await refreshUsers(true);
         return null;
       } catch (e) {

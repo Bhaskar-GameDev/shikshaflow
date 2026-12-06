@@ -128,7 +128,7 @@ Attendance is kept per day. The register's single `Status` column shows the sele
 
 ## Roles: teacher and headteacher
 
-The app opens on a **"Who is using the phone?"** screen: pick your profile, enter a 4-digit PIN
+The app opens on a **"Who is using the phone?"** screen: pick your profile, enter your PIN (4 or 6 digits)
 (phone-only: 5 wrong tries lock the profile for 30 s, doubling each time up to 15 minutes, and a reload does not reset it; school server: 15 minutes, on every phone). Demo staff: **Lakshmi Ma'am** 1111 (teacher, 6A + 3B, multi-grade),
 **Ramesh Sir** 2222 (teacher, 3B), **Rao Sir** 9999 (headteacher).
 

@@ -5,6 +5,7 @@ import { toDisplayDate, toISODate } from '../lib/dates';
 import { spokenSchool } from '../lib/phrases';
 import { schoolTotals, summarizeClass } from '../lib/school';
 import { loadAttendanceHistory, loadClassWorkbook, loadReadingChecks } from '../store/storage';
+import { historyByName } from '../lib/studentHistory';
 import type { ShikshaStore } from '../store/useShikshaStore';
 
 /** Every class on one screen: who's in, meals served, whose roll call is missing, which children need follow-up. */
@@ -20,7 +21,7 @@ export function HeadteacherView({ store, open, onClose }: { store: ShikshaStore;
       return summarizeClass(
         label,
         wb,
-        active ? store.attendanceHistory : loadAttendanceHistory(label),
+        active ? store.attendanceHistory : historyByName(loadAttendanceHistory(label), wb),
         active ? store.readingChecks : loadReadingChecks(label),
         today,
       );

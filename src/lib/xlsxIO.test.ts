@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
 import { inspectWorkbook } from '../agent/schema';
 import { normalizeDateCell } from './dates';
+import { asStored, historyPeople, historyToIds, withLeft } from './studentHistory';
 import { HISTORY_TAB, INFO_TAB, historySheet, inDateOrder, parseWorkbookFile } from './xlsxIO';
 
 function xlsxFile(name: string, tabs: Record<string, unknown[][]>): File {
@@ -63,7 +64,7 @@ describe('reading real-world registers (SF-18)', () => {
 describe('exported files carry the day-wise register (SF-12)', () => {
   it('Attendance_History round-trips and the info tab names the class', async () => {
     const history = { '2026-12-04': { Asha: 'Absent' as const, Ravi: 'Present' as const }, '2026-12-05': { Asha: 'Present' as const, Ravi: '' as const } };
-    const hist = historySheet(history);
+    const hist = historySheet(asStored(history));
     const f = xlsxFile('Class_6A_Register_2026-12-06.xlsx', {
       Attendance: [['Roll_No', 'Student_Name', 'Status'], ['01', 'Asha', 'Present'], ['02', 'Ravi', '']],
       [HISTORY_TAB]: [hist.columns, ...hist.rows.map((r) => hist.columns.map((c) => r[c]))],
@@ -73,6 +74,34 @@ describe('exported files carry the day-wise register (SF-12)', () => {
     expect(parsed.workbook.sheets.map((s) => s.name)).toEqual(['Attendance']);
     expect(parsed.exportedClass).toBe('6A');
     expect(parsed.history).toEqual(history);
+  });
+
+  it('the backup ties each line to its student by ID, including a student who has left', async () => {
+    const wb = {
+      fileName: 'x.xlsx',
+      classLabel: '6A',
+      isDemo: false,
+      sheets: [{ name: 'Attendance', columns: ['Roll_No', 'Student_Name', 'Status', 'Student_ID'], rows: [{ Roll_No: '01', Student_Name: 'Asha Rao', Status: '', Student_ID: 'SA' }] }],
+      left: { SR: { name: 'Ravi', roll: '02' } },
+    };
+    const history = asStored({ '2026-12-04': { SA: 'Absent' as const, SR: 'Present' as const } });
+    const hist = historySheet(history, historyPeople(wb));
+    expect(hist.rows).toEqual([
+      { Date: '2026-12-04', Roll_No: '01', Student_Name: 'Asha Rao', Status: 'Absent', Student_ID: 'SA' },
+      { Date: '2026-12-04', Roll_No: '02', Student_Name: 'Ravi', Status: 'Present', Student_ID: 'SR' },
+    ]);
+    // Opened again after Asha was renamed in the file: her line still finds her, and Ravi is still named.
+    const f = xlsxFile('Class_6A.xlsx', {
+      Attendance: [['Roll_No', 'Student_Name', 'Status', 'Student_ID'], ['01', 'Asha R', '', 'SA']],
+      [HISTORY_TAB]: [hist.columns, ...hist.rows.map((r) => hist.columns.map((c) => r[c]))],
+    });
+    const parsed = await parseWorkbookFile(f);
+    expect(parsed.history).toEqual({ '2026-12-04': { SA: 'Absent', SR: 'Present' } });
+    expect(parsed.historyNames).toEqual({ SA: { name: 'Asha Rao', roll: '01' }, SR: { name: 'Ravi', roll: '02' } });
+    // The upload flow first notes who the file's IDs are, then puts the history on the register's IDs.
+    const back = historyToIds(parsed.history!, withLeft(parsed.workbook, parsed.historyNames));
+    expect(back.history).toEqual({ '2026-12-04': { SA: 'Absent', SR: 'Present' } });
+    expect(back.workbook.left).toEqual({ SR: { name: 'Ravi', roll: '02' } });
   });
 });
 
