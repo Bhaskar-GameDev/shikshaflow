@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import { csvSafe } from './csv';
 import { detectClassLabel, normHeader } from '../agent/schema';
 import { normalizeDateCell, toISODate } from './dates';
 import { SMS_TAB, type AttendanceHistory, type CellValue, type Row, type SheetData, type SmsItem, type Workbook } from '../types';
@@ -280,10 +281,7 @@ function download(fileName: string, mime: string, content: string): void {
  * file is opened in Excel or Sheets, so a student "name" like =HYPERLINK(...) becomes a live link
  * (SF-31). Such text gets a leading apostrophe; real numbers are left alone.
  */
-export function csvSafe<T>(v: T): T | string {
-  if (typeof v !== 'string') return v;
-  return /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
-}
+export { csvSafe };
 
 /** Portal-ready .csv for one tab. UTF-8 with BOM so Excel shows Hindi and Telugu correctly. */
 export function exportSheetCsv(sheet: SheetData, workbook: Workbook): string {

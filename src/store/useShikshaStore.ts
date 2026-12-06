@@ -41,7 +41,8 @@ import {
 } from '../lib/attendanceDraft';
 import { phrase, spokenPlan, type Spoken } from '../lib/phrases';
 import { speak, stopSpeaking } from '../lib/speech';
-import { exportSheetCsv, exportSmsCsv, exportWorkbookXlsx, parseWorkbookFile, type ParsedUpload } from '../lib/xlsxIO';
+import type { ParsedUpload } from '../lib/xlsxIO';
+import { loadXlsx, xlsxIfLoaded } from '../lib/xlsxLoader';
 import {
   DEFAULT_GROQ_MODEL,
   DEFAULT_SETTINGS,
@@ -1036,7 +1037,7 @@ export function useShikshaStore() {
 
   const readWorkbookFile = useCallback(async (file: File): Promise<ParsedUpload | null> => {
     try {
-      return await parseWorkbookFile(file);
+      return await (await loadXlsx()).parseWorkbookFile(file);
     } catch (err) {
       showToast(`Could not read ${file.name}: ${err instanceof Error ? err.message : 'unknown error'}`, 'warn');
       return null;
@@ -1102,7 +1103,10 @@ export function useShikshaStore() {
       if (existing) {
         try {
           const backupName = `Backup_Class_${label.replace(/\s+/g, '_')}_${today}.xlsx`;
-          exportWorkbookXlsx(existing, [], { history: existingHistory, fileName: backupName });
+          // SheetJS is loaded: it just read the uploaded file.
+          const io = xlsxIfLoaded();
+          if (!io) throw new Error('Excel support is not loaded');
+          io.exportWorkbookXlsx(existing, [], { history: existingHistory, fileName: backupName });
           logEvent('export', `Backed up Class ${label} before replacing it`, { classLabel: label, details: [{ text: backupName }] });
         } catch {
           showToast('Could not download a backup of the current class, so it was not replaced.', 'warn');
@@ -1172,26 +1176,27 @@ export function useShikshaStore() {
   );
 
   const exportXlsx = useCallback(() => {
-    try {
-      // The export is also the backup: it carries the whole dated history, not just the day on screen.
-      announceExport(exportWorkbookXlsx(workbook, smsQueue, { history: workbook.classLabel ? loadAttendanceHistory(workbook.classLabel) : attendanceHistory }));
-    } catch {
-      showToast('Export failed in this browser.', 'warn');
-    }
-  }, [workbook, smsQueue, showToast, announceExport]);
+    const history = workbook.classLabel ? loadAttendanceHistory(workbook.classLabel) : attendanceHistory;
+    void loadXlsx()
+      .then((io) => {
+        // The export is also the backup: it carries the whole dated history, not just the day on screen.
+        announceExport(io.exportWorkbookXlsx(workbook, smsQueue, { history }));
+      })
+      .catch(() => showToast('Export failed: Excel support could not be loaded. Check the connection and try again.', 'warn'));
+  }, [workbook, smsQueue, showToast, announceExport, attendanceHistory]);
 
   const exportCsv = useCallback(
     (sheetName: string) => {
-      try {
-        if (sheetName === SMS_TAB) {
-          announceExport(exportSmsCsv(smsQueue, workbook));
-          return;
-        }
-        const sheet = workbook.sheets.find((s) => s.name === sheetName);
-        if (sheet) announceExport(exportSheetCsv(sheet, workbook));
-      } catch {
-        showToast('Export failed in this browser.', 'warn');
-      }
+      void loadXlsx()
+        .then((io) => {
+          if (sheetName === SMS_TAB) {
+            announceExport(io.exportSmsCsv(smsQueue, workbook));
+            return;
+          }
+          const sheet = workbook.sheets.find((s) => s.name === sheetName);
+          if (sheet) announceExport(io.exportSheetCsv(sheet, workbook));
+        })
+        .catch(() => showToast('Export failed in this browser.', 'warn'));
     },
     [workbook, smsQueue, showToast, announceExport],
   );

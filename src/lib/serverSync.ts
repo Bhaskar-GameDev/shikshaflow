@@ -43,9 +43,11 @@ export interface SyncState {
   error: string | null;
   /** Classes the server refused to take from this phone, with the reason. */
   blocked: Record<string, string>;
+  /** Logged in without a connection: uploads wait for the next online login. */
+  needsLogin: boolean;
 }
 
-let state: SyncState = { active: false, pending: [], lastSyncAt: null, offline: false, busy: false, error: null, blocked: {} };
+let state: SyncState = { active: false, pending: [], lastSyncAt: null, offline: false, busy: false, error: null, blocked: {}, needsLogin: false };
 const stateListeners = new Set<() => void>();
 const pushedListeners = new Set<(label: string) => void>();
 const remoteListeners = new Set<(labels: string[]) => void>();
@@ -302,8 +304,18 @@ export async function flush(): Promise<void> {
         notice(`Class ${label} could not be saved to the school server: ${msg} It is still saved on this phone.`, 'warn');
       }
     }
-    await uploadAudit();
+    try {
+      await uploadAudit();
+    } catch (e) {
+      // The log is retried on the next round; registers already went up.
+      if (e instanceof ApiError && e.status === 0) {
+        set({ offline: true });
+        return;
+      }
+    }
     set({ offline: false, error: null, lastSyncAt: Date.now() });
+  } catch {
+    /* never reject: callers fire and forget */
   } finally {
     flushing = false;
     set({ busy: false });
@@ -379,7 +391,7 @@ export function startSync(role: 'teacher' | 'headteacher'): void {
   if (!serverMode()) return;
   currentRole = role;
   hookWrites();
-  set({ active: true, pending: [...new Set(loadQueue().map((o) => (o.kind === 'rename' ? o.to : o.label)))] });
+  set({ active: true, needsLogin: !sessionToken(), pending: [...new Set(loadQueue().map((o) => (o.kind === 'rename' ? o.to : o.label)))] });
   void pull(role);
   timers.forEach(clearInterval);
   timers = [setInterval(() => void flush(), 30_000), setInterval(() => void pull(currentRole), 120_000)];
@@ -402,6 +414,6 @@ export function resetSyncForTests(): void {
   stopSync();
   unhook?.();
   unhook = null;
-  state = { active: false, pending: [], lastSyncAt: null, offline: false, busy: false, error: null, blocked: {} };
+  state = { active: false, pending: [], lastSyncAt: null, offline: false, busy: false, error: null, blocked: {}, needsLogin: false };
 }
 

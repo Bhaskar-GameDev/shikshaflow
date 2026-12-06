@@ -15,7 +15,12 @@ export function SyncBadge() {
   let text = 'On school server';
   let tone = 'bg-white/15';
   let title = s.lastSyncAt ? `Everything on this phone is on the school server (checked ${new Date(s.lastSyncAt).toLocaleTimeString()}).` : 'Connected to the school server.';
-  if (s.offline) {
+  if (s.needsLogin) {
+    icon = <CloudOff size={14} aria-hidden />;
+    text = waiting ? `${waiting} class${waiting === 1 ? '' : 'es'} waiting` : 'Offline login';
+    tone = 'bg-warn';
+    title = 'You logged in without a connection. Changes are saved on this phone; log out and log in again when online to upload them.';
+  } else if (s.offline) {
     icon = <CloudOff size={14} aria-hidden />;
     text = waiting ? `${waiting} class${waiting === 1 ? '' : 'es'} waiting` : 'Server offline';
     tone = 'bg-warn';

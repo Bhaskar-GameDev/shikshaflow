@@ -1,0 +1,10 @@
+{
+  "name": "ShikshaFlow",
+  "short_name": "ShikshaFlow",
+  "description": "Voice-first school paperwork for teachers",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1E3A8A",
+  "theme_color": "#1E3A8A",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
