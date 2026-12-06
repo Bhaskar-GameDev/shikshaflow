@@ -30,7 +30,7 @@ The four Critical issues:
 3. **Any teacher can wipe every class's data and history**, via "Parent messages → Clear Register" (`SF-03`).
 4. **A teacher can land in and save to another teacher's class** after a user switch on a shared phone (`SF-04`).
 
-> **Status (Phases 0-2, branch `claude/jolly-galileo-axqfrj`):** all 4 Critical and 9 of the 11 High findings are fixed and covered by tests (open: SF-13 keys, SF-15 client-only auth, both needing the Phase 3 backend). Medium fixes: SF-16, 17, 19, 20, 22, 30, 31, 35; partly fixed: SF-18, 21, 25, 28, 29, 34, 36. Section 7 has the details and what is still open. The rest of this report describes the code as assessed.
+> **Status (Phases 0-3, branch `claude/jolly-galileo-axqfrj`):** all 4 Critical and all 11 High findings are fixed and covered by tests. SF-13 (keys) and SF-15 (auth) are fixed by the Phase 3 school server and apply once it is configured (docs/DEPLOYMENT.md); phone-only mode keeps device-level PINs. Medium fixes: SF-16, 17, 19, 20, 22, 24, 27, 29 (server mode), 30, 31, 33, 35; partly fixed: SF-18, 21, 25, 28, 34, 36. Low: SF-37 fixed. Section 7 has the details and what is still open. The rest of this report describes the code as assessed.
 
 **Almost everything traces back to seven root causes (section 3).** The biggest is architectural: **there is no backend**. Because of that, API keys ship to the browser, "roles" and the audit log can be bypassed with devtools, sync is simulated, there is no backup, and two tabs overwrite each other. Patching the symptoms one by one will not fix these; the fix plan in section 7 is ordered by root cause.
 
@@ -117,24 +117,24 @@ No server. No database. No CI.
 | Class create/rename/delete, students add/remove | ✅ P2 | Roll numbers kept on removal; renames keep history (SF-17 fixed) |
 | Staff & PINs | ✅ | Remove staff with no confirm (SF-28) |
 | Headteacher overview numbers | ✅ | Match stored data; the two-tab loss behind the wrong "Marked by" is fixed (SF-09, P2) |
-| Activity log, filters, CSV | 🟡 | Editable, some events "Unknown" (SF-29) |
+| Activity log, filters, CSV | ✅ P3 | Was 🟡. Server mode: stamped by the server, hash-chained, checkable (SF-29). Phone-only log is still editable |
 | Insights / Needs attention math | ✅ | Matches hand calculation; 74.5% shown as 75% and not flagged (SF-43) |
 | Needs-attention WhatsApp text | ✅ P2 | Was ❌ (SF-30). Built from the student's real reasons (English) |
 | Student profile, call / WhatsApp links | ✅ | `tel:+91…`, `wa.me/91…` correct |
 | Reports | 🟡 | Counts future days; one max-mark for all rows (SF-43) |
 | SMS drafts / "Open in SMS app" | 🟡 | Marked "Sent" on tap; iOS link format unverified (SF-40) |
-| Sync | ⛔ | Simulated by design: flips to "synced" after 1.1 s, nothing sent |
-| Reading check | 🟡 | Ignores Sarvam/Groq keys, cuts off slow readers, demo saves fake result (SF-27) |
+| Sync | ✅ P3 | Was ⛔ (simulated). Real upload/pull with version checks and conflict handling when a school server is configured |
+| Reading check | ✅ P3 | Was 🟡 (SF-27). All engines, long-form mode, demo not saved. Not synced to the server |
 | Voice: browser speech | 🟡 | Chrome/Edge only; no message when unavailable (SF-42) |
 | Voice: Sarvam | ❌ on Vercel / ✅ local | Live site calls Sarvam cross-origin; fix unmerged (SF-14) |
 | Voice: Groq Whisper | 🟡 | Request format correct; Hindi/Telugu output unreadable offline (SF-26) |
-| Voice: Wispr Flow | ❌ | Protocol unverified; ignores offline mode (SF-25) |
+| Voice: Wispr Flow | 🟡 | Offline fixed (P0); protocol still unverified, docs host unreachable (SF-25) |
 | WAV encoding / resampling | ✅ | Correct at 8-48 kHz |
 | Spoken replies (TTS) | 🟡 | No `voiceschanged` handling (SF-44) |
-| Noise gate | ⛔ | Driven by a simulated meter (SF-24) |
-| Offline use of the hosted site | ⛔ | No service worker; reload offline = blank page (SF-33) |
-| Multi-device / school-wide data | ⛔ | No backend (RC-1) |
-| Security headers / CSP | ⛔ | (SF-37) |
+| Noise gate | ✅ P3 | Was ⛔. Measured signal-to-noise from each recording; typed input never gated (SF-24) |
+| Offline use of the hosted site | ✅ P3 | Was ⛔. Service worker; offline reload and offline login work (SF-33) |
+| Multi-device / school-wide data | ✅ P3 | Was ⛔. Vercel function + Postgres (RC-1); needs the env vars in docs/DEPLOYMENT.md |
+| Security headers / CSP | ✅ P3 | Was ⛔. CSP and headers in vercel.json and nginx.conf (SF-37) |
 | CI before deploy | 🟡 P0 | Workflow added in Phase 0; needs to be a required check on `main` (SF-36) |
 
 ---
@@ -154,10 +154,10 @@ No server. No database. No CI.
 | SF-09 | Two open tabs: last writer wins, data and audit lost | High | Broken → **Fixed (P2)** | Storage | 1, 3 |
 | SF-10 | "Copied day" repair deletes genuine attendance days | High | Broken → **Fixed (P2)** | Business logic / Storage | 3 |
 | SF-11 | Excel upload: writes file's status into today; can overwrite the wrong class | High | Broken → **Fixed (P2)** | Business logic / Frontend | 3 |
-| SF-12 | No backup path for dated attendance history | High | Not implemented → **Fixed (P2: file backup)** | Storage / Architecture | 1, 3 |
-| SF-13 | API keys exposed (build-time keys public; Settings keys readable by any role) | High | Risk | Security / Architecture | 1 |
+| SF-12 | No backup path for dated attendance history | High | Not implemented → **Fixed (P2: file backup; P3: server copy)** | Storage / Architecture | 1, 3 |
+| SF-13 | API keys exposed (build-time keys public; Settings keys readable by any role) | High | Risk → **Fixed (P3: server proxy)** | Security / Architecture | 1 |
 | SF-14 | Sarvam voice on Vercel calls the API cross-origin; fix is unmerged | High | Broken (likely) → **Fixed (P0)** | Configuration / API | 5 |
-| SF-15 | Client-only auth: forged session, editable roles, lockout reset, 10k PIN space | High | Risk | Security | 1 |
+| SF-15 | Client-only auth: forged session, editable roles, lockout reset, 10k PIN space | High | Risk → **Fixed in server mode (P3)** | Security | 1 |
 | SF-16 | Storage-full failures silent; audit log halves itself | Medium | Partial → **Fixed (P2: reported)** | Storage | 1, 3 |
 | SF-17 | Student name is the identity; renames orphan history; roll numbers renumbered | Medium | Broken → **Fixed (P2)** | Storage | 3 |
 | SF-18 | Real-world registers import badly (title rows, Hindi headers, CSV zeros) | Medium | Partial → **Partial (P2)** | Business logic | 3 |
@@ -166,20 +166,20 @@ No server. No database. No CI.
 | SF-21 | LLM replies can stage unrelated destructive changes; `setCell` skips range checks | Medium | Risk → **Partial (P1)** | Security / Business logic | 4 |
 | SF-22 | Parsing gaps: roll numbers, number words > 20, marks routing | Medium | Partial → **Fixed (P1)** | Business logic | 4 |
 | SF-23 | Schema picks the first attendance-like tab | Medium | Partial | Business logic | 4 |
-| SF-24 | Noise gate driven by simulated meter; toggle blocks typed input; false positives | Medium | Not implemented | Business logic | 6 |
-| SF-25 | Wispr Flow: unverified protocol; sends audio while "offline" | Medium | Broken → **Partial (P0: offline)** | API integration | 6 |
+| SF-24 | Noise gate driven by simulated meter; toggle blocks typed input; false positives | Medium | Not implemented → **Fixed (P3)** | Business logic | 6 |
+| SF-25 | Wispr Flow: unverified protocol; sends audio while "offline" | Medium | Broken → **Partial (P0: offline; protocol still unverified)** | API integration | 6 |
 | SF-26 | Hindi/Telugu script output unreadable by offline parser | Medium | Partial | API integration | 4 |
-| SF-27 | Reading check: ignores keys, cuts off slow readers, demo saves fake data | Medium | Partial | Frontend / Business logic | 6 |
+| SF-27 | Reading check: ignores keys, cuts off slow readers, demo saves fake data | Medium | Partial → **Fixed (P3)** | Frontend / Business logic | 6 |
 | SF-28 | Destructive one-tap actions with no confirmation or undo | Medium | Risk → **Partial (P1)** | Frontend | 2 |
-| SF-29 | Audit log editable and misattributed; undo crosses users | Medium | Risk → **Partial (P1: undo)** | Security / Storage | 1 |
+| SF-29 | Audit log editable and misattributed; undo crosses users | Medium | Risk → **Fixed in server mode (P1: undo; P3: server log)** | Security / Storage | 1 |
 | SF-30 | Needs-attention WhatsApp text always claims absence | Medium | Broken → **Fixed (P2)** | Frontend | - |
 | SF-31 | CSV export formula injection | Medium | Risk → **Fixed (P2)** | Security | - |
 | SF-32 | Spoken corrections and short replies don't work as documented | Medium | Partial | Frontend / Business logic | 4 |
-| SF-33 | No offline shell; single 935 KB bundle; blank page on slow 3G | Medium | Not implemented | Configuration / Frontend | 5 |
+| SF-33 | No offline shell; single 935 KB bundle; blank page on slow 3G | Medium | Not implemented → **Fixed (P3)** | Configuration / Frontend | 5 |
 | SF-34 | `xlsx` 0.18.5 high advisories; dev toolchain advisories | Medium | Risk → **Partial (P2: xlsx fixed)** | Security | - |
 | SF-35 | Excel dates off by one in some engines; impossible dates accepted | Medium | Risk → **Fixed (P2)** | Business logic | 3 |
 | SF-36 | No CI; tests miss every Critical/High parser bug | Medium | Not implemented → **Partial (P0+P1)** | Configuration | 5, 7 |
-| SF-37 | No CSP or security headers (nginx, Vercel) | Low | Not implemented | Security / Configuration | 5 |
+| SF-37 | No CSP or security headers (nginx, Vercel) | Low | Not implemented → **Fixed (P3)** | Security / Configuration | 5 |
 | SF-38 | Midnight rollover stuck after a draft was open | Low | Partial | Business logic | 3 |
 | SF-39 | Voice engine failure bookkeeping gaps | Low | Partial | Business logic | 6 |
 | SF-40 | SMS marked "Sent" on tap; iOS `sms:` format | Low | Partial | Frontend | 6 |
@@ -472,6 +472,33 @@ The rule behind all four items: **a command may be saved with one tap, or one sp
 13. Minimal backend (Vercel functions + a hosted DB such as Supabase or Firebase): key-holding proxy for AI and voice, real accounts and roles, server-side authorization, server copy of records and audit log, real sync (RC-1: SF-13, 15, 29, 12; sync).
 14. PWA offline shell, code-splitting, security headers (SF-33, 37).
 15. Replace the demo stand-ins: real noise level, verified Wispr protocol, reading-check long-form mode (SF-24, 25, 27).
+
+#### Phase 3 status (done on branch `claude/jolly-galileo-axqfrj`)
+
+**13. School server (RC-1).** One web-standard handler (`server/app.ts`) runs as a Vercel function (`api/router.ts`), inside `npm run dev`/`vite preview`, and in the tests. Storage is Postgres (`server/store/postgres.ts`, any hosted Postgres) or in memory for development. Setup and every variable: [docs/DEPLOYMENT.md](DEPLOYMENT.md).
+- **Accounts and roles (SF-15).** First headteacher created with a one-time `SETUP_TOKEN`. PINs (4-8 digits) hashed with scrypt, per-user salt and a server-secret pepper. 5 wrong PINs lock the account for 15 minutes across all phones; 30 attempts per 15 minutes per address. Signed 12-hour sessions; the staff row is re-read on every request, so a PIN reset, role change or removal ends sessions at once. Teachers can only read and save their own classes; staff, class creation/rename/delete and the full log are headteacher-only. All of this is enforced on the server.
+- **Keys (SF-13).** Gemini, Sarvam and Groq keys are server environment variables; phones call `/api/proxy/...` (30 a minute and 1,500 a day per person, 4 MB bodies). `VITE_*` keys are no longer read and no key is in the bundle (checked by Playwright).
+- **Server copy and real sync (SF-12, simulated sync).** Each class is stored with a version. A save names the version it was based on; if another phone saved first the server returns 409 and its copy. The phone (`src/lib/serverSync.ts`) keeps a persistent upload queue, works offline, shows the school copy on conflict, re-applies only its own attendance entries for days the other phone did not touch, backs up its version and tells the teacher. Pull at login, every 2 minutes and on focus. The header badge shows what is waiting.
+- **Audit log (SF-29).** Events upload to the server, which stamps the logged-in actor (the phone's claimed actor is kept separately), and hash-chains them under a lock. `GET /api/audit/verify` (headteacher) reports the first broken link; the Activity log has a *Check school server log* button.
+- **Offline login.** A phone that logged in online keeps a PBKDF2 check of the PIN for 14 days; it grants no server access, and queued changes upload at the next online login.
+
+**14. PWA, splitting, headers (SF-33, SF-37).** A build-generated service worker precaches the app (network-first for pages, cache-first for hashed assets, never `/api`); offline reload works. SheetJS and the menu screens load on demand: the main bundle went from 1,051 KB (338 KB gzip) to 499 KB (162 KB gzip), with an inline loading shell. CSP, `X-Frame-Options: DENY`, `nosniff`, Referrer-Policy, Permissions-Policy and HSTS are set in `vercel.json` and `nginx.conf`; no CSP violations in any flow.
+
+**15. Stand-ins (SF-24, 25, 27).**
+- **Noise (SF-24).** The random meter and the saved "noisy classroom" switch are gone. Each recording is measured (`src/voice/signal.ts`): the voice level versus the background in the same recording, from 50 ms frames. Under 10 dB above the background, the recording is rejected. Typed text is never gated, and "..." is no longer treated as garble.
+- **Reading check (SF-27).** Uses every engine the command mic can use, in long-form mode (5 s pause allowed, 2.5 minute limit). The demo reading is not saved. Number words ("three") match digits.
+- **Wispr (SF-25): not done.** The docs host (api-docs.wisprflow.ai) is blocked by this sandbox's network policy, so the protocol could not be checked. The integration is marked experimental in Settings and has request-format tests.
+
+**Verification.** 274 tests pass (28 files), including the server suite against real Postgres 16 and a two-phone sync test against the real handler; CI now runs Postgres too. `npm run build` and `npm run build:single` pass; `npm audit --omit=dev` finds 0 vulnerabilities. Playwright scripts in `docs/assessment/evidence/phase3/` cover: two phones on one server (upload, roll call reaching the other phone, actor stamping, chain check, teacher refused, lockout across phones, no keys in the bundle), phone-only mode unchanged, CSP and offline reload, offline login with later upload, and the stand-in fixes.
+
+**Still open after Phase 3:**
+- **Wispr protocol** unverified (above).
+- **Reading checks** are not synced to the server.
+- **Offline-login checks** on the phone could be brute-forced by someone holding the phone (a 4-digit PIN is weak); they give no server access. Prefer 6-digit PINs.
+- **Changing `SESSION_SECRET`** invalidates every stored PIN (it is part of the hash).
+- **Docker image** is phone-only (static nginx). Vercel caps request bodies at about 4.5 MB.
+- **"Simulate offline"** is still a saved developer toggle in Settings.
+- **To do on Vercel:** set the variables in docs/DEPLOYMENT.md, delete the old `VITE_*` keys and rotate them at each provider, and make the CI check required on `main`.
 
 ---
 
