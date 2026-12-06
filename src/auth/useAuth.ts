@@ -9,6 +9,7 @@ import {
   demoUsers,
   hashPin,
   isValidPin,
+  PIN_RULE,
   loadPinFailures,
   loadSessionUserId,
   loadUsers,
@@ -113,15 +114,16 @@ function useLocalAuth(): Auth {
       if (name.length < 2) return 'Enter a name.';
       if (users.some((u) => u.id !== draft.id && u.name.toLowerCase() === name.toLowerCase())) return 'Someone with that name already exists.';
       const existing = draft.id ? users.find((u) => u.id === draft.id) : undefined;
-      if (!existing && !isValidPin(draft.pin)) return 'Set a 4-digit PIN.';
-      if (draft.pin && !isValidPin(draft.pin)) return 'PIN must be exactly 4 digits.';
+      if (!existing && !isValidPin(draft.pin)) return `Set a PIN. ${PIN_RULE}`;
+      if (draft.pin && !isValidPin(draft.pin)) return PIN_RULE;
       if (draft.role === 'teacher' && draft.classes.length === 0) return 'Assign at least one class.';
       if (existing?.role === 'headteacher' && draft.role !== 'headteacher' && users.filter((u) => u.role === 'headteacher').length === 1) {
         return 'Keep at least one headteacher.';
       }
       const id = existing?.id ?? uid('u');
       const pinHash = draft.pin ? await hashPin(id, draft.pin) : existing!.pinHash;
-      const next: StaffUser = { id, name, role: draft.role, classes: draft.role === 'teacher' ? draft.classes : [], pinHash };
+      const pinLength = draft.pin ? draft.pin.length : existing?.pinLength;
+      const next: StaffUser = { id, name, role: draft.role, classes: draft.role === 'teacher' ? draft.classes : [], pinHash, ...(pinLength ? { pinLength } : {}) };
       persist(existing ? users.map((u) => (u.id === id ? next : u)) : [...users, next]);
       const changes = existing
         ? [

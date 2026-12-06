@@ -1,5 +1,5 @@
 /**
- * Device-level profiles for a shared school phone: pick your name, enter a 4-digit PIN.
+ * Device-level profiles for a shared school phone: pick your name, enter your PIN (4 or 6 digits).
  * There is no server, so this keeps colleagues out of each other's registers on one device;
  * it is not account security. PINs are stored as salted SHA-256 hashes, never in plain text.
  */
@@ -13,6 +13,8 @@ export interface StaffUser {
   /** Classes a teacher may open. Ignored for headteachers (they see every class). */
   classes: string[];
   pinHash: string;
+  /** How many digits the PIN has (profiles saved before 6-digit PINs have none: they are 4). */
+  pinLength?: number;
 }
 
 export const USERS_KEY = 'shikshaflow.users.v1';
@@ -77,8 +79,41 @@ export function lockedForMs(f: PinFailure | undefined, now: number): number {
 
 export const ROLE_LABEL: Record<Role, string> = { teacher: 'Teacher', headteacher: 'Headteacher' };
 
+/**
+ * A PIN is 4 or 6 digits, like a UPI PIN. Six is what to choose on a phone that is shared or could
+ * be lost: a 4-digit PIN has 10,000 values, a 6-digit one a million.
+ */
 export function isValidPin(pin: string): boolean {
-  return /^\d{4}$/.test(pin);
+  return /^(\d{4}|\d{6})$/.test(pin);
+}
+export const PIN_MAX = 6;
+export const PIN_RULE = 'A PIN is 6 digits (4 also works, but 6 is much harder to guess).';
+
+/**
+ * PIN lengths this phone has seen work, by profile. The keypad uses it to check the PIN as soon as
+ * the last digit is in; for a profile it does not know yet, the teacher taps OK.
+ */
+export const PIN_LENGTH_KEY = 'shikshaflow.pinLength.v1';
+
+export function rememberedPinLength(id: string): number | null {
+  try {
+    const v = JSON.parse(window.localStorage.getItem(PIN_LENGTH_KEY) ?? '{}') as Record<string, unknown> | null;
+    const n = v?.[id];
+    return n === 4 || n === 6 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+export function rememberPinLength(id: string, length: number | null): void {
+  try {
+    const v = (JSON.parse(window.localStorage.getItem(PIN_LENGTH_KEY) ?? '{}') ?? {}) as Record<string, unknown>;
+    if (length === null) delete v[id];
+    else v[id] = length;
+    window.localStorage.setItem(PIN_LENGTH_KEY, JSON.stringify(v));
+  } catch {
+    /* storage full or blocked: the teacher taps OK */
+  }
 }
 
 export async function hashPin(userId: string, pin: string): Promise<string> {

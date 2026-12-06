@@ -13,7 +13,9 @@ import {
   saveClassWorkbook,
   saveReadingChecks,
 } from '../store/storage';
-import type { AttendanceHistory, Workbook } from '../types';
+import type { StoredHistory, Workbook } from '../types';
+import { ensureStudentIds } from './students';
+import { historyToIds, rekeyHistory } from './studentHistory';
 import type { ReadingCheck } from './reading';
 
 /**
@@ -161,7 +163,22 @@ interface ServerClass {
   rev: number;
   updatedBy: string;
   workbook: Workbook;
-  history: AttendanceHistory;
+  /** Keyed by Student_ID; by student name in a copy last saved by an older version of the app. */
+  history: Days;
+}
+
+type Days = Record<string, Record<string, 'Present' | 'Absent' | ''>>;
+
+/**
+ * The school's copy with every student on a permanent ID and the history keyed by it. A copy saved
+ * by an older version has neither; it is converted here, the same way on every phone.
+ */
+function withIds(rec: ServerClass): { workbook: Workbook; history: StoredHistory; converted: boolean } {
+  const { rev: _ignored, ...wb } = rec.workbook as Workbook & { rev?: number };
+  const base: Workbook = { ...wb, classLabel: rec.label };
+  const identified = ensureStudentIds(base);
+  const out = historyToIds(rec.history, identified);
+  return { ...out, converted: identified !== base || out.workbook !== identified || out.history !== rec.history };
 }
 
 /**
@@ -179,19 +196,24 @@ function isReadingCheck(c: unknown): c is ReadingCheck {
   return !!r && typeof r.id === 'string' && typeof r.student === 'string' && typeof r.at === 'string' && typeof r.wpm === 'number' && typeof r.accuracy === 'number';
 }
 
-/** Saves the school's copy of a class on this phone. Returns how many reading checks only this phone had. */
-function applyServerClass(rec: ServerClass, history: AttendanceHistory = rec.history): number {
+/**
+ * Saves the school's copy of a class on this phone. Returns how many things this phone now has that
+ * the school does not (reading checks taken here, a copy converted to student IDs): above zero, the
+ * class is uploaded again.
+ */
+function applyServerClass(rec: ServerClass, merged?: { workbook: Workbook; history: StoredHistory; converted: boolean }): number {
   applying = true;
   try {
-    const { rev: _ignored, reading: theirs, ...wb } = rec.workbook as Workbook & { rev?: number; reading?: unknown };
-    saveClassWorkbook(rec.label, { ...wb, classLabel: rec.label }, { force: true });
-    saveAttendanceHistory(rec.label, history);
+    const school = merged ?? withIds(rec);
+    const { reading: theirs, ...wb } = school.workbook as Workbook & { reading?: unknown };
+    saveClassWorkbook(rec.label, wb, { force: true });
+    saveAttendanceHistory(rec.label, school.history);
     const local = loadReadingChecks(rec.label);
     const reading = mergeReading(Array.isArray(theirs) ? theirs.filter(isReadingCheck) : [], local);
     if (JSON.stringify(reading.merged) !== JSON.stringify(local)) saveReadingChecks(rec.label, reading.merged);
     const list = loadClassList();
     if (!list.some((c) => c.label === rec.label)) saveClassList([...list, { label: rec.label, fileName: rec.fileName, createdAt: new Date().toISOString() }]);
-    return reading.added;
+    return reading.added + (school.converted ? 1 : 0);
   } finally {
     applying = false;
   }
@@ -211,8 +233,8 @@ function removeLocalClass(label: string): void {
  * Adds to the school's history the entries only this phone has. Where both have a value for the
  * same student and day, the school's value stays. Returns the merged history and the counts.
  */
-export function mergeHistory(server: AttendanceHistory, local: AttendanceHistory): { merged: AttendanceHistory; added: number; differing: number } {
-  const merged: AttendanceHistory = {};
+export function mergeHistory(server: Days, local: Days): { merged: Days; added: number; differing: number } {
+  const merged: Days = {};
   for (const [d, day] of Object.entries(server)) merged[d] = { ...day };
   let added = 0;
   let differing = 0;
@@ -257,8 +279,11 @@ async function push(label: string): Promise<void> {
       return;
     }
     writeJson(conflictCopyKey(label), { at: new Date().toISOString(), workbook, history });
-    const { merged, added, differing } = baseRev > 0 ? mergeHistory(current.history, history) : { merged: current.history, added: 0, differing: 0 };
-    const readingAdded = applyServerClass(current, merged);
+    // Both copies are put on the school register's student IDs before they are compared.
+    const school = withIds(current);
+    const mine = rekeyHistory(history, register as Workbook, school.workbook);
+    const { merged, added, differing } = baseRev > 0 ? mergeHistory(school.history, mine) : { merged: school.history, added: 0, differing: 0 };
+    const readingAdded = applyServerClass(current, { ...school, history: merged as StoredHistory });
     saveRevs({ ...loadRevs(), [label]: current.rev });
     if (added > 0 || readingAdded > 0) enqueue({ kind: 'push', label });
     remoteListeners.forEach((l) => l([label]));

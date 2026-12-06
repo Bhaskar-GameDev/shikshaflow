@@ -6,8 +6,9 @@ import { applyFix, buildPlan } from '../agent/planner';
 import { inspectWorkbook } from '../agent/schema';
 import type { StagedState } from '../agent/types';
 import { createDefaultWorkbook } from '../data/defaultWorkbook';
-import type { AttendanceHistory, Workbook } from '../types';
+import type { StoredHistory, Workbook } from '../types';
 import { atDate, classifyStatus, hydrateDay, recordDay, snapshotDay } from './dayAttendance';
+import { asStored } from './studentHistory';
 
 const NAMES = ['Ravi Kumar', 'Ravi Teja', 'Sita Devi', 'Arjun Reddy', 'Meena Kumari'];
 const YESTERDAY = '2026-11-27';
@@ -33,7 +34,7 @@ function stage(transcript: string, wb: Workbook): StagedState {
 
 describe('day-wise attendance: history is the source of truth', () => {
   const yesterdayMarks = ['Absent', 'Present', 'Present', 'Absent', 'Present'];
-  const history: AttendanceHistory = { [YESTERDAY]: recordDay({}, register(yesterdayMarks), YESTERDAY)[YESTERDAY] };
+  const history: StoredHistory = asStored({ [YESTERDAY]: recordDay(asStored({}), register(yesterdayMarks), YESTERDAY)[YESTERDAY] });
 
   it('a new day opens with a blank roll call, not yesterday’s marks', () => {
     // The stored register still shows yesterday (that is how it was saved last night).
@@ -54,7 +55,7 @@ describe('day-wise attendance: history is the source of truth', () => {
   });
 
   it('records a day and removes it again when every mark is cleared (e.g. undo)', () => {
-    const marked = recordDay({}, register(['Absent', 'Present', '', '', '']), TODAY);
+    const marked = recordDay(asStored({}), register(['Absent', 'Present', '', '', '']), TODAY);
     expect(marked[TODAY]).toEqual({ 'Ravi Kumar': 'Absent', 'Ravi Teja': 'Present', 'Sita Devi': '', 'Arjun Reddy': '', 'Meena Kumari': '' });
     expect(recordDay(marked, register(), TODAY)[TODAY]).toBeUndefined();
     expect(snapshotDay(register())).toBeNull();
@@ -105,7 +106,7 @@ describe('first roll call of the day', () => {
     const res = applyPlan(wb, buildPlan(stage('Sita absent', wb), wb, opts), 'c5', NOW);
     const undone = applyUndo(res.workbook, res.undo).workbook;
     expect(statusOf(undone)).toEqual(['', '', '', '', '']);
-    expect(recordDay({ [TODAY]: snapshotDay(res.workbook)! }, undone, TODAY)[TODAY]).toBeUndefined();
+    expect(recordDay(asStored({ [TODAY]: snapshotDay(res.workbook)! }), undone, TODAY)[TODAY]).toBeUndefined();
   });
 
   it('a back-filled day gets its own MDM row dated that day', () => {
