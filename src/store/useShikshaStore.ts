@@ -82,6 +82,7 @@ import {
   saveReadingChecks,
 } from './storage';
 import { isFirstLaunch } from './migrations';
+import type { SignalLevel } from '../voice/signal';
 import { serverInfo, serverMode } from '../lib/schoolServer';
 import { classDeleted, classRenamed, onPushed, onRemoteChange, onSyncNotice, useServerSync } from '../lib/serverSync';
 import { ensureStudentIds, renameInHistory, renameInReadingChecks, renameInWorkbook, type Rename } from '../lib/students';
@@ -92,7 +93,6 @@ export interface Banner {
   title: string;
   text: string;
   /** Offers a one-tap "turn off noise simulation" when the rejection came from the demo switch. */
-  offerNoiseOff?: boolean;
 }
 
 export interface Toast {
@@ -108,7 +108,8 @@ export interface Highlight {
 }
 
 export interface RunOptions {
-  noiseDb: number;
+  /** From the recording; null for typed text and the browser recogniser. */
+  signal: SignalLevel | null;
   confidence?: number | null;
 }
 
@@ -826,7 +827,7 @@ export function useShikshaStore() {
         date: attendanceDate,
         history: recordDay(attendanceHistory, workbook, attendanceDate),
         staged,
-        noiseDb: opts.noiseDb,
+        signal: opts.signal,
         confidence: opts.confidence ?? null,
         groqKey: effectiveGroqKey(settings),
         geminiKey: effectiveGeminiKey(settings),
@@ -837,7 +838,7 @@ export function useShikshaStore() {
 
       if (result.kind === 'noise') {
         if (!staged) setPipelineTrace(result.trace);
-        setBanner({ tone: 'amber', title: 'Audio rejected by the noise gate', text: NOISE_MESSAGE, offerNoiseOff: true });
+        setBanner({ tone: 'amber', title: 'Audio rejected by the noise gate', text: NOISE_MESSAGE });
         say(phrase('noisy', voiceLang.current));
         return;
       }
@@ -928,7 +929,7 @@ export function useShikshaStore() {
       const result = await runPipeline({
         transcript: seg.text,
         workbook: wb,
-        noiseDb: opts.noiseDb,
+        signal: opts.signal,
         confidence: opts.confidence ?? null,
         groqKey: effectiveGroqKey(settings),
         geminiKey: effectiveGeminiKey(settings),
@@ -936,7 +937,7 @@ export function useShikshaStore() {
         online,
       });
       if (result.kind === 'noise') {
-        setBanner({ tone: 'amber', title: 'Audio rejected by the noise gate', text: NOISE_MESSAGE, offerNoiseOff: true });
+        setBanner({ tone: 'amber', title: 'Audio rejected by the noise gate', text: NOISE_MESSAGE });
         say(phrase('noisy', voiceLang.current));
         return;
       }

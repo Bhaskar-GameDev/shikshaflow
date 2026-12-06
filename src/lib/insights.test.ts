@@ -28,6 +28,9 @@ describe('reading check scoring', () => {
     const r = scoreReading(passage, 'the cat is on the mat', 12000);
     expect(r).toMatchObject({ wpm: 30, accuracy: 1 });
   });
+  it('counts "2" as the word "two" (SF-27)', () => {
+    expect(alignReading('Ravi has two cows and 3 hens.', 'ravi has 2 cows and three hens')).toEqual(Array(7).fill('correct'));
+  });
   it('live highlighting leaves unread words pending', () => {
     expect(liveStatuses(passage, 'the cat')).toEqual(['correct', 'correct', 'pending', 'pending', 'pending', 'pending']);
   });

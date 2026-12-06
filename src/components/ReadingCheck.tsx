@@ -5,6 +5,7 @@ import { PASSAGES, demoReadingOf, liveStatuses, passageWords, scoreReading, type
 import { uid } from '../lib/dates';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { useVoice } from '../voice/useVoice';
+import { effectiveGroqKey, effectiveSarvamKey } from '../types';
 
 const WORD_TONE: Record<WordStatus | 'pending', string> = {
   correct: 'bg-confirm-soft text-confirm-dark',
@@ -48,18 +49,27 @@ export function ReadingCheck({ store, preset, onOpenProfile }: { store: ShikshaS
   const pool = PASSAGES.filter((p) => p.level === level);
   const passage = pool[passageIndex % pool.length];
 
-  const finish = (heard: string, durationMs: number): void => {
+  const [demoResult, setDemoResult] = useState(false);
+  const finish = (heard: string, durationMs: number, demo = false): void => {
     const scored = scoreReading(passage.text, heard, durationMs);
     const check: Check = { ...scored, id: uid('read'), student, passageId: passage.id, level, at: new Date().toISOString() };
     setResult(check);
+    setDemoResult(demo);
     setLive('');
-    store.addReadingCheck(check);
+    // A demo run is a made-up reading: it is shown, never saved to the child's record (SF-27).
+    if (!demo) store.addReadingCheck(check);
     store.say(encouragement(student, scored.accuracy, store.getTeacherLang() === 'en' ? 'hi' : store.getTeacherLang()));
   };
 
+  // Every voice engine the command mic can use (it used to pass only the Wispr key), in long-form
+  // mode so a slow reader is not cut off after a pause or 25 seconds.
   const voice = useVoice({
     wisprKey: store.settings.wisprKey,
+    sarvamKey: effectiveSarvamKey(store.settings),
+    groqKey: effectiveGroqKey(store.settings),
+    online: store.online,
     micLang: 'en-IN',
+    longForm: true,
     onText: (text, meta) => finish(text, meta.audioMs ?? 20000),
   });
   useEffect(() => {
@@ -86,7 +96,7 @@ export function ReadingCheck({ store, preset, onOpenProfile }: { store: ShikshaS
     }
     await wait(300);
     setDemoRunning(false);
-    finish(heard.join(' '), heard.length * perWord);
+    finish(heard.join(' '), heard.length * perWord, true);
   };
 
   const statuses: (WordStatus | 'pending')[] = result ? result.statuses : live ? liveStatuses(passage.text, live) : [];
@@ -187,16 +197,16 @@ export function ReadingCheck({ store, preset, onOpenProfile }: { store: ShikshaS
             {demoRunning
               ? `${student.split(' ')[0]} is reading… (demo)`
               : voice.phase === 'listening'
-                ? `${student.split(' ')[0]} is reading… tap when done`
+                ? `${student.split(' ')[0]} is reading… tap the square when done (pauses are fine)`
                 : voice.phase === 'transcribing'
-                  ? 'Wispr Flow is listening back…'
+                  ? 'Checking the reading…'
                   : `Hand the phone to ${student.split(' ')[0] || 'the student'} and tap`}
           </p>
           {voice.error && <p className="text-xs font-medium text-red-800">{voice.error}</p>}
           {!busy && !result && (
             <button type="button" onClick={() => void playDemo()} className="btn-ghost min-h-10 px-3 text-xs">
               <Play size={14} aria-hidden />
-              Demo: student reads
+              Demo: student reads (not saved)
             </button>
           )}
         </div>
@@ -223,7 +233,9 @@ export function ReadingCheck({ store, preset, onOpenProfile }: { store: ShikshaS
               <span className="rounded-full bg-warn-soft px-2.5 py-1 text-amber-900">{counts.close} hesitated / close</span>
               <span className="rounded-full bg-danger-soft px-2.5 py-1 text-red-800">{counts.missed} skipped / misread</span>
             </div>
-            <p className="text-sm text-slate-600">Saved to {student}'s profile.</p>
+            <p className={demoResult ? 'text-sm font-semibold text-warn-dark' : 'text-sm text-slate-600'}>
+              {demoResult ? `Demo only: not saved to ${student}'s profile.` : `Saved to ${student}'s profile.`}
+            </p>
             <div className="flex gap-2">
               <button
                 type="button"

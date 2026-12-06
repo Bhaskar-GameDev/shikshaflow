@@ -227,7 +227,6 @@ export function loadSettings(): Settings {
     micLang: pick('micLang'),
     smsLang: smsLang === 'hi' || smsLang === 'te' || smsLang === 'en' || smsLang === 'auto' ? smsLang : 'auto',
     online: pick('online'),
-    noisy: pick('noisy'),
     autoRun: pick('autoRun'),
     wisprKey: pick('wisprKey'),
     sarvamKey: pick('sarvamKey'),

@@ -129,7 +129,7 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
           <div>
             <label htmlFor="wispr-key" className="flex items-center gap-2 text-sm font-bold text-slate-800">
               <KeyRound size={16} aria-hidden />
-              Wispr Flow API key
+              Wispr Flow API key <span className="font-normal text-slate-500">(experimental)</span>
             </label>
             <input
               id="wispr-key"
@@ -145,7 +145,8 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
               {wisprKey.trim()
                 ? 'The mic records and sends audio to the Wispr Flow API (WebSocket, REST fallback).'
                 : 'Empty = mock mode: the mic uses the browser\'s speech recognition until a Wispr key is added.'}{' '}
-              Stored only in this browser.
+              Stored only in this browser. Experimental: the message format has not yet been checked against Wispr&rsquo;s
+              current API documentation; if it fails, the mic switches to the next voice option automatically.
             </p>
           </div>
 

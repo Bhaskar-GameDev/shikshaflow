@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { rms } from './wav';
+import { measureSignal, type SignalLevel } from './signal';
 
 /** Above this RMS level a chunk counts as speech. */
 const SPEECH_RMS = 0.02;
@@ -8,11 +9,19 @@ const SILENCE_STOP_MS = 1400;
 /** Give up if nobody speaks within this time. */
 const NO_SPEECH_MS = 7000;
 const MAX_MS = 25000;
+/**
+ * Long-form mode (reading check, SF-27): a slow reader pauses between words and a level-3 passage
+ * takes over a minute at 30 words per minute, so the short command limits cut children off.
+ */
+const LONG = { silenceStopMs: 5000, noSpeechMs: 12000, maxMs: 150000 };
+const SHORT = { silenceStopMs: SILENCE_STOP_MS, noSpeechMs: NO_SPEECH_MS, maxMs: MAX_MS };
 
 export interface Recording {
   chunks: Float32Array[];
   sampleRate: number;
   heardSpeech: boolean;
+  /** How far the voice rose above the background in this recording (null when too short). */
+  signal: SignalLevel | null;
 }
 
 export interface RecorderState {
@@ -28,7 +37,8 @@ export interface RecorderState {
  * Push-to-talk recorder: raw mono PCM from the mic via Web Audio, stopped by
  * the teacher or automatically after a pause. Calls `onDone` with the audio.
  */
-export function useRecorder(onDone: (rec: Recording) => void): RecorderState {
+export function useRecorder(onDone: (rec: Recording) => void, longForm = false): RecorderState {
+  const limits = longForm ? LONG : SHORT;
   const [recording, setRecording] = useState(false);
   const [level, setLevel] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -72,7 +82,7 @@ export function useRecorder(onDone: (rec: Recording) => void): RecorderState {
       session.current = null;
       setRecording(false);
       setLevel(0);
-      onDoneRef.current({ chunks, sampleRate: ctx.sampleRate, heardSpeech });
+      onDoneRef.current({ chunks, sampleRate: ctx.sampleRate, heardSpeech, signal: measureSignal(chunks, ctx.sampleRate) });
     };
 
     node.onaudioprocess = (e) => {
@@ -86,7 +96,7 @@ export function useRecorder(onDone: (rec: Recording) => void): RecorderState {
         lastSpeech = now;
       }
       const elapsed = now - startedAt;
-      if ((heardSpeech && now - lastSpeech > SILENCE_STOP_MS) || (!heardSpeech && elapsed > NO_SPEECH_MS) || elapsed > MAX_MS) {
+      if ((heardSpeech && now - lastSpeech > limits.silenceStopMs) || (!heardSpeech && elapsed > limits.noSpeechMs) || elapsed > limits.maxMs) {
         finish();
       }
     };
@@ -94,7 +104,7 @@ export function useRecorder(onDone: (rec: Recording) => void): RecorderState {
     node.connect(ctx.destination);
     session.current = { stop: finish };
     setRecording(true);
-  }, []);
+  }, [limits]);
 
   useEffect(() => () => session.current?.stop(), []);
 

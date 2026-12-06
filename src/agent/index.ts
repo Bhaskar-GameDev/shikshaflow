@@ -11,7 +11,7 @@ export type { ClassSegment } from './multiClass';
 export { parseWithGroq, coerceIntent, INTENT_JSON_SCHEMA } from './groqParser';
 export { inspectWorkbook, detectClassLabel, coreColumns, ROLE_LABEL } from './schema';
 export type { SheetRole, SheetSchema, WorkbookSchema } from './schema';
-export { assessSignal, NOISE_MESSAGE, NOISE_REJECT_DB } from './noise';
+export { assessSignal, NOISE_MESSAGE, MIN_SNR_DB } from './noise';
 export { composeSms } from './sms';
 export { levenshtein, similarity, matchName, phoneticKey, rosterKey } from './fuzzy';
 export { runTurn, pendingInScope, answerOpenQuestion } from './turn';

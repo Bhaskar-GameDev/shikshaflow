@@ -70,7 +70,7 @@ describe('Gemini busy handling', () => {
 });
 
 describe('pipeline parser order', () => {
-  const input = { transcript: 'Sita absent, MDM 2', workbook: wb, noiseDb: 30, confidence: null, groqKey: '', groqModel: 'm', online: true };
+  const input = { transcript: 'Sita absent, MDM 2', workbook: wb, signal: null, confidence: null, groqKey: '', groqModel: 'm', online: true };
 
   it('uses Gemini first when its key is set', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => geminiReply({ ...intentJson, mdmCount: 2 })));

@@ -5,6 +5,7 @@ import { transcribeWithGroq } from '../lib/groqTranscribe';
 import { transcribeWithSarvam } from '../lib/sarvamTranscribe';
 import { concatChunks, encodeWav, resample, toWisprWavBase64 } from './wav';
 import { transcribeWithWispr, type WisprPath } from './wisprFlow';
+import type { SignalLevel } from './signal';
 
 /**
  * One push-to-talk mic for the whole app.
@@ -29,6 +30,8 @@ export interface HeardMeta {
   audioMs: number | null;
   /** Set when this engine stepped in because another one failed (the reason). */
   fallbackFrom?: string | null;
+  /** Voice level above the background, measured from the recording (null for the browser recogniser). */
+  signal?: SignalLevel | null;
 }
 
 export interface VoiceState {
@@ -51,6 +54,8 @@ export function useVoice(opts: {
   online?: boolean;
   micLang: string;
   onText: (text: string, meta: HeardMeta) => void;
+  /** Reading check: record through pauses, up to 2.5 minutes. */
+  longForm?: boolean;
 }): VoiceState {
   const key = opts.wisprKey.trim();
   const groqKey = (opts.groqKey ?? '').trim();
@@ -73,7 +78,8 @@ export function useVoice(opts: {
     opts.onText(text, meta);
   };
 
-  const recorder = useRecorder((rec) => {
+  const recorder = useRecorder(
+    (rec) => {
     if (!rec.heardSpeech) {
       setWisprError('No speech heard. Tap the mic and speak.');
       return;
@@ -87,7 +93,7 @@ export function useVoice(opts: {
         const sentAt = performance.now();
         const r = await transcribeWithGroq({ audio, apiKey: groqKey, lang: opts.micLang });
         if (!r.text) throw new Error('No speech heard. Tap the mic and try again.');
-        emit(r.text, { engine: 'groq', latencyMs: performance.now() - sentAt, path: null, confidence: r.confidence > 0 ? r.confidence : null, audioMs, fallbackFrom });
+        emit(r.text, { engine: 'groq', latencyMs: performance.now() - sentAt, path: null, confidence: r.confidence > 0 ? r.confidence : null, audioMs, fallbackFrom, signal: rec.signal });
       };
       const dead: string[] = [];
       const run = async (): Promise<void> => {
@@ -103,7 +109,7 @@ export function useVoice(opts: {
         try {
           const r = await transcribeWithSarvam({ audio, apiKey: sarvamKey, micLang: opts.micLang });
           if (!r.text) throw new Error('No speech heard. Tap the mic and try again.');
-          emit(r.text, { engine: 'sarvam', latencyMs: performance.now() - sentAt, path: null, confidence: null, audioMs });
+          emit(r.text, { engine: 'sarvam', latencyMs: performance.now() - sentAt, path: null, confidence: null, audioMs, signal: rec.signal });
         } catch (err) {
           const why = err instanceof Error ? err.message : 'Sarvam failed';
           if (isHardFailure(why)) dead.push(failKey('sarvam', sarvamKey));
@@ -134,7 +140,7 @@ export function useVoice(opts: {
     }
     const audio = toWisprWavBase64(rec.chunks, rec.sampleRate);
     transcribeWithWispr(key, audio)
-      .then((r) => emit(r.text, { engine: 'wispr', latencyMs: r.latencyMs, path: r.path, confidence: null, audioMs }))
+      .then((r) => emit(r.text, { engine: 'wispr', latencyMs: r.latencyMs, path: r.path, confidence: null, audioMs, signal: rec.signal }))
       .catch((err: unknown) => {
         const msg = err instanceof Error ? err.message : 'Wispr Flow failed';
         if (isHardFailure(msg)) {
@@ -143,11 +149,17 @@ export function useVoice(opts: {
         } else setWisprError(msg);
       })
       .finally(() => setTranscribing(false));
-  });
+    },
+    opts.longForm,
+  );
 
-  const browser = useSpeechRecognition(opts.micLang, (text, conf) => {
-    emit(text, { engine: 'browser', latencyMs: null, path: null, confidence: conf > 0 ? conf : null, audioMs: performance.now() - startedAt.current });
-  });
+  const browser = useSpeechRecognition(
+    opts.micLang,
+    (text, conf) => {
+      emit(text, { engine: 'browser', latencyMs: null, path: null, confidence: conf > 0 ? conf : null, audioMs: performance.now() - startedAt.current });
+    },
+    opts.longForm,
+  );
 
   const cloud = opts.online !== false;
   const usable = (e: string, k: string): boolean => k !== '' && !failed[failKey(e, k)];

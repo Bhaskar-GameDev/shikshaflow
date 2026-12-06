@@ -1,8 +1,8 @@
+import type { SignalLevel } from '../voice/signal';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BarChart3, BookOpen, CalendarDays, Check, ChevronRight, ClipboardList, Info, Keyboard, LoaderCircle, MessageSquareText, Mic, NotebookPen, Pencil, Play, Square, Table2, TriangleAlert, Undo2, UserCheck, UsersRound, Utensils, Volume2, VolumeX, Wifi, WifiOff, X, Zap } from 'lucide-react';
 import { matchName, rosterKey } from '../agent';
-import { DEMO_SCENARIOS, type DemoScenario } from '../data/demoScenarios';
-import { useNoiseMeter } from '../hooks/useNoiseMeter';
+import { DEMO_NOISY_SIGNAL, DEMO_SCENARIOS, type DemoScenario } from '../data/demoScenarios';
 import { attendanceState, hasMealsTab, mealsRecorded } from '../lib/attendanceDraft';
 import { shortTime, toISODate } from '../lib/dates';
 import type { ShikshaStore } from '../store/useShikshaStore';
@@ -95,6 +95,8 @@ export function VoiceHub({
   /** What the agent last heard (mic, demo or dictation), shown in the speech bubble. */
   const [heard, setHeard] = useState<{ text: string; meta: HeardMeta | 'demo' | 'typed' } | null>(null);
   const [demo, setDemo] = useState<{ id: string; phase: 'listening' | 'speaking'; shown: string } | null>(null);
+  /** Simulated level for the "Noisy class" demo button only. */
+  const demoSignal = useRef<SignalLevel | null>(null);
 
   const hasStudents = workbook.sheets[0]?.rows.length > 0;
 
@@ -118,7 +120,10 @@ export function VoiceHub({
       return;
     }
     if (store.answerByVoice(said)) return;
-    void store.runAgent(said, { noiseDb: db, confidence: conf });
+    // Only microphone input is gated for noise; typed text never is (SF-24).
+    const signal = meta === 'typed' ? null : meta === 'demo' ? demoSignal.current : meta.signal ?? null;
+    demoSignal.current = null;
+    void store.runAgent(said, { signal, confidence: conf });
   };
   const submitRef = useRef(submit);
   submitRef.current = submit;
@@ -131,7 +136,6 @@ export function VoiceHub({
     micLang: settings.micLang,
     onText: (text, meta) => submitRef.current(text, meta.confidence, meta),
   });
-  const db = useNoiseMeter(settings.noisy, voice.phase === 'listening' || demo?.phase === 'listening');
 
   // Keep the command box focused so the Wispr Flow desktop hotkey types into it - never stealing
   // focus from another field, and never popping the keyboard on touch screens.
@@ -154,7 +158,7 @@ export function VoiceHub({
   /** Plays a scenario as if spoken: listening, words appearing, then the agent runs. */
   const playDemo = async (s: DemoScenario): Promise<void> => {
     if (demo || busy) return;
-    if (settings.noisy !== s.noisy) store.updateSettings({ noisy: s.noisy });
+    demoSignal.current = s.noisy ? DEMO_NOISY_SIGNAL : null;
     setHeard(null);
     setDemo({ id: s.id, phase: 'listening', shown: '' });
     await wait(900);
@@ -525,18 +529,6 @@ export function VoiceHub({
                 </div>
               </details>
             )}
-            {banner.offerNoiseOff && settings.noisy && (
-              <button
-                type="button"
-                className="btn-amber mt-2"
-                onClick={() => {
-                  store.updateSettings({ noisy: false });
-                  store.setBanner(null);
-                }}
-              >
-                Turn the noise simulation off
-              </button>
-            )}
           </div>
           <button
             type="button"
@@ -693,7 +685,7 @@ export function VoiceHub({
               ))}
             </div>
           </div>
-          <NoiseMeter db={db} noisy={settings.noisy} onToggleNoisy={() => store.updateSettings({ noisy: !settings.noisy })} />
+          <NoiseMeter level={voice.level} recording={voice.phase === 'listening'} last={voice.lastMeta?.signal ?? null} />
         </div>
       </details>
     </div>

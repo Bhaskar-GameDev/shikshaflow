@@ -56,7 +56,18 @@ export interface ReadingCheck extends ReadingResult {
 }
 
 export const passageWords = (text: string): string[] => text.split(/\s+/).filter(Boolean);
-const norm = (w: string): string => w.toLowerCase().replace(/[^a-z0-9]/g, '');
+const ONES = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+/** Speech engines write "2" where the passage says "two" (SF-27): compare numbers as words. */
+function numberWord(n: number): string {
+  if (n < 20) return ONES[n];
+  if (n < 100) return TENS[Math.floor(n / 10)] + (n % 10 ? ONES[n % 10] : '');
+  return String(n);
+}
+const norm = (w: string): string => {
+  const s = w.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return /^\d{1,2}$/.test(s) ? numberWord(Number(s)) : s;
+};
 
 /** Similarity of one heard word to one passage word, 0..1. */
 function wordScore(target: string, heard: string): number {
