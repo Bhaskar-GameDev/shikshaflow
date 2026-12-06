@@ -1,6 +1,6 @@
 import { cellKey, SMS_TAB, type CellValue, type SheetData, type SmsLangSetting, type Workbook } from '../types';
 import { normalizeDateCell, toDisplayDate, toISODate, toTimestamp } from '../lib/dates';
-import { matchName, normName, rosterKey, type RosterEntry } from './fuzzy';
+import { matchName, normName, phoneticKey, rosterKey, type RosterEntry } from './fuzzy';
 import { inspectWorkbook, normHeader, type SheetSchema } from './schema';
 import { composeSms } from './sms';
 import {
@@ -90,12 +90,15 @@ function candidateLabel(e: RosterEntry): string {
 
 const TEST_TAG = /(ut|fa|sa|test|term|unit)_?\d/;
 
-/** Routes a spoken subject + test to the right marks column, refusing to guess across tests. */
+/**
+ * Routes a spoken subject + test to the right marks column, refusing to guess across tests.
+ * Returns the candidate columns instead when the subject fits more than one and no test was said.
+ */
 function findSubjectColumn(
   columns: string[],
   subject: string | null,
   test: string | null,
-): string | null {
+): string | { choices: string[] } | null {
   if (columns.length === 0) return null;
   const testKey = test ? test.toLowerCase() : null;
   const squash = (c: string): string => normHeader(c).replace(/_/g, '');
@@ -112,6 +115,7 @@ function findSubjectColumn(
     if (withTest.length > 0) return withTest[0];
     if (pool.some((c) => TEST_TAG.test(normHeader(c)))) return null;
   }
+  if (!testKey && pool.length > 1) return { choices: pool };
   return pool[0];
 }
 
@@ -120,8 +124,21 @@ type Outcome =
   | { status: 'pending' }
   | { status: 'none' };
 
+/**
+ * A matched name is used without asking only when the teacher clearly said that student: the
+ * first name was said, and every word said sounds the same as a word of the register name
+ * ("Seeta" -> Sita Devi, "Laxmi Priya" -> Lakshmi Priya). A surname alone ("Kumar"), or a name
+ * that is merely close ("Ramesh" -> Rakesh), is offered as "Did you mean…?" instead.
+ */
+function saidClearly(spoken: string, full: string): boolean {
+  const said = normName(spoken).split(' ').filter(Boolean).map(phoneticKey);
+  const reg = normName(full).split(' ').filter(Boolean).map(phoneticKey);
+  if (said.length === 0 || reg.length === 0) return false;
+  return said.includes(reg[0]) && said.every((w) => reg.includes(w));
+}
+
 export function buildPlan(
-  staged: Pick<StagedState, 'intent' | 'resolutions' | 'smsEdits'>,
+  staged: Pick<StagedState, 'intent' | 'resolutions' | 'smsEdits' | 'acknowledged'>,
   workbook: Workbook,
   opts: PlanOptions,
 ): Plan {
@@ -143,6 +160,20 @@ export function buildPlan(
   };
   const info = (id: string, title: string, message: string): void =>
     warn({ id, kind: 'info', tone: 'info', title, message, blocking: false, fixes: [] });
+  const acknowledged = new Set(staged.acknowledged ?? []);
+  /**
+   * A warning that needs a deliberate yes: it blocks Confirm (so a bare spoken "ok" cannot save
+   * it) until the teacher taps its "yes" button. Once accepted it stays visible, without blocking.
+   */
+  const needsYes = (w: Omit<PlanWarning, 'blocking'>, yesLabel: string): void => {
+    const accepted = acknowledged.has(w.id);
+    warn({
+      ...w,
+      blocking: !accepted,
+      title: accepted ? `${w.title} (you said yes)` : w.title,
+      fixes: accepted ? [] : [...w.fixes, { label: yesLabel, fix: { type: 'acknowledge', id: w.id } }],
+    });
+  };
   const missingTab = (id: string, what: string): void =>
     warn({
       id,
@@ -185,6 +216,22 @@ export function buildPlan(
 
   /** Fuzzy + phonetic name resolution with ambiguity detection. Never guesses between two students. */
   const resolve = (spoken: string, roster: RosterEntry[], context: string): Outcome => {
+    const roll = /^roll#(\d+)$/.exec(spoken.trim());
+    if (roll) {
+      const n = Number(roll[1]);
+      const byRoll = roster.filter((e) => e.roll !== '' && Number.parseInt(e.roll, 10) === n);
+      if (byRoll.length === 1) return { status: 'resolved', entry: byRoll[0], note: `Roll ${byRoll[0].roll}` };
+      warn({
+        id: `unknown|roll${n}`,
+        kind: 'unknown-name',
+        tone: 'red',
+        title: byRoll.length === 0 ? `No student has roll number ${n}` : `More than one student has roll number ${n}`,
+        message: 'Nothing was changed for that roll number. Say the student\'s name instead.',
+        blocking: true,
+        fixes: [],
+      });
+      return { status: 'none' };
+    }
     const key = normName(spoken);
     if (!key) return { status: 'none' };
     const shown = titleCase(key);
@@ -199,6 +246,22 @@ export function buildPlan(
       if (entry) return { status: 'resolved', entry, note: `You chose ${entry.name} for “${shown}”` };
     }
     const match = matchName(spoken, roster);
+    if (match.kind === 'resolved' && !saidClearly(spoken, match.entry.name)) {
+      // Close, but not clearly this student: ask instead of writing a guess.
+      const existing = ambiguities.find((a) => a.key === key);
+      if (existing) {
+        if (!existing.contexts.includes(context)) existing.contexts.push(context);
+      } else {
+        ambiguities.push({
+          key,
+          spoken: shown,
+          contexts: [context],
+          reason: 'suggestion',
+          candidates: [{ key: match.entry.key, label: candidateLabel(match.entry), score: match.score }],
+        });
+      }
+      return { status: 'pending' };
+    }
     if (match.kind === 'resolved') {
       return {
         status: 'resolved',
@@ -233,8 +296,8 @@ export function buildPlan(
       tone: 'red',
       title: `No student matches “${shown}”`,
       message: `Nobody in this workbook sounds like “${shown}”, so nothing was staged for that name. Say the name as written in the register.`,
-      blocking: false,
-      fixes: [],
+      blocking: !acknowledged.has(`unknown|${key}`),
+      fixes: acknowledged.has(`unknown|${key}`) ? [] : [{ label: `Leave “${shown}” out and continue`, fix: { type: 'acknowledge', id: `unknown|${key}` } }],
     });
     return { status: 'none' };
   };
@@ -324,6 +387,33 @@ export function buildPlan(
     }
   }
 
+  // Saved absences are only turned into Present when the teacher names that child. A head-count
+  // or an "all present" that would quietly reverse them needs a deliberate yes.
+  if (attSheet && statusCol) {
+    const namedPresent = new Set<number>();
+    for (const spoken of intent.presentNames) {
+      const m = matchName(spoken, attRoster);
+      if (m.kind === 'resolved') namedPresent.add(m.entry.rowIndex);
+    }
+    const reversed = attRoster.filter(
+      (e) => before.get(e.rowIndex) === 'A' && presence.get(e.rowIndex) === 'P' && !namedPresent.has(e.rowIndex),
+    );
+    if (reversed.length > 0) {
+      const names = reversed.map((e) => e.name);
+      needsYes(
+        {
+          id: `reverse|${reversed.map((e) => e.key).join(',')}`,
+          kind: 'math',
+          tone: 'amber',
+          title: `This changes ${reversed.length} saved absence${reversed.length === 1 ? '' : 's'} to Present`,
+          message: `${names.join(', ')} ${reversed.length === 1 ? 'was' : 'were'} already marked absent today. Only say yes if ${reversed.length === 1 ? 'this child is' : 'they are'} now in class.`,
+          fixes: [],
+        },
+        `Yes, mark ${reversed.length === 1 ? names[0] : `all ${reversed.length}`} present`,
+      );
+    }
+  }
+
   // ── 2. Guardrail: head-count maths ───────────────────────────────────────
   if (isAdmin && rosterSize > 0) {
     if (intent.presentCount !== null && intent.presentCount !== presentNow) {
@@ -385,7 +475,19 @@ export function buildPlan(
         if (intent.mdmCount !== null) stage(sheet, rowIndex, label, status, 'Logged', { derived: true });
         else if (isNew) stage(sheet, rowIndex, label, status, 'Pending', { derived: true });
       }
-      if (intent.mdmCount !== null && totalPresent !== null && intent.mdmCount > totalPresent) {
+      if (intent.mdmCount !== null && rosterSize > 0 && intent.mdmCount > rosterSize) {
+        needsYes(
+          {
+            id: 'mdm-roster',
+            kind: 'mdm',
+            tone: 'red',
+            title: `${intent.mdmCount} meals, but only ${rosterSize} students are on the roll`,
+            message: 'The meal count is reported to the government. Check the number before saving.',
+            fixes: totalPresent !== null ? [{ label: `Use ${totalPresent} (present today)`, fix: { type: 'setMdmCount', value: totalPresent } }] : [],
+          },
+          `Yes, ${intent.mdmCount} is right`,
+        );
+      } else if (intent.mdmCount !== null && totalPresent !== null && intent.mdmCount > totalPresent) {
         warn({
           id: 'mdm',
           kind: 'mdm',
@@ -407,8 +509,19 @@ export function buildPlan(
     if (!ms || !sheet) {
       missingTab('no-marks', 'marks');
     } else {
-      const column = findSubjectColumn(ms.subjectColumns, intent.marks.subject, intent.marks.test);
-      if (!column) {
+      const found = findSubjectColumn(ms.subjectColumns, intent.marks.subject, intent.marks.test);
+      const column = typeof found === 'string' ? found : null;
+      if (found && typeof found !== 'string') {
+        warn({
+          id: 'subject-test',
+          kind: 'schema',
+          tone: 'red',
+          title: `Which ${intent.marks.subject ?? ''} test are these marks for?`.replace('  ', ' '),
+          message: `${ms.name} has ${found.choices.length} columns for it: ${found.choices.join(', ')}. Say the test too, for example “${intent.marks.subject ?? 'Maths'} UT2 marks: Ravi Kumar 18”.`,
+          blocking: true,
+          fixes: [],
+        });
+      } else if (!column) {
         const asked = [intent.marks.subject, intent.marks.test].filter(Boolean).join(' ');
         warn({
           id: 'subject',
@@ -430,6 +543,20 @@ export function buildPlan(
           const label = rowLabel(r.entry);
           if (entry.value === 'AB') {
             stage(sheet, r.entry.rowIndex, label, column, 'AB', { note: r.note ?? 'Absent for this test' });
+            return;
+          }
+          if (entry.outOf != null && max !== null && entry.outOf !== max) {
+            stage(sheet, r.entry.rowIndex, label, column, entry.value, { note: r.note, flag: 'range' });
+            warn({
+              id: `outof|${entryIndex}`,
+              kind: 'range',
+              tone: 'amber',
+              title: `${r.entry.name}: you said ${entry.value} out of ${entry.outOf}, but ${columnLabel} is out of ${max}`,
+              message: 'The register keeps every mark out of the same maximum. Say the mark out of that maximum, or skip it.',
+              blocking: true,
+              fixes: [{ label: 'Skip this mark', fix: { type: 'dropMark', entryIndex } }],
+              customMark: { entryIndex, max },
+            });
             return;
           }
           const tooHigh = max !== null && entry.value > max;
@@ -619,6 +746,18 @@ export function buildPlan(
             if (mIdx >= 0) marksRowIndex = mIdx;
           }
 
+          // Taking a child off the roll deletes their rows; a bare spoken "ok" must never do it.
+          needsYes(
+            {
+              id: `remove|${entry.key}`,
+              kind: 'schema',
+              tone: 'red',
+              title: `Remove ${candidateLabel(entry)} from the register?`,
+              message: `This deletes ${entry.name}'s rows in ${[attSheet.name, marksSheet?.name].filter(Boolean).join(' and ')}. Undo can bring them back right after saving.`,
+              fixes: [],
+            },
+            `Yes, remove ${entry.name}`,
+          );
           studentRemovals.push({
             name: entry.name,
             roll: entry.roll,
@@ -800,6 +939,12 @@ export function buildPlan(
         }
         if (e.op === 'removeColumn') {
           const filled = sheet.rows.filter((r) => r[col] !== null && r[col] !== undefined && r[col] !== '').length;
+          if (filled > 0) {
+            needsYes(
+              { id: `${id}|remove-col`, kind: 'schema', tone: 'red', title: `Delete the “${col}” column and its ${filled} filled cell${filled === 1 ? '' : 's'}?`, message: `This removes the column from ${sheet.name}. Undo can bring it back right after saving.`, fixes: [] },
+              `Yes, delete “${col}”`,
+            );
+          }
           structural.push({ op: 'removeColumn', sheet: sheet.name, column: col, label: `Remove column “${col}” from ${sheet.name}${filled > 0 ? ` (${filled} filled cell${filled === 1 ? '' : 's'} will be deleted)` : ''}` });
         } else {
           const newName = cleanName(e.newName);
@@ -834,6 +979,26 @@ export function buildPlan(
         }
         const raw = e.value;
         const value: CellValue = typeof raw === 'string' && /^-?\d+(\.\d+)?$/.test(raw.trim()) ? Number(raw.trim()) : raw;
+        // A general edit gets the same checks as the dedicated paths: marks stay within the
+        // column's maximum, and a parent's phone number is never changed without a clear yes.
+        if (typeof value === 'string' && /^[=+\-@]/.test(value.trim())) {
+          warn({ id, kind: 'schema', tone: 'red', title: `“${value}” looks like a spreadsheet formula`, message: 'Formulas are not saved into the register.', blocking: true, fixes: [] });
+          return;
+        }
+        if (sheetSchema?.role === 'marks' && sheetSchema.subjectColumns.includes(col) && typeof value === 'number') {
+          const max = sheetSchema.cols.max ? toNumber(sheet.rows[rowIndex]?.[sheetSchema.cols.max]) : null;
+          if (value < 0 || (max !== null && value > max)) {
+            stage(sheet, rowIndex, label, col, value, { flag: 'range' });
+            warn({ id, kind: 'range', tone: 'amber', title: `${label}: ${value} is outside 0-${max ?? '?'}`, message: `${col.replace(/_/g, ' ')} is marked out of ${max ?? '?'}. This mark will not be saved.`, blocking: true, fixes: [] });
+            return;
+          }
+        }
+        if (sheetSchema?.cols.phone === col) {
+          needsYes(
+            { id: `${id}|phone`, kind: 'schema', tone: 'red', title: `Change ${label}'s parent phone to ${String(value ?? '')}?`, message: 'Parent messages will go to the new number.', fixes: [] },
+            'Yes, change the number',
+          );
+        }
         stage(sheet, rowIndex, label, col, value);
       }
     });
@@ -841,18 +1006,55 @@ export function buildPlan(
 
   // ── 8. Cross-checks that apply to every command ──────────────────────────
   if (intent.classLabel && cls && normClass(intent.classLabel) !== normClass(cls)) {
-    warn({
-      id: 'class',
-      kind: 'class',
-      tone: 'amber',
-      title: `You said Class ${intent.classLabel}, but this workbook is Class ${cls}`,
-      message: 'The changes below would be written to the open workbook. Discard if you opened the wrong register.',
-      blocking: false,
-      fixes: [],
-    });
+    needsYes(
+      {
+        id: 'class',
+        kind: 'class',
+        tone: 'amber',
+        title: `You said Class ${intent.classLabel}, but this register is Class ${cls}`,
+        message: `The changes below would be written to Class ${cls}. Discard and open Class ${intent.classLabel} if that is what you meant.`,
+        fixes: [],
+      },
+      `Yes, save to Class ${cls}`,
+    );
+  }
+  if (intent.day) {
+    const said = { yesterday: 'yesterday', 'day-before-yesterday': 'the day before yesterday', tomorrow: 'tomorrow', kal: '“kal”' }[intent.day];
+    needsYes(
+      {
+        id: 'day',
+        kind: 'class',
+        tone: 'amber',
+        title: `You said ${said}, but the register is open on ${toDisplayDate(opts.now)}`,
+        message: `These changes would be saved to ${toDisplayDate(opts.now)}. To record another day, discard this and pick the date above the mic first.`,
+        fixes: [],
+      },
+      `Yes, save to ${toDisplayDate(opts.now)}`,
+    );
   }
   if (intent.unparsed.length > 0) {
-    info('unparsed', 'Some words were ignored', `Not understood: “${intent.unparsed.join(', ')}”.`);
+    // A word that sounds like a student but was not used ("all present except Ravi" before this
+    // was understood) must never be dropped silently: the teacher decides.
+    const nameLike = intent.unparsed.filter((u) => {
+      if (/^\d/.test(u.trim()) || u.startsWith('roll#')) return false;
+      const m = matchName(u, attRoster);
+      return m.kind === 'resolved' || (m.kind === 'ambiguous' && m.reason === 'multiple');
+    });
+    if (nameLike.length > 0) {
+      needsYes(
+        {
+          id: `unparsed|${nameLike.join(',')}`,
+          kind: 'unknown-name',
+          tone: 'red',
+          title: `“${nameLike.map(titleCase).join(', ')}” was heard but not used`,
+          message: 'It sounds like a student, but ShikshaFlow could not tell what to do for them. Discard and say it again, or continue without them.',
+          fixes: [],
+        },
+        'Continue without them',
+      );
+    } else {
+      info('unparsed', 'Some words were ignored', `Not understood: “${intent.unparsed.join(', ')}”.`);
+    }
   }
 
   const sheetOrder = new Map(workbook.sheets.map((s, i) => [s.name, i] as const));
@@ -941,11 +1143,20 @@ function speakable(
       ? `Which ${a.spoken}? ${names}? Please choose.`
       : `I could not find ${a.spoken}. Did you mean ${names}?`;
   }
-  const blocking = warnings.find((w) => w.blocking);
-  if (blocking) return `${blocking.title}. Please fix it before saving.`;
-  if (studentRemovals.length > 0) {
+  const blocking = warnings.filter((w) => w.blocking);
+  const yesOf = (w: PlanWarning): string | null => w.fixes.find((f) => f.fix.type === 'acknowledge')?.label ?? null;
+  if (studentRemovals.length > 0 && blocking.every((w) => w.id.startsWith('remove|'))) {
     const names = studentRemovals.map((r) => r.name).join(', ');
-    return `Ready to remove ${names} from the class register. Say confirm to update the sheet.`;
+    const yes = blocking.length > 0 ? yesOf(blocking[0]) : null;
+    return yes
+      ? `Ready to remove ${names} from the class register. Tap “${yes}” on the screen, then say confirm.`
+      : `Ready to remove ${names} from the class register. Say confirm to update the sheet.`;
+  }
+  if (blocking.length > 0) {
+    const w = blocking[0];
+    const title = /[?.!]$/.test(w.title) ? w.title : `${w.title}.`;
+    const yes = yesOf(w);
+    return yes ? `${title} Tap “${yes}” on the screen if that is right.` : `${title} Please fix it before saving.`;
   }
   if (studentAddedCount > 0) {
     return `Ready to add new student to the class register. Say confirm to update the sheet.`;
@@ -985,7 +1196,7 @@ export function applyFix(staged: StagedState, fix: PlanFix): StagedState {
               ...intent,
               marks: {
                 ...intent.marks,
-                entries: intent.marks.entries.map((e, i) => (i === fix.entryIndex ? { ...e, value: fix.value } : e)),
+                entries: intent.marks.entries.map((e, i) => (i === fix.entryIndex ? { ...e, value: fix.value, outOf: null } : e)),
               },
             },
           }
@@ -1002,5 +1213,7 @@ export function applyFix(staged: StagedState, fix: PlanFix): StagedState {
         : staged;
     case 'resolveName':
       return { ...staged, resolutions: { ...staged.resolutions, [fix.key]: fix.choice } };
+    case 'acknowledge':
+      return { ...staged, acknowledged: [...new Set([...(staged.acknowledged ?? []), fix.id])] };
   }
 }

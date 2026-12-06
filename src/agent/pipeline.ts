@@ -1,3 +1,4 @@
+import { detectSpokenDay } from './normalize';
 import type { Workbook } from '../types';
 import { normName } from './fuzzy';
 import { parseLocalTurn } from './followUp';
@@ -176,6 +177,9 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   });
 
   if (!actionable) return { kind: 'empty', trace, source, notice };
+  // Whichever parser understood it, a day other than the register date said in the command
+  // ("kal", "yesterday") is caught here so the planner can ask before saving to the wrong day.
+  if (!intent.day) intent = { ...intent, day: detectSpokenDay(transcript) };
   return { kind: 'staged', intent, source, notice, trace };
 }
 
@@ -195,6 +199,12 @@ function describeIntent(i: ParsedIntent): string {
   if (i.marks) bits.push(`${i.marks.entries.length} ${[i.marks.subject, i.marks.test].filter(Boolean).join(' ')} marks`.replace(/\s+/g, ' '));
   if (i.diary) bits.push(`diary${i.diary.period !== null ? ` period ${i.diary.period}` : ''}`);
   if (i.smsTargets.length > 0 || i.smsAllAbsent) bits.push('parent SMS');
+  // Changes that are easy to miss in a long reply are always named, so the trace never hides them.
+  if (i.addStudents?.length) bits.push(`add ${i.addStudents.length} student${i.addStudents.length === 1 ? '' : 's'}`);
+  if (i.removeStudents?.length) bits.push(`REMOVE ${i.removeStudents.length} student${i.removeStudents.length === 1 ? '' : 's'}`);
+  if (i.updateStudents?.length) bits.push(`update ${i.updateStudents.length} student detail${i.updateStudents.length === 1 ? '' : 's'}`);
+  if (i.edits?.length) bits.push(`${i.edits.length} register edit${i.edits.length === 1 ? '' : 's'} (${[...new Set(i.edits.map((e) => e.op))].join(', ')})`);
+  if (i.day) bits.push(`said “${i.day}”`);
   return bits.length > 0 ? `Understood: ${bits.join(' · ')}` : 'Nothing actionable found';
 }
 
