@@ -90,6 +90,10 @@ The app opens on a **"Who is using the phone?"** screen: pick your profile, ente
 | Headteacher view, Staff & PINs | | ✓ |
 | Create / rename / delete classes, upload, clear, demo data, API keys | | ✓ |
 
+These rules are checked inside the store, not only by hiding buttons: a refused action changes nothing
+and is written to the activity log as "Access refused". Logging in switches the store to the new person
+before anything can be saved, and logging out clears the previous person's undo history.
+
 Every commit is stamped with who confirmed it ("Updated by Lakshmi Ma'am · 09:12" in the headteacher view).
 Profiles and salted-hash PINs live only on the device (`src/auth/`): they keep colleagues out of each
 other's registers on a shared phone, but they are not online accounts - that needs a server.
@@ -173,8 +177,10 @@ Settings -> paste a Groq API key. Transcripts are then parsed by `llama-3.3-70b-
 active workbook's tab/column schema. Groq's token-level `json_schema` mode is not offered for this
 model, so the app uses JSON Object Mode and re-validates the reply strictly on the client; any
 network error or off-schema reply falls back to the local parser. The model only extracts meaning -
-name matching, guardrails and the diff are always deterministic. Only the transcript and tab/column
-names are sent; phone numbers and marks never leave the browser. The key is kept in this browser's
+name matching, guardrails and the diff are always deterministic. What is sent: the transcript itself
+(so any names, marks or phone numbers the teacher *said* are sent), the tab/column names, and, for a
+follow-up reply, the change waiting to be confirmed (names and values included). The class list and
+the phone numbers and marks already saved in the register are not sent. The key is kept in this browser's
 `localStorage`, which is fine for a demo but not for a shared computer.
 
 ## Recommended keys: Sarvam for voice, Gemini for the brain
