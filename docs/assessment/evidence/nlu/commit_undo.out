@@ -1,0 +1,19 @@
+attendance+MDM+SMS (fresh day, appends MDM row): mutations=85 removals=0 structural=0 inputUntouched=true changed=true undoExact=true diff=none
+marks: mutations=3 removals=0 structural=0 inputUntouched=true changed=true undoExact=true diff=none
+diary new row: mutations=5 removals=0 structural=0 inputUntouched=true changed=true undoExact=true diff=none
+remove student: mutations=0 removals=1 structural=0 inputUntouched=true changed=true undoExact=true diff=none
+add student: mutations=7 removals=0 structural=0 inputUntouched=true changed=true undoExact=true diff=none
+ambiguity resolved then commit: mutations=80 removals=0 structural=0 inputUntouched=true changed=true undoExact=true diff=none
+two commits LIFO: after undo2 == after c1? true; after undo1 == original? true diff=none
+out-of-order undo of c1 on top of c2 (store only exposes LIFO): Ravi Kumar:, Ravi Teja:, Sita Devi:
+remove 2 students: removals=Sita Devi,Meena Kumari rowsAfter=38 undoExact=true diff=none
+structural+setCell+attendance: Sita.Fees=500 Ravi=Absent renamed=true undoExact=true diff=none
+removal+addColumn: rowsAfter=39 cols=6 undoExact=true diff=none
+past date 2026-12-03: MDM muts=2026-12-03 · 6A:Total_Present:39->38; 2026-12-03 · 6A:MDM_Count:38->37 | Sita in history after commit=Absent | undoExact=true historyRestored=true
+  Last_Updated stamp for back-fill: 2026-12-03 09:30
+multi 6A: absent=Ravi Kumar,Sita Devi blockers=0 muts=85
+multi 3B: absent=Aarav Gupta,Diya Verma blockers=0 muts=69
+multi-class undo exact for every class: true
+split "Maths marks: Ravi Kumar 6 a grade, Sita 3 b" -> [{"label":"6A","text":"Maths marks: Ravi Kumar 6 a grade, Sita"},{"label":"3B","text":"3 b"}]
+split "Class 6A: Ravi absent. Note: 3B ke bacche bhi aaj aaye" -> [{"label":"6A","text":"Class 6A: Ravi absent. Note:"},{"label":"3B","text":"3B ke bacche bhi aaj aaye"}]
+split "6A aur 3B dono mein sab present" -> [{"label":"6A","text":"6A aur"},{"label":"3B","text":"3B dono mein sab present"}]

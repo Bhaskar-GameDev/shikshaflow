@@ -1,0 +1,27 @@
+Ramesh         [staged src=local] ABSENT=Rakesh Singh PRESENTx39 blockers=0
+Rajesh         [staged src=local] ABSENT=Rakesh Singh PRESENTx39 blockers=0
+Mahesh         [staged src=local] PRESENTx37 AMB:Mahesh->Ganesh Yadav (Roll 18)|Rakesh Singh (Roll 27)|Suresh Babu (Roll 08) blockers=1
+Naresh         [staged src=local] PRESENTx37 AMB:Naresh->Suresh Babu (Roll 08)|Ganesh Yadav (Roll 18)|Rakesh Singh (Roll 27) blockers=1
+Priyanka       [staged src=local] PRESENTx38 AMB:Priyanka->Lakshmi Priya (Roll 07)|Prakash Goud (Roll 40) blockers=1
+Anil           [staged src=local] PRESENTx38 AMB:Anil->Anitha Rani (Roll 09)|Omkar Patil (Roll 26) blockers=1
+Sunil          [staged src=local] warn:No student matches “Sunil” blockers=0
+Kavita         [staged src=local] PRESENTx37 AMB:Kavita->Anitha Rani (Roll 09)|Kavya Nair (Roll 22)|Ravi Kumar (Roll 01) blockers=1
+Ramya          [staged src=local] PRESENTx38 AMB:Ramya->Kavya Nair (Roll 22)|Bhavya Sri (Roll 33) blockers=1
+Rani           [staged src=local] PRESENTx38 AMB:Rani->Anitha Rani (Roll 09)|Swathi Rani (Roll 39) blockers=1
+Sai            [staged src=local] PRESENTx38 AMB:Sai->Sai Charan (Roll 28)|Venkat Sai (Roll 10) blockers=1
+Deepa          [staged src=local] ABSENT=Deepak Gupta PRESENTx39 blockers=0
+Ravi Shankar   [staged src=local] PRESENTx35 AMB:Ravi->Ravi Kumar (Roll 01)|Ravi Teja (Roll 02) AMB:Shankar->Pooja Sharma (Roll 13)|Venkat Sai (Roll 10)|Omkar Patil (Roll 26) blockers=2
+Kiran Kumar    [staged src=local] ABSENT=Ravi Kumar,Kiran Rao PRESENTx38 blockers=0
+Meenakshi      [staged src=local] PRESENTx39 AMB:Meenakshi->Meena Kumari (Roll 05) blockers=1
+Arjun Kumar    [staged src=local] ABSENT=Ravi Kumar,Arjun Reddy PRESENTx38 blockers=0
+Pooja Reddy    [staged src=local] ABSENT=Pooja Sharma PRESENTx36 AMB:Reddy->Arjun Reddy (Roll 04)|Harika Reddy (Roll 19)|Esha Reddy (Roll 36) blockers=1
+Divya Rao      [staged src=local] ABSENT=Divya Sri PRESENTx36 AMB:Rao->Kiran Rao (Roll 06)|Nandini Rao (Roll 25)|Tejaswini Rao (Roll 29) blockers=1
+Rahul          [staged src=local] ABSENT=Rahul Verma PRESENTx39 blockers=0
+Imran          [staged src=local] ABSENT=Imran Khan PRESENTx39 blockers=0
+Farha          [staged src=local] ABSENT=Farhan Ali PRESENTx39 blockers=0
+Sneha Reddy    [staged src=local] ABSENT=Sneha Patel PRESENTx36 AMB:Reddy->Arjun Reddy (Roll 04)|Harika Reddy (Roll 19)|Esha Reddy (Roll 36) blockers=1
+silently resolved to a real student: 8/22
+seg 6A "Class 6A: Ravi Kumar absent. Note:" -> [staged src=local] ABSENT=Ravi Kumar PRESENTx39 blockers=0
+seg 3B "3B ke bacche bhi aaj aaye" -> [empty]
+seg 6A "6A aur" -> [empty]
+seg 3B "3B dono mein sab present" -> [staged src=local] PRESENTx32 blockers=0 unparsed=["dono"]
