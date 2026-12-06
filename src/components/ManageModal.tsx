@@ -1,5 +1,6 @@
 import { STUDENT_ID_COL } from '../lib/students';
 import { useEffect, useRef, useState } from 'react';
+import { useModalFocus } from '../hooks/useModalFocus';
 import {
   BookMarked,
   BookOpen,
@@ -17,7 +18,10 @@ import {
 import type { ShikshaStore } from '../store/useShikshaStore';
 import type { ClassMeta } from '../store/storage';
 import type { Row } from '../types';
+import { coreColumns } from '../agent';
 import { logEvent, type AuditDetail } from '../lib/audit';
+import { deleteTabWarning, removeColumnWarning, type DeleteQuestion } from '../lib/confirmText';
+import { ConfirmDialog } from './ConfirmDialog';
 import {
   sanitizePhoneInput,
   validateClassLabel,
@@ -206,7 +210,7 @@ function StudentsTab({ store, onClose }: { store: ShikshaStore; onClose: () => v
       </div>
 
       <div className="max-h-[46vh] overflow-y-auto space-y-2 pr-1">
-        <div className="grid grid-cols-[2.5rem_1fr_9rem_2.5rem] gap-x-2 px-1 text-xs font-bold uppercase tracking-wide text-slate-500">
+        <div className="grid grid-cols-[2rem_1fr_8.5rem_2.75rem] gap-x-2 px-1 text-xs font-bold uppercase tracking-wide text-slate-600" aria-hidden>
           <span>#</span><span>Name</span><span>10-digit Phone</span><span />
         </div>
         {rows.map((s, i) => {
@@ -214,17 +218,18 @@ function StudentsTab({ store, onClose }: { store: ShikshaStore; onClose: () => v
           const phoneErr = errors[`${i}-phone`];
           return (
             <div key={s._id} className="space-y-1">
-              <div className="grid grid-cols-[2.5rem_1fr_9rem_2.5rem] items-center gap-x-2">
-                <span className="text-center text-xs font-bold text-slate-400">{String(i + 1).padStart(2, '0')}</span>
+              <div className="grid grid-cols-[2rem_1fr_8.5rem_2.75rem] items-center gap-x-2">
+                <span className="text-center text-xs font-bold text-slate-600">{String(i + 1).padStart(2, '0')}</span>
                 <input
                   type="text"
                   value={s.name}
                   maxLength={60}
                   onChange={(e) => update(i, 'name', e.target.value)}
                   placeholder="Student name"
+                  aria-label={`Name of student ${i + 1}`}
                   aria-invalid={!!nameErr}
-                  className={`rounded-lg border-2 px-3 py-2 text-sm focus:outline-none ${
-                    nameErr ? 'border-danger bg-danger-soft/30' : 'border-slate-200 focus:border-ink'
+                  className={`min-h-11 min-w-0 rounded-lg border-2 px-3 py-2 text-sm focus:outline-none ${
+                    nameErr ? 'border-danger bg-danger-soft/30' : 'border-slate-300 focus:border-ink'
                   }`}
                 />
                 <input
@@ -234,30 +239,35 @@ function StudentsTab({ store, onClose }: { store: ShikshaStore; onClose: () => v
                   value={s.phone}
                   onChange={(e) => update(i, 'phone', e.target.value)}
                   placeholder="9876543210"
+                  aria-label={`Parent phone for ${s.name.trim() || `student ${i + 1}`}, 10 digits`}
                   aria-invalid={!!phoneErr}
-                  className={`rounded-lg border-2 px-3 py-2 text-sm focus:outline-none ${
-                    phoneErr ? 'border-danger bg-danger-soft/30' : 'border-slate-200 focus:border-ink'
+                  className={`min-h-11 min-w-0 rounded-lg border-2 px-3 py-2 text-sm focus:outline-none ${
+                    phoneErr ? 'border-danger bg-danger-soft/30' : 'border-slate-300 focus:border-ink'
                   }`}
                 />
                 {confirmDeleteIdx === i ? (
                   <div className="flex gap-1">
                     <button type="button" onClick={() => removeStudent(i)}
-                      className="h-9 w-9 flex items-center justify-center rounded-lg bg-danger text-white hover:bg-danger-dark text-xs font-bold"
-                      title="Confirm delete">✓</button>
+                      className="icon-btn bg-danger text-xs font-bold text-white hover:bg-danger-dark"
+                      title="Confirm delete">
+                      <span aria-hidden>✓</span>
+                      <span className="sr-only">Yes, remove {s.name.trim() || `student ${i + 1}`}</span>
+                    </button>
                   </div>
                 ) : (
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteIdx(i)}
-                    className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-danger-soft hover:text-danger"
+                    className="icon-btn text-slate-600 hover:bg-danger-soft hover:text-danger"
                     title="Remove student"
                   >
                     <Trash2 size={15} aria-hidden />
+                    <span className="sr-only">Remove {s.name.trim() || `student ${i + 1}`}</span>
                   </button>
                 )}
               </div>
               {(nameErr || phoneErr) && (
-                <p className="pl-12 text-xs font-medium text-danger">{nameErr || phoneErr}</p>
+                <p className="pl-10 text-xs font-medium text-danger" role="alert">{nameErr || phoneErr}</p>
               )}
             </div>
           );
@@ -266,8 +276,8 @@ function StudentsTab({ store, onClose }: { store: ShikshaStore; onClose: () => v
       </div>
 
       {confirmDeleteIdx !== null && (
-        <p className="text-xs text-danger font-medium flex items-center gap-1.5">
-          <AlertTriangle size={13} /> Click ✓ to confirm removal of that student, or click elsewhere to cancel.
+        <p className="text-xs text-danger font-medium flex items-center gap-1.5" role="status">
+          <AlertTriangle size={13} aria-hidden /> Click ✓ to confirm removal of that student, or click elsewhere to cancel.
         </p>
       )}
 
@@ -383,7 +393,7 @@ function ClassesTab({
                 isActive ? 'border-ink bg-ink-soft/40' : 'border-slate-200 bg-white hover:border-slate-300'
               }`}
             >
-              <GraduationCap size={18} className={isActive ? 'text-ink' : 'text-slate-400'} aria-hidden />
+              <GraduationCap size={18} className={isActive ? 'text-ink' : 'text-slate-500'} aria-hidden />
               <div className="min-w-0 flex-1">
                 {isEditing ? (
                   <div className="space-y-1">
@@ -394,13 +404,18 @@ function ClassesTab({
                         maxLength={20}
                         value={editValue}
                         onChange={(e) => { setEditValue(e.target.value); setRenameError(null); }}
-                        onKeyDown={(e) => { if (e.key === 'Enter') handleRename(cls.label); if (e.key === 'Escape') { setEditingLabel(null); setRenameError(null); } }}
-                        className="h-9 flex-1 rounded-lg border-2 border-ink px-2 text-sm focus:outline-none"
+                        onKeyDown={(e) => { if (e.key === 'Enter') handleRename(cls.label); if (e.key === 'Escape') { e.preventDefault(); setEditingLabel(null); setRenameError(null); } }}
+                        aria-label={`New name for Class ${cls.label}`}
+                        aria-invalid={!!renameError}
+                        className="h-11 min-w-0 flex-1 rounded-lg border-2 border-ink px-2 text-sm focus:outline-none"
                       />
-                      <button type="button" onClick={() => handleRename(cls.label)} className="btn-primary h-9 px-3 text-xs">Save</button>
-                      <button type="button" onClick={() => { setEditingLabel(null); setRenameError(null); }} className="btn-ghost h-9 px-2"><X size={14} /></button>
+                      <button type="button" onClick={() => handleRename(cls.label)} className="btn-primary px-3 text-xs">Save</button>
+                      <button type="button" onClick={() => { setEditingLabel(null); setRenameError(null); }} className="btn-ghost px-2">
+                        <X size={14} aria-hidden />
+                        <span className="sr-only">Cancel rename</span>
+                      </button>
                     </div>
-                    {renameError && <p className="text-xs font-medium text-danger">{renameError}</p>}
+                    {renameError && <p className="text-xs font-medium text-danger" role="alert">{renameError}</p>}
                   </div>
                 ) : (
                   <>
@@ -418,35 +433,39 @@ function ClassesTab({
                     <button
                       type="button"
                       onClick={() => handleSwitch(cls.label)}
-                      className="inline-flex h-9 items-center gap-1 rounded-lg bg-ink-soft px-3 text-xs font-bold text-ink hover:bg-ink hover:text-white"
+                      className="inline-flex h-11 items-center gap-1 rounded-lg bg-ink-soft px-3 text-xs font-bold text-ink hover:bg-ink hover:text-white"
+                      aria-label={`Switch to Class ${cls.label}`}
                     >
-                      <CheckCircle2 size={13} /> Switch
+                      <CheckCircle2 size={13} aria-hidden /> Switch
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={() => { setEditingLabel(cls.label); setEditValue(cls.label); }}
-                    className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    className="icon-btn text-slate-600 hover:bg-slate-100 hover:text-slate-800"
                     title="Rename class"
                   >
-                    <Pencil size={14} />
+                    <Pencil size={14} aria-hidden />
+                    <span className="sr-only">Rename Class {cls.label}</span>
                   </button>
                   {isConfirmingDelete ? (
                     <div className="flex gap-1">
                       <button type="button" onClick={() => handleDelete(cls.label)}
-                        className="h-9 rounded-lg bg-danger px-2 text-xs font-bold text-white hover:bg-danger-dark">
+                        aria-label={`Yes, delete Class ${cls.label}`}
+                        className="h-11 rounded-lg bg-danger px-3 text-xs font-bold text-white hover:bg-danger-dark">
                         Delete
                       </button>
-                      <button type="button" onClick={() => setConfirmDelete(null)} className="btn-ghost h-9 px-2 text-xs">No</button>
+                      <button type="button" onClick={() => setConfirmDelete(null)} aria-label={`No, keep Class ${cls.label}`} className="btn-ghost px-3 text-xs">No</button>
                     </div>
                   ) : (
                     <button
                       type="button"
                       onClick={() => setConfirmDelete(cls.label)}
-                      className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-danger-soft hover:text-danger"
+                      className="icon-btn text-slate-600 hover:bg-danger-soft hover:text-danger"
                       title="Delete class"
                     >
-                      <Trash2 size={14} />
+                      <Trash2 size={14} aria-hidden />
+                      <span className="sr-only">Delete Class {cls.label}</span>
                     </button>
                   )}
                 </div>
@@ -457,9 +476,10 @@ function ClassesTab({
       </div>
 
       <div className="border-t border-slate-200 pt-3">
-        <p className="mb-2 text-sm font-bold text-slate-800">Create new class</p>
+        <label htmlFor="new-class-name" className="mb-2 block text-sm font-bold text-slate-800">Create new class</label>
         <div className="flex gap-2">
           <input
+            id="new-class-name"
             type="text"
             maxLength={20}
             value={newLabel}
@@ -477,10 +497,10 @@ function ClassesTab({
             disabled={!newLabel.trim()}
             className="btn-primary h-12 px-4"
           >
-            <Plus size={16} /> Create
+            <Plus size={16} aria-hidden /> Create
           </button>
         </div>
-        {createError && <p className="mt-1 text-xs font-medium text-danger">{createError}</p>}
+        {createError && <p className="mt-1 text-xs font-medium text-danger" role="alert">{createError}</p>}
       </div>
 
       <button type="button" onClick={onClose} className="btn-ghost w-full">Close</button>
@@ -554,7 +574,7 @@ function SubjectsTab({ store, onClose }: { store: ShikshaStore; onClose: () => v
             maxError ? 'border-danger bg-danger-soft/30' : 'border-slate-300 focus:border-ink'
           }`}
         />
-        {maxError && <p className="mt-1 text-xs font-medium text-danger">{maxError}</p>}
+        {maxError && <p className="mt-1 text-xs font-medium text-danger" role="alert">{maxError}</p>}
       </div>
 
       <div>
@@ -567,10 +587,11 @@ function SubjectsTab({ store, onClose }: { store: ShikshaStore; onClose: () => v
                 type="button"
                 onClick={() => removeSubject(sub)}
                 disabled={subjects.length <= 1}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-danger-soft hover:text-danger disabled:opacity-30"
+                className="icon-btn -my-1 -mr-2 text-slate-600 hover:bg-danger-soft hover:text-danger disabled:opacity-30"
                 title="Remove subject"
               >
                 <Trash2 size={14} aria-hidden />
+                <span className="sr-only">Remove subject {sub}</span>
               </button>
             </div>
           ))}
@@ -586,6 +607,7 @@ function SubjectsTab({ store, onClose }: { store: ShikshaStore; onClose: () => v
             onChange={(e) => { setNewSubject(e.target.value); setSubjectError(null); }}
             onKeyDown={(e) => { if (e.key === 'Enter') addSubject(); }}
             placeholder="e.g. Hindi_UT2, Social_UT2"
+            aria-label="New subject name"
             aria-invalid={!!subjectError}
             className={`h-11 flex-1 rounded-lg border-2 px-3 text-sm focus:outline-none ${
               subjectError ? 'border-danger bg-danger-soft/30' : 'border-slate-300 focus:border-ink'
@@ -595,7 +617,7 @@ function SubjectsTab({ store, onClose }: { store: ShikshaStore; onClose: () => v
             <Plus size={16} aria-hidden /> Add
           </button>
         </div>
-        {subjectError && <p className="mt-1 text-xs font-medium text-danger">{subjectError}</p>}
+        {subjectError && <p className="mt-1 text-xs font-medium text-danger" role="alert">{subjectError}</p>}
       </div>
 
       <div className="flex gap-2 border-t border-slate-200 pt-3">
@@ -631,6 +653,13 @@ function SheetsTab({ store, onClose }: { store: ShikshaStore; onClose: () => voi
     setNewSheetName('');
   };
 
+  /** Deleting a filled column or tab cannot be undone: ask first, and only when something would be lost (SF-28). */
+  const [pending, setPending] = useState<(DeleteQuestion & { confirmLabel: string; run: () => void }) | null>(null);
+  const ask = (q: DeleteQuestion | null, confirmLabel: string, run: () => void): void => {
+    if (q) setPending({ ...q, confirmLabel, run });
+    else run();
+  };
+
   const handleAddCol = () => {
     if (!activeSheet || !newColName.trim()) return;
     store.addColumnToSheet(activeSheet.name, newColName);
@@ -650,8 +679,8 @@ function SheetsTab({ store, onClose }: { store: ShikshaStore; onClose: () => voi
           {activeSheet && !CORE_SHEETS.has(activeSheet.name) && (
             <button
               type="button"
-              onClick={() => store.deleteSheet(activeSheet.name)}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-danger hover:bg-danger-soft"
+              onClick={() => ask(deleteTabWarning(activeSheet), 'Delete tab', () => store.deleteSheet(activeSheet.name))}
+              className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-danger hover:bg-danger-soft"
             >
               <Trash2 size={13} aria-hidden /> Delete tab
             </button>
@@ -661,7 +690,7 @@ function SheetsTab({ store, onClose }: { store: ShikshaStore; onClose: () => voi
           id="sheet-select"
           value={activeSheet?.name ?? ''}
           onChange={(e) => setSelectedSheet(e.target.value)}
-          className="h-10 w-full rounded-lg border-2 border-slate-300 bg-white px-2.5 text-sm font-semibold focus:border-ink"
+          className="h-11 w-full rounded-lg border-2 border-slate-300 bg-white px-2.5 text-sm font-semibold focus:border-ink"
         >
           {store.workbook.sheets.map((s) => (
             <option key={s.name} value={s.name}>
@@ -672,21 +701,22 @@ function SheetsTab({ store, onClose }: { store: ShikshaStore; onClose: () => voi
 
         {activeSheet && (
           <div className="space-y-2">
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-x-1.5 gap-y-2.5">
               {activeSheet.columns.map((col) => (
                 <span
                   key={col}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-xs font-semibold text-slate-700"
                 >
                   {col}
                   {activeSheet.columns.length > 1 && (
                     <button
                       type="button"
-                      onClick={() => store.removeColumnFromSheet(activeSheet.name, col)}
-                      className="rounded-full p-0.5 text-slate-400 hover:bg-danger-soft hover:text-danger"
+                      onClick={() => ask(coreColumns(activeSheet).includes(col) ? null : removeColumnWarning(activeSheet, col), 'Remove column', () => store.removeColumnFromSheet(activeSheet.name, col))}
+                      className="tap-pad -mr-1 inline-flex h-7 w-7 items-center justify-center rounded-full text-slate-600 hover:bg-danger-soft hover:text-danger"
                       title={`Remove column ${col}`}
                     >
-                      <X size={12} aria-hidden />
+                      <X size={14} aria-hidden />
+                      <span className="sr-only">Remove column {col}</span>
                     </button>
                   )}
                 </span>
@@ -700,9 +730,10 @@ function SheetsTab({ store, onClose }: { store: ShikshaStore; onClose: () => voi
                 onChange={(e) => setNewColName(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') handleAddCol(); }}
                 placeholder="New column name…"
-                className="h-10 flex-1 rounded-lg border-2 border-slate-300 bg-white px-3 text-sm focus:border-ink focus:outline-none"
+                aria-label={`New column name for ${activeSheet.name}`}
+                className="h-11 min-w-0 flex-1 rounded-lg border-2 border-slate-300 bg-white px-3 text-sm focus:border-ink focus:outline-none"
               />
-              <button type="button" onClick={handleAddCol} disabled={!newColName.trim()} className="btn-ghost h-10 px-3 text-xs">
+              <button type="button" onClick={handleAddCol} disabled={!newColName.trim()} className="btn-ghost px-3 text-xs">
                 <Plus size={14} aria-hidden /> Add col
               </button>
             </div>
@@ -719,14 +750,16 @@ function SheetsTab({ store, onClose }: { store: ShikshaStore; onClose: () => voi
           value={newSheetName}
           onChange={(e) => setNewSheetName(e.target.value)}
           placeholder="Tab name (e.g. Fees, Scholarships)"
-          className="h-10 w-full rounded-lg border-2 border-slate-300 px-3 text-sm focus:border-ink focus:outline-none"
+          aria-label="Name of the new tab"
+          className="h-11 w-full rounded-lg border-2 border-slate-300 px-3 text-sm focus:border-ink focus:outline-none"
         />
         <input
           type="text"
           value={newSheetCols}
           onChange={(e) => setNewSheetCols(e.target.value)}
           placeholder="Comma-separated columns (e.g. Date, Student_Name, Amount)"
-          className="h-10 w-full rounded-lg border-2 border-slate-300 px-3 text-sm focus:border-ink focus:outline-none"
+          aria-label="Columns of the new tab, separated by commas"
+          className="h-11 w-full rounded-lg border-2 border-slate-300 px-3 text-sm focus:border-ink focus:outline-none"
         />
         <button
           type="button"
@@ -739,6 +772,18 @@ function SheetsTab({ store, onClose }: { store: ShikshaStore; onClose: () => voi
       </div>
 
       <button type="button" onClick={onClose} className="btn-ghost w-full">Close</button>
+      <ConfirmDialog
+        open={pending !== null}
+        title={pending?.title ?? ''}
+        body={pending?.body ?? ''}
+        confirmLabel={pending?.confirmLabel ?? 'Delete'}
+        tone="danger"
+        onCancel={() => setPending(null)}
+        onConfirm={() => {
+          pending?.run();
+          setPending(null);
+        }}
+      />
     </div>
   );
 }
@@ -761,10 +806,9 @@ export function ManageModal({
   useEffect(() => {
     if (!open) return undefined;
     setTab(initialTab === 'classes' && !canManageClasses ? 'students' : initialTab);
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, initialTab, onClose, canManageClasses]);
+    return undefined;
+  }, [open, initialTab, canManageClasses]);
+  const dialogRef = useModalFocus<HTMLDivElement>(open, onClose);
 
   if (!open) return null;
 
@@ -781,6 +825,7 @@ export function ManageModal({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Manage classes and students"
@@ -801,16 +846,18 @@ export function ManageModal({
         </header>
 
         {/* Tabs */}
-        <div className="flex shrink-0 border-b border-slate-200 bg-slate-50 px-4 pt-2">
+        <div className="scrollbar-thin flex shrink-0 overflow-x-auto border-b border-slate-200 bg-slate-50 px-2 pt-2 sm:px-4" role="tablist" aria-label="What to manage">
           {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
+              role="tab"
+              aria-selected={tab === t.id}
               onClick={() => setTab(t.id)}
-              className={`inline-flex min-h-11 items-center gap-2 rounded-t-lg border border-b-0 px-4 text-sm font-bold mr-1 ${
+              className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-lg border border-b-0 px-3 text-sm font-bold mr-1 sm:gap-2 sm:px-4 ${
                 tab === t.id
                   ? 'border-slate-300 bg-white text-ink'
-                  : 'border-transparent text-slate-500 hover:text-slate-700'
+                  : 'border-transparent text-slate-600 hover:text-slate-800'
               }`}
             >
               {t.icon} {t.label}

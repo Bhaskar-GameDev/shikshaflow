@@ -2,6 +2,7 @@
  * Text normalisation for Hinglish / Tenglish / English classroom speech:
  * canonical keywords, number words in three languages, and tokenisation.
  */
+import { romanize } from './translit';
 
 export const NUMBER_WORDS: Record<string, number> = {
   // English
@@ -147,7 +148,8 @@ const SPOKEN_DAYS: [RegExp, SpokenDay][] = [
 ];
 
 export function detectSpokenDay(transcript: string): SpokenDay | null {
-  for (const [re, day] of SPOKEN_DAYS) if (re.test(transcript)) return day;
+  const text = romanize(transcript);
+  for (const [re, day] of SPOKEN_DAYS) if (re.test(text)) return day;
   return null;
 }
 

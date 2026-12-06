@@ -71,7 +71,18 @@ export function useVoice(opts: {
    */
   const [failed, setFailed] = useState<Record<string, true>>({});
   const failKey = (engine: string, k: string): string => `${engine}:${k}`;
-  const isHardFailure = (msg: string): boolean => /rejected|401|403|Could not reach|unreachable|socket|connect/i.test(msg);
+  // Any 4xx is the service refusing this key or this request shape: retrying the same call on
+  // every tap only wastes the teacher's time (and a paid call), so the engine is set aside.
+  const isHardFailure = (msg: string): boolean => /rejected|\b4\d\d\b|Could not reach|unreachable|socket|connect/i.test(msg);
+  /**
+   * The engine and keys a recording was started with. The engine on offer can change while the
+   * teacher is speaking (the phone goes offline, a key is edited); the recording is finished and
+   * sent by the one it began with, never by whatever happens to be current (SF-39).
+   */
+  const session = useRef<{ engine: 'wispr' | 'sarvam' | 'groq'; key: string; groqKey: string; sarvamKey: string } | null>(null);
+  const cloud = opts.online !== false;
+  const cloudRef = useRef(cloud);
+  cloudRef.current = cloud;
 
   const emit = (text: string, meta: HeardMeta): void => {
     setLastMeta(meta);
@@ -84,9 +95,21 @@ export function useVoice(opts: {
       setWisprError('No speech heard. Tap the mic and speak.');
       return;
     }
+    const began = session.current;
+    session.current = null;
+    if (!began) {
+      setWisprError('The recording could not be sent. Tap the mic and say it again.');
+      return;
+    }
+    if (!cloudRef.current) {
+      // Offline now: no audio leaves the phone, and nothing is sent with a key that no longer applies.
+      setWisprError('The phone went offline while you were speaking, so nothing was sent. Tap the mic and say it again.');
+      return;
+    }
+    const { key, groqKey, sarvamKey } = began;
     setTranscribing(true);
     const audioMs = (rec.chunks.reduce((n, c) => n + c.length, 0) / rec.sampleRate) * 1000;
-    if (engineRef.current === 'sarvam' || engineRef.current === 'groq') {
+    if (began.engine === 'sarvam' || began.engine === 'groq') {
       const wav = encodeWav(resample(concatChunks(rec.chunks), rec.sampleRate));
       const audio = new Blob([wav as Uint8Array<ArrayBuffer>], { type: 'audio/wav' });
       const viaGroq = async (fallbackFrom: string | null): Promise<void> => {
@@ -97,7 +120,7 @@ export function useVoice(opts: {
       };
       const dead: string[] = [];
       const run = async (): Promise<void> => {
-        if (engineRef.current !== 'sarvam') {
+        if (began.engine !== 'sarvam') {
           try {
             return await viaGroq(null);
           } catch (err) {
@@ -130,12 +153,14 @@ export function useVoice(opts: {
       run()
         .catch((err: unknown) => {
           const msg = err instanceof Error ? err.message : 'Transcription failed';
-          if (dead.length > 0) {
-            setFailed((f) => ({ ...f, ...Object.fromEntries(dead.map((d) => [d, true as const])) }));
-            setWisprError(`${msg} Switched to the next voice option - tap the mic again.`);
-          } else setWisprError(msg);
+          setWisprError(dead.length > 0 ? `${msg} Switched to the next voice option - tap the mic again.` : msg);
         })
-        .finally(() => setTranscribing(false));
+        .finally(() => {
+          // Also when the backup engine saved this recording: a rejected Sarvam key used to be
+          // tried again (and paid for) on every tap as long as Groq kept succeeding.
+          if (dead.length > 0) setFailed((f) => ({ ...f, ...Object.fromEntries(dead.map((d) => [d, true as const])) }));
+          setTranscribing(false);
+        });
       return;
     }
     const audio = toWisprWavBase64(rec.chunks, rec.sampleRate);
@@ -161,7 +186,6 @@ export function useVoice(opts: {
     opts.longForm,
   );
 
-  const cloud = opts.online !== false;
   const usable = (e: string, k: string): boolean => k !== '' && !failed[failKey(e, k)];
   // Every cloud engine, Wispr included, is skipped while the app is offline: no audio leaves the phone.
   const engine: VoiceEngine = usable('wispr', key) && cloud
@@ -173,20 +197,28 @@ export function useVoice(opts: {
         : browser.supported
           ? 'browser'
           : 'none';
-  const engineRef = useRef(engine);
-  engineRef.current = engine;
   const recorded = engine === 'wispr' || engine === 'sarvam' || engine === 'groq';
 
   const toggle = useCallback(() => {
     setWisprError(null);
-    if (!recorder.recording && !browser.listening) startedAt.current = performance.now();
-    if (recorded) {
-      if (recorder.recording) recorder.stop();
-      else if (!transcribing) void recorder.start();
+    // Stopping always works, whatever the engine on offer has become since the recording began.
+    if (recorder.recording) {
+      recorder.stop();
+      return;
+    }
+    if (browser.listening) {
+      browser.toggle();
+      return;
+    }
+    startedAt.current = performance.now();
+    if (engine === 'wispr' || engine === 'sarvam' || engine === 'groq') {
+      if (transcribing) return;
+      session.current = { engine, key, groqKey, sarvamKey };
+      void recorder.start();
     } else if (engine === 'browser') {
       browser.toggle();
     }
-  }, [engine, recorded, recorder, transcribing, browser]);
+  }, [engine, key, groqKey, sarvamKey, recorder, transcribing, browser]);
 
   const phase: VoicePhase = transcribing ? 'transcribing' : recorder.recording || browser.listening ? 'listening' : 'idle';
 

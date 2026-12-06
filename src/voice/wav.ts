@@ -17,12 +17,42 @@ export function concatChunks(chunks: Float32Array[]): Float32Array {
   return out;
 }
 
-/** Linear-interpolation resample. Good enough for speech, and needs no AudioContext (works in tests too). */
+/**
+ * Resamples to the target rate with no AudioContext (so it works in tests too).
+ *
+ * Going down (a phone records at 44.1 or 48 kHz) it low-pass filters first: plain interpolation
+ * folds everything above 8 kHz - the hiss of "s" and "sh", fan and traffic noise - back into the
+ * speech band as distortion, which costs recognition accuracy (SF-44). The filter is a
+ * Hamming-windowed sinc evaluated at each output position, so 44.1 kHz works as well as 48.
+ * Going up (an 8 kHz headset) there is nothing to fold, and linear interpolation is used.
+ */
 export function resample(input: Float32Array, fromRate: number, toRate = TARGET_RATE): Float32Array {
   if (fromRate === toRate || input.length === 0) return input;
   const ratio = fromRate / toRate;
   const length = Math.floor(input.length / ratio);
   const out = new Float32Array(length);
+  if (ratio > 1) {
+    // Cut-off just under the new Nyquist limit, in cycles per input sample.
+    const fc = (0.5 / ratio) * 0.92;
+    const half = Math.ceil(8 * ratio);
+    for (let i = 0; i < length; i++) {
+      const center = i * ratio;
+      const from = Math.max(0, Math.ceil(center - half));
+      const to = Math.min(input.length - 1, Math.floor(center + half));
+      let sum = 0;
+      let weight = 0;
+      for (let k = from; k <= to; k++) {
+        const t = k - center;
+        const x = 2 * Math.PI * fc * t;
+        const sinc = t === 0 ? 1 : Math.sin(x) / x;
+        const w = sinc * (0.54 + 0.46 * Math.cos((Math.PI * t) / half));
+        sum += input[k] * w;
+        weight += w;
+      }
+      out[i] = weight !== 0 ? sum / weight : 0;
+    }
+    return out;
+  }
   for (let i = 0; i < length; i++) {
     const pos = i * ratio;
     const i0 = Math.floor(pos);

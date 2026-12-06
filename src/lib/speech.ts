@@ -10,6 +10,7 @@ export function canSpeak(): boolean {
 }
 
 export function stopSpeaking(): void {
+  speakTurn++;
   if (canSpeak()) window.speechSynthesis.cancel();
 }
 
@@ -27,13 +28,53 @@ export function hasVoiceFor(lang: Lang): boolean {
   return canSpeak() && pickVoice(lang) !== null;
 }
 
+let voicesLoaded = false;
+/** Bumped by every speak() so a reply still waiting for the voice list is dropped when a newer one comes. */
+let speakTurn = 0;
+
+/**
+ * Chrome and Android load the voice list in the background: right after the page opens
+ * getVoices() is empty, so the first Hindi or Telugu reply found "no voice" and was spoken in
+ * English, or not at all (SF-44). Wait for the list once; some browsers never announce it, so
+ * give up after a short while and use whatever is there.
+ */
+function whenVoicesLoaded(run: () => void): void {
+  const synth = window.speechSynthesis;
+  if (voicesLoaded || synth.getVoices().length > 0 || typeof synth.addEventListener !== 'function') {
+    voicesLoaded = true;
+    run();
+    return;
+  }
+  let done = false;
+  const go = (): void => {
+    if (done) return;
+    done = true;
+    synth.removeEventListener('voiceschanged', go);
+    voicesLoaded = true;
+    run();
+  };
+  synth.addEventListener('voiceschanged', go);
+  window.setTimeout(go, 700);
+}
+
 /** Speaks in the teacher's language, or the English fallback when the device has no such voice. */
 export function speak(input: string | Spoken, muted: boolean): void {
   if (muted || !canSpeak() || !input) return;
   const spoken: Spoken = typeof input === 'string' ? { text: input, lang: 'en', fallback: input } : input;
+  const turn = ++speakTurn;
+  try {
+    window.speechSynthesis.cancel();
+    whenVoicesLoaded(() => {
+      if (turn === speakTurn) speakNow(spoken);
+    });
+  } catch {
+    /* speech is a convenience; never let it break the flow */
+  }
+}
+
+function speakNow(spoken: Spoken): void {
   try {
     const synth = window.speechSynthesis;
-    synth.cancel();
     let lang = spoken.lang;
     let voice = pickVoice(lang);
     let text = spoken.text;

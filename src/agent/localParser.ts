@@ -1,5 +1,6 @@
 import type { Lang } from '../types';
 import { segmentNames } from './fuzzy';
+import { nativeScript, romanize } from './translit';
 import {
   canonicalize,
   detectSpokenDay,
@@ -122,6 +123,9 @@ const TELUGU_MARKERS = new Set([
 
 /** Guesses the teacher's language from function words, to pick the parent-SMS language. */
 export function detectLanguage(text: string): Lang {
+  // Native script settles it: Devanagari is Hindi, Telugu script is Telugu.
+  const script = nativeScript(text);
+  if (script) return script;
   let hi = 0;
   let te = 0;
   for (const w of text.toLowerCase().split(/[^a-z]+/)) {
@@ -140,7 +144,7 @@ const CANCEL_RE = /^(?:cancel|radd|discard|nahi|no|vaddu|rehne do|chhodo)(?:\s+(
 
 /** Recognises short spoken control words: "Confirm", "haan theek hai", "undo", "cancel karo". */
 export function detectCommand(transcript: string): AgentCommand | null {
-  const text = transcript
+  const text = romanize(transcript)
     .toLowerCase()
     .replace(/[^a-z\s]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -411,6 +415,9 @@ const TAUGHT_RE =
 const LEAD_FILLER_RE =
   /^(?:(?:daily\s+diary|diary|topic|aaj|today|maine|humne|nenu|memu|lo|mein|me|ka|ki|ke|entry|note|likho|covered|taught)\b[\s:,-]*)+/i;
 
+/** Words before "taught" / "completed" that are not a topic: "I", "we have", "aaj maine". */
+const HEAD_FILLER_RE = /\b(?:i|we|maine|humne|hamne|nenu|memu|today|aaj|have|has|had|just|class|students?|bacchon|ko|the|was|were|is|and|then)\b/gi;
+
 function tidy(text: string): string {
   const t = text
     .replace(/\s+/g, ' ')
@@ -426,7 +433,8 @@ function tidy(text: string): string {
 function parseDiary(original: string): DiaryIntent {
   let text = extractClass(original).rest;
   const period = extractPeriod(text);
-  text = period.rest;
+  // "fractions in period 3" / "period 2 mein": the little word that hung on the period goes with it.
+  text = period.rest.replace(/\b(?:in|during|for|mein|me|lo)\s+,/gi, ' ,').replace(/,\s+(?:mein|me|lo|ka|ke|ki)\b/gi, ', ');
 
   let presentCount: number | null = null;
   const num = `(\\d{1,3}|${NUMBER_WORD_PATTERN})`;
@@ -456,11 +464,19 @@ function parseDiary(original: string): DiaryIntent {
     const hit = done ?? started ?? taught;
     if (hit) {
       const tail = first.slice(hit.index + hit[0].length);
-      if (tail.replace(/[^a-z0-9]/gi, '').length > 0) noteParts.push(tail);
-      first = first.slice(0, hit.index);
+      const head = first.slice(0, hit.index);
+      const hasWords = (s: string): boolean => s.replace(HEAD_FILLER_RE, ' ').replace(/[^a-z0-9]/gi, '').length > 0;
+      if (!hasWords(head) && hasWords(tail)) {
+        // English word order puts the topic after the verb: "I taught fractions", "Completed
+        // chapter 4". The topic used to be lost here and "I" was written instead (SF-44).
+        first = tail.replace(LEAD_FILLER_RE, '');
+      } else {
+        if (tail.replace(/[^a-z0-9]/gi, '').length > 0) noteParts.push(tail);
+        first = head;
+      }
       suffix = done ? ' - completed' : started ? ' - started' : '';
     }
-    topic = tidy(first);
+    topic = tidy(first.replace(/\s+(?:today|aaj|ivala|ivvala|eeroju)\s*$/i, ''));
     if (topic && suffix) topic += suffix;
     noteParts.push(...segments.slice(1));
   }
@@ -617,6 +633,8 @@ function extractRemoveStudent(segment: string, rosterNames: string[]): StudentRe
   };
 }
 
+const REMOVE_VERB_RE = /\b(?:remove|delete|hatao|hata do|hatado|nikaalo|nikalo|theeseyyi|tiseyyi|theeyandi)\b/i;
+
 const CORRECTION_CUE = '(?:sorry|oops|no|nahi|nahin|kaadu|kadu|i mean|i meant|actually|correction|wait|galti se|matlab)';
 /** Digits only: number words such as "do" are too ambiguous next to a correction cue. */
 const NUM = '(\\d+(?:\\.\\d+)?)';
@@ -639,8 +657,9 @@ export function applySelfCorrection(transcript: string): string {
 
 /** Parses one spoken command into a structured intent. Pure and synchronous. */
 export function parseLocal(rawTranscript: string, ctx: ParserContext = EMPTY_CONTEXT): ParsedIntent {
-  const transcript = applySelfCorrection(rawTranscript);
-  const intent = emptyIntent(detectLanguage(transcript));
+  // Hindi / Telugu script is read through its Roman spelling (SF-26); the language is taken from the original.
+  const transcript = applySelfCorrection(romanize(rawTranscript));
+  const intent = emptyIntent(detectLanguage(rawTranscript));
   intent.day = detectSpokenDay(transcript);
   let text = canonicalize(transcript, ctx.nameTokens);
 
@@ -655,7 +674,13 @@ export function parseLocal(rawTranscript: string, ctx: ParserContext = EMPTY_CON
   // Removing a student needs the student as the object: "remove Ravi Kumar from the class",
   // "Ravi Kumar ko register se hatao". "Delete Ravi's maths mark" or "remove Ravi's absent" is
   // about a mark or a status, never about taking the child off the roll.
-  const removeVerb = /\b(?:remove|delete|hatao|nikaalo|nikalo|theeseyyi|tiseyyi|theeyandi)\b/i.test(text);
+  let removeVerb = REMOVE_VERB_RE.test(text);
+  // "Remove Ravi's absent (mark)" / "Ravi ka absent hatao" takes an absence back: that is "Ravi
+  // present", and the planner still asks before it overwrites an absence that was already saved.
+  if (removeVerb && /\babsent\b/.test(text) && !/\b(?:marks?\s+(?:in|for|of)|ank|score|scores|phone|mobile|mdm|diary|sms|maths?|science|english|hindi|telugu|social|evs)\b/i.test(text)) {
+    text = text.replace(new RegExp(REMOVE_VERB_RE.source, 'gi'), ' ').replace(/\babsent(?:\s+(?:mark|marking|entry|status))?\b/, 'present');
+    removeVerb = false;
+  }
   const otherObject = /\b(?:marks?|ank|score|scores|absent|present|attendance|hajri|phone|mobile|number|mdm|diary|sms)\b/i.test(text);
   const studentObject =
     /\b(?:student|vidyarthi|baccha|bacha|pilladu|roll)\b/i.test(text) ||

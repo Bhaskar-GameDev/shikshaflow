@@ -127,6 +127,17 @@ export interface ParsedIntent {
   answer?: string | null;
   /** A bare corrected number ("make that 16") whose target is worked out from the pending edit. */
   reviseValue?: number | null;
+  /**
+   * Follow-up only: names to take back out of the pending preview ("Sita nahi, Pooja" withdraws
+   * Sita). Withdrawing is not the same as marking present: the child simply stops being part of
+   * this command.
+   */
+  withdraw?: string[];
+  /**
+   * AI parsers only: parts of the answer that could not be found in what the teacher said
+   * (verify.ts). The planner asks for a deliberate yes before any of it can be saved.
+   */
+  unverified?: string[];
   /** A read-only question instead of a change. */
   query?: RegisterQuery | null;
   /** A day other than the register date said in the command ("kal", "yesterday"); the planner asks. */

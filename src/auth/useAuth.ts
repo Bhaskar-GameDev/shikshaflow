@@ -1,20 +1,24 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { uid } from '../lib/dates';
 import { logEvent } from '../lib/audit';
 import { serverMode } from '../lib/schoolServer';
 import { useServerAuth } from './useServerAuth';
 import {
-  LOCKOUT_MS,
   MAX_ATTEMPTS,
+  afterWrongPin,
   demoUsers,
   hashPin,
   isValidPin,
+  loadPinFailures,
   loadSessionUserId,
   loadUsers,
+  lockedForMs,
+  savePinFailures,
   saveSessionUserId,
   saveUsers,
   verifyPin,
   ROLE_LABEL,
+  type PinFailure,
   type Role,
   type StaffUser,
 } from './users';
@@ -33,12 +37,18 @@ export interface StaffDraft {
   pin: string;
 }
 
+/** Wrong-PIN counts are read from the phone each time, so a reload or a second tab does not reset them (SF-15). */
+function setPinFailure(id: string, f: PinFailure | null): void {
+  const all = loadPinFailures();
+  if (f) all[id] = f;
+  else delete all[id];
+  savePinFailures(all);
+}
+
 function useLocalAuth(): Auth {
   const [users, setUsers] = useState<StaffUser[]>(loadUsers);
   const [ready, setReady] = useState(users.length > 0);
   const [sessionId, setSessionId] = useState<string | null>(loadSessionUserId);
-  const failures = useRef(new Map<string, { count: number; until: number }>());
-
   // First launch on this device: create the demo staff room.
   useEffect(() => {
     if (users.length > 0) return;
@@ -64,24 +74,25 @@ function useLocalAuth(): Auth {
   const login = useCallback(
     async (id: string, pin: string): Promise<LoginResult> => {
       const target = users.find((u) => u.id === id);
-      const f = failures.current.get(id) ?? { count: 0, until: 0 };
+      const f = loadPinFailures()[id];
       const now = Date.now();
-      if (f.until > now) return { ok: false, reason: 'locked', attemptsLeft: 0, lockedForMs: f.until - now };
+      const wait = lockedForMs(f, now);
+      if (wait > 0) return { ok: false, reason: 'locked', attemptsLeft: 0, lockedForMs: wait };
       const who = { name: target?.name ?? 'Unknown', role: target ? ROLE_LABEL[target.role] : '' };
       if (target && (await verifyPin(target, pin))) {
-        failures.current.delete(id);
+        setPinFailure(id, null);
         logEvent('login', `${target.name} logged in`, { actor: who });
         saveSessionUserId(id);
         setSessionId(id);
         return { ok: true };
       }
-      const count = f.count + 1;
-      const locked = count >= MAX_ATTEMPTS;
-      failures.current.set(id, { count: locked ? 0 : count, until: locked ? now + LOCKOUT_MS : 0 });
+      const next = afterWrongPin(f, now);
+      setPinFailure(id, next);
+      const locked = next.until > 0;
       logEvent(locked ? 'lockout' : 'login_failed', locked ? `${who.name}: locked after ${MAX_ATTEMPTS} wrong PINs` : `Wrong PIN for ${who.name}`, { actor: who });
       return locked
-        ? { ok: false, reason: 'locked', attemptsLeft: 0, lockedForMs: LOCKOUT_MS }
-        : { ok: false, reason: 'wrong', attemptsLeft: MAX_ATTEMPTS - count, lockedForMs: 0 };
+        ? { ok: false, reason: 'locked', attemptsLeft: 0, lockedForMs: next.until - now }
+        : { ok: false, reason: 'wrong', attemptsLeft: MAX_ATTEMPTS - next.count, lockedForMs: 0 };
     },
     [users],
   );

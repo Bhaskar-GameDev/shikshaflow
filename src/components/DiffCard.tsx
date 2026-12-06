@@ -218,7 +218,7 @@ function DiffLine({ m }: { m: Mutation }) {
         {m.isNewRow && <span className="rounded bg-ink-soft px-1 text-[11px] font-bold text-ink">new row</span>}
         <ArrowRight size={12} className="shrink-0" aria-label="to" />
         <span className="font-semibold">{m.column}:</span>
-        <span className={m.oldValue === null || m.oldValue === '' ? 'text-slate-400' : 'text-danger line-through decoration-2'}>
+        <span className={m.oldValue === null || m.oldValue === '' ? 'text-slate-600' : 'text-danger line-through decoration-2'}>
           {show(m.oldValue)}
         </span>
         <ArrowRight size={12} className="shrink-0" aria-label="becomes" />
@@ -436,13 +436,13 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
 
         {cells > 0 && (
           <details className="group rounded-lg border border-slate-200 bg-white" open={cells <= 4}>
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm font-semibold text-slate-700">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm font-semibold text-slate-700">
               All changes in the register ({cells})
               <ChevronDown size={16} className="transition-transform group-open:rotate-180" aria-hidden />
             </summary>
             <div className="space-y-2 px-2 pb-2">
               {staged.notice && (
-                <p className="flex items-start gap-2 rounded-lg bg-slate-100 p-2 text-xs text-slate-500">
+                <p className="flex items-start gap-2 rounded-lg bg-slate-100 p-2 text-xs text-slate-700">
                   <Info size={14} className="mt-0.5 shrink-0" aria-hidden />
                   {staged.notice}
                 </p>
@@ -477,7 +477,7 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
         ))}
 
         <details className="rounded-lg border border-slate-200 bg-white">
-          <summary className="cursor-pointer list-none px-3 py-2 text-xs font-semibold text-slate-600">Details for troubleshooting</summary>
+          <summary className="flex min-h-11 cursor-pointer list-none items-center px-3 py-2 text-xs font-semibold text-slate-600">Details for troubleshooting</summary>
           <div className="space-y-2 px-3 pb-2">
             <p className="flex items-start gap-1.5 text-xs text-slate-600">
               <Sparkles size={13} className="mt-0.5 shrink-0" aria-hidden />

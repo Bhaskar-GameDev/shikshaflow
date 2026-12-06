@@ -27,8 +27,14 @@ import {
  */
 
 export interface PlanOptions {
+  /** The register date being filled in, at the current clock time (see atDate). Dated rows use its day. */
   now: Date;
   smsLang: SmsLangSetting;
+  /**
+   * The real moment of entry, for the "Last_Updated" stamp. A day filled in later used to be
+   * stamped as if it had been entered on that day (SF-44). Defaults to `now`.
+   */
+  enteredAt?: Date;
 }
 
 type Presence = 'P' | 'A' | '?';
@@ -143,9 +149,11 @@ export function buildPlan(
   opts: PlanOptions,
 ): Plan {
   const { intent, resolutions, smsEdits } = staged;
+  // Tab roles follow today's real month everywhere (store, history, planner), so a back-filled
+  // date never routes to a different tab than the one the register screen shows.
   const schema = inspectWorkbook(workbook);
   const today = toISODate(opts.now);
-  const stamp = toTimestamp(opts.now);
+  const stamp = toTimestamp(opts.enteredAt ?? opts.now);
   const cls = workbook.classLabel;
 
   const mutations = new Map<string, Mutation>();
@@ -829,7 +837,7 @@ export function buildPlan(
         if (att.cols.status) stage(attSheet, attRowIndex, label, att.cols.status, '');
         if (att.cols.date) stage(attSheet, attRowIndex, label, att.cols.date, today, { derived: true });
         if (attSheet.columns.includes('Last_Updated')) {
-          stage(attSheet, attRowIndex, label, 'Last_Updated', toTimestamp(opts.now), { derived: true });
+          stage(attSheet, attRowIndex, label, 'Last_Updated', stamp, { derived: true });
         }
 
         if (marks && marksSheet) {
@@ -884,7 +892,7 @@ export function buildPlan(
             stage(attSheet, entry.rowIndex, label, att.cols.phone, target.phone);
           }
           if (attSheet.columns.includes('Last_Updated')) {
-            stage(attSheet, entry.rowIndex, label, 'Last_Updated', toTimestamp(opts.now), { derived: true });
+            stage(attSheet, entry.rowIndex, label, 'Last_Updated', stamp, { derived: true });
           }
         }
       }
@@ -1046,6 +1054,20 @@ export function buildPlan(
         fixes: [],
       },
       `Yes, save to ${toDisplayDate(opts.now)}`,
+    );
+  }
+  if ((intent.unverified?.length ?? 0) > 0) {
+    const parts = intent.unverified as string[];
+    needsYes(
+      {
+        id: `unverified|${parts.join('|')}`,
+        kind: 'unknown-name',
+        tone: 'red',
+        title: 'The AI added something you did not say',
+        message: `Not found in your words: ${parts.join('; ')}. Check the changes below carefully. If this is not what you meant, discard and say it again.`,
+        fixes: [],
+      },
+      'Yes, this is what I meant',
     );
   }
   if (intent.unparsed.length > 0) {

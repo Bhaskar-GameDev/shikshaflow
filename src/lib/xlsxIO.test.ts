@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
 import { inspectWorkbook } from '../agent/schema';
 import { normalizeDateCell } from './dates';
-import { HISTORY_TAB, INFO_TAB, historySheet, parseWorkbookFile } from './xlsxIO';
+import { HISTORY_TAB, INFO_TAB, historySheet, inDateOrder, parseWorkbookFile } from './xlsxIO';
 
 function xlsxFile(name: string, tabs: Record<string, unknown[][]>): File {
   const book = XLSX.utils.book_new();
@@ -84,5 +84,30 @@ describe('CSV export safety (SF-31)', () => {
     expect(csvSafe('@SUM(A1)')).toBe("'@SUM(A1)");
     expect(csvSafe('Ravi Kumar')).toBe('Ravi Kumar');
     expect(csvSafe(-5)).toBe(-5);
+  });
+});
+
+describe('dated logs leave the app in date order (SF-38)', () => {
+  const mdm = (dates: (string | null)[]) => ({ name: 'MDM_Log', columns: ['Date', 'Meals_Taken'], rows: dates.map((d, i) => ({ Date: d, Meals_Taken: i })) });
+
+  it('puts a day that was filled in later back in its place and leaves the stored sheet alone', () => {
+    const stored = mdm(['2026-12-01', '2026-12-03', '2026-12-02']);
+    const out = inDateOrder(stored);
+    expect(out.rows.map((r) => r.Date)).toEqual(['2026-12-01', '2026-12-02', '2026-12-03']);
+    expect(stored.rows.map((r) => r.Date)).toEqual(['2026-12-01', '2026-12-03', '2026-12-02']);
+  });
+
+  it('keeps two rows for the same day in the order they were added, and undated rows last', () => {
+    const out = inDateOrder(mdm(['2026-12-02', null, '2026-12-01', '2026-12-02']));
+    expect(out.rows.map((r) => [r.Date, r.Meals_Taken])).toEqual([['2026-12-01', 2], ['2026-12-02', 0], ['2026-12-02', 3], [null, 1]]);
+  });
+
+  it('returns the same sheet when it is already in order, has no date column, or is the history tab', () => {
+    const ordered = mdm(['2026-12-01', '2026-12-02']);
+    expect(inDateOrder(ordered)).toBe(ordered);
+    const students = { name: 'Attendance', columns: ['Roll_No', 'Student_Name'], rows: [{ Roll_No: 2, Student_Name: 'B' }, { Roll_No: 1, Student_Name: 'A' }] };
+    expect(inDateOrder(students)).toBe(students);
+    const history = { ...mdm(['2026-12-03', '2026-12-01']), name: HISTORY_TAB };
+    expect(inDateOrder(history)).toBe(history);
   });
 });

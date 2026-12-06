@@ -100,6 +100,14 @@ function cleanHistory(v: unknown): AttendanceHistory {
   return out;
 }
 
+/** Reading checks ride inside the class register; only well-formed ones are stored, newest 5,000. */
+function cleanReading(v: unknown): unknown[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter((c) => isRecord(c) && typeof c.id === 'string' && typeof c.student === 'string' && typeof c.at === 'string' && typeof c.wpm === 'number' && typeof c.accuracy === 'number')
+    .slice(-5000);
+}
+
 export function createApp({ store, env, fetch: doFetch = fetch, now = Date.now }: AppDeps): Handler {
   const secret = env.SESSION_SECRET ?? '';
   const configured = !!store && secret.length >= 32;
@@ -284,7 +292,8 @@ export function createApp({ store, env, fetch: doFetch = fetch, now = Date.now }
     if (baseRev < 0) throw new HttpError(400, 'baseRev is required.');
     // Teachers keep their own classes up to date; creating a class is the headteacher's job.
     if (baseRev === 0 && user.role !== 'headteacher' && !(await s.getClass(label))) await deny(s, user, `creating Class ${label}`, label);
-    const workbook: Record<string, unknown> = { ...(body!.workbook as Record<string, unknown>), classLabel: label };
+    const sent = body!.workbook as Record<string, unknown>;
+    const workbook: Record<string, unknown> = { ...sent, classLabel: label, reading: cleanReading(sent.reading) };
     const fileName = String(workbook.fileName).slice(0, 120);
     const res = await s.putClass(label, { workbook, history: cleanHistory(body?.history), fileName }, baseRev, user.name);
     if (!res.ok) {

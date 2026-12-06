@@ -1,10 +1,11 @@
 import type { SignalLevel } from '../voice/signal';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BarChart3, BookOpen, CalendarDays, Check, ChevronRight, ClipboardList, Info, Keyboard, LoaderCircle, MessageSquareText, Mic, NotebookPen, Pencil, Play, Square, Table2, TriangleAlert, Undo2, UserCheck, UsersRound, Utensils, Volume2, VolumeX, Wifi, WifiOff, X, Zap } from 'lucide-react';
-import { matchName, rosterKey } from '../agent';
+import { detectCommand, matchName, rosterKey } from '../agent';
 import { DEMO_NOISY_SIGNAL, DEMO_SCENARIOS, type DemoScenario } from '../data/demoScenarios';
 import { attendanceState, hasMealsTab, mealsRecorded } from '../lib/attendanceDraft';
 import { shortTime, toISODate } from '../lib/dates';
+import { smsWaiting } from '../lib/smsQueue';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { useVoice, type HeardMeta } from '../voice/useVoice';
 import { effectiveGroqKey, effectiveSarvamKey } from '../types';
@@ -16,7 +17,6 @@ import { RiskCard } from './RiskCard';
 import { NoiseMeter } from './NoiseMeter';
 import { SetupWizard } from './SetupWizard';
 
-/** One input event that adds this many characters is a dictation app (Wispr Flow desktop) or a paste, not typing. */
 /** The one example shown next to the speak button. */
 const EXAMPLE = 'Ravi aur Sita absent, MDM 38';
 
@@ -25,7 +25,16 @@ function longDate(iso: string): string {
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 }
+/** One input event that adds this many characters is a dictation app (Wispr Flow desktop) or a paste, not typing. */
 const DICTATION_BURST_CHARS = 8;
+/**
+ * Short dictated replies ("confirm", "undo", "haan") are under that length and never ran by
+ * themselves (SF-32). A whole reply word landing in one input event is dictation too; a typed one
+ * arrives a letter at a time and still waits for Enter.
+ */
+function isDictatedReply(text: string, added: number): boolean {
+  return added >= 2 && added >= text.trim().length && detectCommand(text) !== null;
+}
 /** Quiet time after a burst before the agent runs, so a multi-part dictation can finish landing. */
 const AUTO_RUN_DELAY_MS = 1200;
 
@@ -248,7 +257,8 @@ export function VoiceHub({
     store.draftChanges > 0 ? 'Continue' : att.state === 'no-students' ? 'Add students' : att.state === 'not-started' ? 'Take attendance' : att.state === 'partial' ? 'Finish' : 'View or change';
   const mealsNum = mealsText.trim() === '' ? null : Number(mealsText);
   const mealsBad = mealsNum === null || !Number.isInteger(mealsNum) || mealsNum < 0 || (att.roster > 0 && mealsNum > att.roster);
-  const queuedSms = store.smsQueue.filter((m) => m.status === 'Queued').length;
+  // Drafts and messages opened in the SMS app but not confirmed as sent: both still need the teacher.
+  const queuedSms = smsWaiting(store.smsQueue);
 
   const attendanceTask = (
     <TaskRow
@@ -353,7 +363,7 @@ export function VoiceHub({
               {viewingPast ? ' · earlier day' : ` · ${dateWords}`}
             </p>
           </div>
-          <label className="relative inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 focus-within:outline focus-within:outline-[3px] focus-within:outline-amber-500">
+          <label className="relative inline-flex min-h-12 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 focus-within:outline focus-within:outline-[3px] focus-within:outline-amber-500">
             <CalendarDays size={16} aria-hidden />
             <span>Change date</span>
             <input
@@ -405,7 +415,9 @@ export function VoiceHub({
               ? 'Understanding what you said…'
               : staged
                 ? 'Check the review below. You can also say “confirm”, “cancel”, or a correction.'
-                : `For example: “${EXAMPLE}”`}
+                : voice.engine === 'none'
+                  ? 'This browser cannot listen to speech. Type your update instead, or open ShikshaFlow in Chrome.'
+                  : `For example: “${EXAMPLE}”`}
         </p>
           {!typing && voice.phase !== 'listening' && !demo && (
             <button type="button" onClick={openTyping} className="btn-ghost min-h-11 shrink-0 px-3">
@@ -472,7 +484,7 @@ export function VoiceHub({
                 confidence.current = null;
                 setTranscript(next);
                 cancelAutoRun();
-                if (settings.autoRun && added >= DICTATION_BURST_CHARS) {
+                if (settings.autoRun && (added >= DICTATION_BURST_CHARS || isDictatedReply(next, added))) {
                   autoTimer.current = window.setTimeout(() => submitRef.current(transcriptRef.current, null, 'typed'), AUTO_RUN_DELAY_MS);
                 }
               }}
@@ -612,7 +624,7 @@ export function VoiceHub({
 
       {/* ── Demo and troubleshooting: out of the teacher's way ─ */}
       <details className="rounded-xl border border-slate-200 bg-white p-3" open={demo !== null}>
-        <summary className="cursor-pointer select-none text-sm font-semibold text-slate-600">Demo and troubleshooting</summary>
+        <summary className="flex min-h-11 cursor-pointer select-none items-center text-sm font-semibold text-slate-600">Demo and troubleshooting</summary>
         <div className="mt-3 space-y-4">
           <div className="text-xs text-slate-600">
             <p>
@@ -647,7 +659,7 @@ export function VoiceHub({
               className="chip border-slate-300 bg-white text-slate-700"
             >
               {settings.online ? <Wifi size={14} aria-hidden /> : <WifiOff size={14} aria-hidden />}
-              {settings.online ? 'Simulate offline' : 'Offline simulated - go online'}
+              {settings.online ? 'Try it offline (until reload)' : 'Offline for this test - go online'}
             </button>
             <button
               type="button"
