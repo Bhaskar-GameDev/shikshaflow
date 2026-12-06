@@ -1,6 +1,6 @@
-import { Layers, TriangleAlert } from 'lucide-react';
+import { Layers } from 'lucide-react';
 import type { Plan, PlanFix, StagedState } from '../agent';
-import { AmbiguityBlock, StatTiles } from './DiffCard';
+import { AmbiguityBlock, StatTiles, WarningBlock } from './DiffCard';
 
 /** Multi-grade: the same command's changes for another class, confirmed together with the main card. */
 export function ClassPlanCard({ label, staged, plan, onFix }: { label: string; staged: StagedState; plan: Plan; onFix: (fix: PlanFix) => void }) {
@@ -18,13 +18,9 @@ export function ClassPlanCard({ label, staged, plan, onFix }: { label: string; s
         {plan.ambiguities.map((a) => (
           <AmbiguityBlock key={a.key} item={a} onFix={onFix} />
         ))}
+        {/* Same warning blocks as the main card, so a "yes" or fix needed here can be given here. */}
         {attention.map((w) => (
-          <p key={w.id} className="flex items-start gap-2 rounded-lg bg-warn-soft p-2 text-sm text-amber-900">
-            <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
-            <span>
-              <strong>{w.title}.</strong> {w.message}
-            </span>
-          </p>
+          <WarningBlock key={w.id} warning={w} onFix={onFix} />
         ))}
       </div>
     </section>

@@ -1,3 +1,4 @@
+import { writeRaw } from './persist';
 import { useSyncExternalStore } from 'react';
 import type { Mutation, Plan } from '../agent';
 import type { CellValue } from '../types';
@@ -36,7 +37,10 @@ export type AuditAction =
   | 'login_failed'
   | 'lockout'
   | 'logout'
-  | 'staff_change';
+  | 'staff_change'
+  | 'access_denied'
+  | 'storage_full'
+  | 'tab_conflict';
 
 export const ACTION_LABEL: Record<AuditAction, string> = {
   commit: 'Saved by voice',
@@ -66,6 +70,9 @@ export const ACTION_LABEL: Record<AuditAction, string> = {
   lockout: 'PIN locked',
   logout: 'Logged out',
   staff_change: 'Staff changed',
+  access_denied: 'Access refused',
+  storage_full: 'Not saved (storage)',
+  tab_conflict: 'Changed in another tab',
 };
 
 /** Groups for the filter chips. */
@@ -97,6 +104,9 @@ export const ACTION_GROUP: Record<AuditAction, 'attendance' | 'records' | 'messa
   lockout: 'access',
   logout: 'access',
   staff_change: 'access',
+  access_denied: 'access',
+  storage_full: 'admin',
+  tab_conflict: 'admin',
 };
 
 export interface AuditDetail {
@@ -135,21 +145,32 @@ function load(): AuditEvent[] {
   }
 }
 
+/**
+ * Newest first, one entry per id. Two tabs (or a tab that missed an update) each hold part of the
+ * log; merging instead of overwriting means neither tab's events are lost (SF-09).
+ */
+export function mergeEvents(a: AuditEvent[], b: AuditEvent[]): AuditEvent[] {
+  const byId = new Map<string, AuditEvent>();
+  for (const e of [...a, ...b]) if (!byId.has(e.id)) byId.set(e.id, e);
+  // Stable sort on the timestamp only: events in the same second keep the order they were logged in.
+  return [...byId.values()].sort((x, y) => (x.at === y.at ? 0 : x.at < y.at ? 1 : -1)).slice(0, LIMIT);
+}
+
 function persist(): void {
-  try {
-    window.localStorage.setItem(AUDIT_KEY, JSON.stringify(events));
-  } catch (err) {
-    // Only when storage is genuinely full: drop the oldest half rather than stop logging.
-    // Blocked storage (private mode, no window) keeps the log in memory for this session.
-    const full = err instanceof DOMException && (err.name === 'QuotaExceededError' || err.code === 22);
-    if (!full || events.length < 2) return;
-    events = events.slice(0, Math.floor(events.length / 2));
-    try {
-      window.localStorage.setItem(AUDIT_KEY, JSON.stringify(events));
-    } catch {
-      /* give up quietly */
-    }
-  }
+  // Re-read first: another tab may have logged events since this tab last looked.
+  events = mergeEvents(events, load());
+  // A full phone used to drop the oldest HALF of the log silently. Now the write simply fails,
+  // the events stay in memory for this session, and the store warns that storage is full.
+  writeRaw(AUDIT_KEY, JSON.stringify(events));
+}
+
+/** Another tab changed the log: take its events too. */
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key !== AUDIT_KEY && e.key !== null) return;
+    events = e.key === null ? load() : mergeEvents(events, load());
+    listeners.forEach((l) => l());
+  });
 }
 
 const pad = (n: number): string => String(n).padStart(2, '0');

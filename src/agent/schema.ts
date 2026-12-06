@@ -42,8 +42,31 @@ export interface WorkbookSchema {
   diary?: SheetSchema;
 }
 
+/**
+ * Hindi and Telugu column titles, mapped to the English words the matchers below look for. Without
+ * this, normHeader stripped every non-Latin letter and a Hindi register was read as "unknown"
+ * (SF-18). Longer phrases come first so "छात्र का नाम" is not read as just "नाम".
+ */
+const NATIVE_HEADER_WORDS: [RegExp, string][] = [
+  [/अनुक्रमांक|क्रमांक|क्र\.?\s*सं\.?|रोल\s*(नं|नंबर)?|క్రమ\s*సంఖ్య|రోల్\s*(నం|నంబర్)?/g, ' roll '],
+  [/छात्र\s*का\s*नाम|विद्यार्थी\s*का\s*नाम|विद्यार्थी|छात्र|నామం|పేరు|విద్యార్థి/g, ' name '],
+  [/पिता|తండ్రి/g, ' father '],
+  [/अभिभावक|संरक्षक|సంరక్షకుడు/g, ' guardian '],
+  [/माता|తల్లి/g, ' mother '],
+  [/उपस्थिति|हाजिरी|हाज़िरी|హాజరు/g, ' attendance '],
+  [/स्थिति|స్థితి/g, ' status '],
+  [/दिनांक|तारीख|తేదీ/g, ' date '],
+  [/मोबाइल|फ़ोन|फोन|మొబైల్|ఫోన్/g, ' phone '],
+  [/कक्षा|తరగతి/g, ' class '],
+  [/भोजन|मध्याह्न|एमडीएम|భోజనం|మధ్యాహ్న/g, ' mdm '],
+  [/अधिकतम|పూర్ణాంకం|గరిష్ఠ/g, ' max '],
+  [/अंक|మార్కులు/g, ' marks '],
+];
+
 export function normHeader(header: string): string {
-  return header
+  let h = header;
+  if (/[\u0900-\u097F\u0C00-\u0C7F]/.test(h)) for (const [re, word] of NATIVE_HEADER_WORDS) h = h.replace(re, word);
+  return h
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
@@ -57,7 +80,7 @@ function find(columns: string[], pattern: RegExp, exclude?: RegExp): string | un
 }
 
 const NON_SUBJECT =
-  /roll|name|max|phone|mobile|contact|class|section|date|total|grade|rank|remark|note|percent|result|status|sr_?no|^s_?no$|^id$|updated/;
+  /roll|name|max|phone|mobile|contact|class|section|date|total|grade|rank|remark|note|percent|result|status|sr_?no|^s_?no$|^id$|student_id|updated/;
 
 function inspectSheet(sheet: SheetData): SheetSchema {
   const { columns } = sheet;
@@ -101,6 +124,20 @@ export function inspectWorkbook(workbook: Workbook): WorkbookSchema {
     marks: first('marks'),
     diary: first('diary'),
   };
+}
+
+/**
+ * Columns the agent and the reports depend on (student name, status, date, meal count, ...).
+ * Deleting or renaming one silently breaks the tab ("No attendance tab"), so the store refuses.
+ */
+export function coreColumns(sheet: SheetData): string[] {
+  const s = inspectSheet(sheet);
+  if (s.role === 'unknown') return [];
+  const c = s.cols;
+  const core = [c.roll, c.name, c.status, c.date, c.mdm, c.present, c.max, c.period, c.topic].filter((x): x is string => !!x);
+  // The hidden permanent student ID (src/lib/students.ts) is what keeps a student's history theirs.
+  if (sheet.columns.includes('Student_ID')) core.push('Student_ID');
+  return core;
 }
 
 export const ROLE_LABEL: Record<SheetRole, string> = {

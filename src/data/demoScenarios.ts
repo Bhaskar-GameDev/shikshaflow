@@ -9,7 +9,7 @@ export interface DemoScenario {
   hint: string;
   /** What the teacher "says". */
   transcript: string;
-  /** Switches the simulated classroom noise on, so the noise gate rejects it. */
+  /** Plays with a simulated "voice barely above the noise" level (DEMO_NOISY_SIGNAL), so the noise gate rejects it. */
   noisy: boolean;
 }
 
@@ -51,3 +51,9 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
     noisy: true,
   },
 ];
+
+/**
+ * The "Noisy class" demo plays no real audio, so it carries a simulated measurement: voice only
+ * 4 dB above the background. Used for that one demo button only, and labelled "simulated".
+ */
+export const DEMO_NOISY_SIGNAL = { floorDb: -28, speechDb: -24, snrDb: 4, simulated: true } as const;

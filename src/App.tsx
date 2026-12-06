@@ -1,25 +1,31 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { ArrowLeft, LogOut } from 'lucide-react';
 import { useAuth } from './auth/useAuth';
+import { StorageWarning } from './components/StorageWarning';
+import type { ParsedUpload } from './lib/xlsxIO';
 import { ROLE_LABEL, classesFor } from './auth/users';
 import { setAuditActor } from './lib/audit';
-import { ActivityLog } from './components/ActivityLog';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { Header } from './components/Header';
-import { HeadteacherView } from './components/HeadteacherView';
 import { LoginScreen } from './components/LoginScreen';
-import { StaffModal } from './components/StaffModal';
-import { ManageModal } from './components/ManageModal';
 import { MenuDrawer, type Panel } from './components/MenuDrawer';
-import { SettingsModal } from './components/SettingsModal';
 import { SheetViewer } from './components/SheetViewer';
-import { StudentsModal } from './components/StudentProfile';
 import type { ReadingPreset } from './components/ReadingCheck';
 import { ToastView } from './components/Toast';
 import { VoiceHub } from './components/VoiceHub';
 import { inspectWorkbook } from './agent';
 import { useShikshaStore } from './store/useShikshaStore';
-import { REPORTS_TAB, SMS_TAB, type Workbook } from './types';
+import { REPORTS_TAB, SMS_TAB } from './types';
+
+// Screens opened from the menu load on first use, so the first screen appears sooner on a slow
+// phone (SF-33). The service worker keeps them for offline use.
+const ImportDialog = lazy(() => import('./components/ImportDialog').then((m) => ({ default: m.ImportDialog })));
+const ActivityLog = lazy(() => import('./components/ActivityLog').then((m) => ({ default: m.ActivityLog })));
+const HeadteacherView = lazy(() => import('./components/HeadteacherView').then((m) => ({ default: m.HeadteacherView })));
+const StaffModal = lazy(() => import('./components/StaffModal').then((m) => ({ default: m.StaffModal })));
+const ManageModal = lazy(() => import('./components/ManageModal').then((m) => ({ default: m.ManageModal })));
+const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
+const StudentsModal = lazy(() => import('./components/StudentProfile').then((m) => ({ default: m.StudentsModal })));
 
 const PANEL_TITLE: Record<Panel, string> = { sheet: 'Live register', sms: 'Parent messages', reports: 'Reports' };
 
@@ -36,7 +42,7 @@ export default function App() {
   const [panel, setPanel] = useState<Panel | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [manageTab, setManageTab] = useState<'students' | 'classes' | null>(null);
-  const [pendingUpload, setPendingUpload] = useState<Workbook | null>(null);
+  const [pendingUpload, setPendingUpload] = useState<ParsedUpload | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [headteacherOpen, setHeadteacherOpen] = useState(false);
   /** Students modal: undefined = closed, null = the list, a name = that student's profile. */
@@ -85,17 +91,23 @@ export default function App() {
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const cancelUpload = useCallback(() => setPendingUpload(null), []);
   const cancelReset = useCallback(() => setConfirmReset(false), []);
-  const requestReset = useCallback(() => setConfirmReset(true), []);
+  // Clearing the register is a headteacher action: teachers get no button and no dialog.
+  const requestReset = useCallback(() => {
+    if (user?.role === 'headteacher') setConfirmReset(true);
+  }, [user?.role]);
 
   // Role-based access: scope the store to this user's classes and stamp their name on commits.
-  const { setClassScope, setActor, switchClass, activeClassLabel, classList } = store;
+  // The store checks every change against this session itself; the UI only hides what it refuses.
+  const { startSession, endSession, switchClass, activeClassLabel, classList } = store;
   const allowed = user ? classesFor(user, classList.map((c) => c.label)) : [];
   const allowedKey = allowed.join('|');
-  useEffect(() => {
-    if (!user) return;
-    setClassScope(user.role === 'teacher' ? user.classes : null);
-    setActor(user.name);
-  }, [user, setClassScope, setActor]);
+  const userClassesKey = user?.classes.join('|') ?? '';
+  // Layout effect: the session is in place before the browser paints or any tap can reach an action.
+  useLayoutEffect(() => {
+    if (user) startSession({ name: user.name, role: user.role, classes: user.classes });
+    else endSession();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, user?.name, user?.role, userClassesKey, startSession, endSession]);
   useEffect(() => {
     if (user?.role === 'teacher' && allowed.length > 0 && !allowed.includes(activeClassLabel)) switchClass(allowed[0]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -108,6 +120,7 @@ export default function App() {
   const logout = useCallback(() => {
     // Shared phone: the next person must not see this person's draft, transcript or review.
     store.clearSession();
+    store.endSession();
     setMenuOpen(false);
     setPanel(null);
     setHeadteacherOpen(false);
@@ -132,6 +145,15 @@ export default function App() {
     );
   }
 
+  // A teacher must never see another class's register, not even for the moment it takes to switch.
+  if (!isHead && !allowed.includes(store.workbook.classLabel)) {
+    return (
+      <div className="flex h-full items-center justify-center bg-canvas p-6 text-center">
+        <p className="text-base font-semibold text-slate-600">Opening your class…</p>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-full flex-col bg-canvas">
       <Header
@@ -144,6 +166,8 @@ export default function App() {
       />
 
       {/* Phone: one column. Laptop/projector: the live register sits beside it so cells visibly update. */}
+      <StorageWarning problem={store.storageProblem} onBackup={store.exportXlsx} />
+
       <main className="min-h-0 flex-1 lg:grid lg:grid-cols-[minmax(420px,520px)_1fr]">
         <section aria-label="Voice" className="scrollbar-thin h-full overflow-y-auto lg:border-r lg:border-slate-200">
           <VoiceHub
@@ -157,7 +181,7 @@ export default function App() {
           />
         </section>
         <section aria-label="Live register" className="hidden h-full min-h-0 lg:block">
-          <SheetViewer store={store} onRequestReset={requestReset} />
+          <SheetViewer store={store} onRequestReset={isHead ? requestReset : null} />
         </section>
       </main>
 
@@ -171,7 +195,7 @@ export default function App() {
             <span className="text-base font-bold">{PANEL_TITLE[panel]}</span>
           </div>
           <div className="min-h-0 flex-1">
-            <SheetViewer store={store} onRequestReset={requestReset} />
+            <SheetViewer store={store} onRequestReset={isHead ? requestReset : null} />
           </div>
         </div>
       )}
@@ -193,36 +217,37 @@ export default function App() {
         onClear={requestReset}
       />
 
-      <HeadteacherView store={store} open={headteacherOpen && isHead} onClose={() => setHeadteacherOpen(false)} />
+      <Suspense fallback={null}>
+      {headteacherOpen && isHead && <HeadteacherView store={store} open onClose={() => setHeadteacherOpen(false)} />}
 
-      <StudentsModal
+      {profile !== undefined && <StudentsModal
         store={store}
-        open={profile !== undefined}
+        open
         name={profile ?? null}
         onClose={() => setProfile(undefined)}
         onReadingCheck={(student) => setReadingRequest({ student, level: 2, nonce: Date.now() })}
-      />
+      />}
 
-      <SettingsModal open={settingsOpen} settings={store.settings} onSave={store.updateSettings} onClose={closeSettings} canEditKeys={isHead} />
+      {settingsOpen && <SettingsModal open settings={store.settings} onSave={store.updateSettings} onClose={closeSettings} canEditKeys={isHead} />}
 
-      <ActivityLog
-        open={activityOpen}
+      {activityOpen && <ActivityLog
+        open
         onClose={() => setActivityOpen(false)}
         visibleClasses={store.visibleClasses.map((c) => c.label)}
         me={user.name}
         isHeadteacher={isHead}
-      />
+      />}
 
-      <StaffModal
+      {staffOpen && isHead && <StaffModal
         auth={auth}
-        open={staffOpen && isHead}
+        open
         classLabels={store.classList.map((c) => c.label)}
         onClose={() => setStaffOpen(false)}
         onSaved={(msg) => store.showToast(msg, 'ok')}
-      />
+      />}
 
-      <ManageModal
-        open={manageTab !== null}
+      {manageTab !== null && <ManageModal
+        open
         initialTab={manageTab ?? 'students'}
         store={store}
         classList={store.classList}
@@ -231,20 +256,18 @@ export default function App() {
         canManageClasses={isHead}
         onClassRenamed={(oldLabel, newLabel) => auth.renameClassForStaff(oldLabel, newLabel)}
         onClassDeleted={(label) => auth.renameClassForStaff(label, null)}
-      />
+      />}
 
-      <ConfirmDialog
-        open={pendingUpload !== null}
-        title={`Open ${pendingUpload?.fileName ?? 'workbook'}?`}
-        body={`This replaces the workbook on screen with ${pendingUpload?.sheets.length ?? 0} tab(s) from your file and clears the undo stack. Export the current workbook first if you still need it. Your file stays on this device.`}
-        confirmLabel="Open workbook"
-        tone="primary"
+      {pendingUpload && <ImportDialog
+        upload={pendingUpload}
+        classLabels={store.classList.map((c) => c.label)}
+        studentCount={store.classStudentCount}
         onCancel={cancelUpload}
-        onConfirm={() => {
-          if (pendingUpload) store.loadUploadedWorkbook(pendingUpload);
-          setPendingUpload(null);
+        onConfirm={(label) => {
+          if (pendingUpload && store.importWorkbook(pendingUpload, label)) setPendingUpload(null);
         }}
-      />
+      />}
+      </Suspense>
       <ConfirmDialog
         open={confirmReset}
         title="Clear register?"
@@ -253,7 +276,7 @@ export default function App() {
         tone="danger"
         onCancel={cancelReset}
         onConfirm={() => {
-          store.resetDemo();
+          if (isHead) store.resetDemo();
           setConfirmReset(false);
         }}
       />

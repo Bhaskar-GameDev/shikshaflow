@@ -6,10 +6,18 @@
     <meta name="theme-color" content="#1E3A8A" />
     <meta name="description" content="ShikshaFlow - Voice-first school paperwork agent for Indian government school teachers." />
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231E3A8A'/%3E%3Crect x='13' y='6' width='6' height='12' rx='3' fill='%23fff'/%3E%3Cpath d='M9 15a7 7 0 0 0 14 0M16 22v4' stroke='%23fff' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title>ShikshaFlow - Voice-First School Paperwork Agent</title>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Shown until the app has loaded (it used to be a blank page for seconds on slow 3G). -->
+    <div id="root">
+      <div style="display:flex;height:100vh;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#1E3A8A;color:#fff;font-family:system-ui,sans-serif;text-align:center;padding:16px">
+        <div style="font-size:26px;font-weight:800">ShikshaFlow</div>
+        <div style="font-size:15px;opacity:.85">Loading… · लोड हो रहा है…</div>
+      </div>
+    </div>
+    <noscript>ShikshaFlow needs JavaScript to run. Please turn it on in your browser settings.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

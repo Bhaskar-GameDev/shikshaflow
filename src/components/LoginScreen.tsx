@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Delete, KeyRound, LoaderCircle, Mic, School, UserRound } from 'lucide-react';
+import { ArrowLeft, Cloud, Delete, KeyRound, LoaderCircle, Mic, School, Smartphone, UserRound } from 'lucide-react';
+import { serverInfo } from '../lib/schoolServer';
 import type { Auth } from '../auth/useAuth';
 import { DEMO_STAFF, ROLE_LABEL, type StaffUser } from '../auth/users';
 
@@ -39,7 +40,9 @@ export function LoginScreen({ auth }: { auth: Auth }) {
     if (res.reason === 'locked') {
       setLockedUntil(Date.now() + res.lockedForMs);
       setNow(Date.now());
-      setError('Too many wrong PINs. Wait 30 seconds.');
+      setError(res.lockedForMs > 60_000 ? `Too many wrong PINs. Locked for ${Math.ceil(res.lockedForMs / 60_000)} minutes.` : 'Too many wrong PINs. Wait 30 seconds.');
+    } else if (res.reason === 'offline') {
+      setError(`${res.message} Check the internet and try again.`);
     } else {
       setError(`Wrong PIN. ${res.attemptsLeft} ${res.attemptsLeft === 1 ? 'try' : 'tries'} left.`);
     }
@@ -64,7 +67,9 @@ export function LoginScreen({ auth }: { auth: Auth }) {
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const demoPin = picked ? DEMO_STAFF.find((d) => d.id === picked.id)?.pin : undefined;
+  const showDemo = auth.mode === 'local' || !!serverInfo()?.demo;
+  const demoPin = picked && showDemo ? DEMO_STAFF.find((d) => d.id === picked.id)?.pin : undefined;
+  const left = lockedUntil - now;
 
   return (
     <div className="flex h-full flex-col items-center overflow-y-auto bg-gradient-to-b from-ink to-[#1e40af] px-4 py-8 text-white">
@@ -77,9 +82,20 @@ export function LoginScreen({ auth }: { auth: Auth }) {
           <p className="text-sm text-white/80">Speak it. Check it. Done.</p>
         </div>
       </div>
+      <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-white/90">
+        {auth.mode === 'server' ? <Cloud size={13} aria-hidden /> : <Smartphone size={13} aria-hidden />}
+        {auth.mode === 'server' ? 'School server: accounts and registers are shared' : 'This phone only: no school server'}
+      </p>
+      {auth.expired && (
+        <p className="mt-3 max-w-sm rounded-lg bg-amber-100 px-3 py-2 text-center text-sm font-semibold text-amber-900" role="status">
+          Your session ended (time limit, PIN change or account change). Please log in again. Unsaved changes stay on this phone.
+        </p>
+      )}
 
       {!auth.ready ? (
         <LoaderCircle size={32} className="mt-16 animate-spin" aria-label="Loading" />
+      ) : auth.needsSetup ? (
+        <SetupSchool auth={auth} />
       ) : !picked ? (
         <section className="mt-8 w-full max-w-sm" aria-label="Choose your profile">
           <p className="text-center text-base font-semibold">Who is using the phone?</p>
@@ -116,9 +132,14 @@ export function LoginScreen({ auth }: { auth: Auth }) {
               </li>
             ))}
           </ul>
-          <p className="mt-6 text-center text-xs text-white/70">
-            Demo PINs: Lakshmi Ma'am 1111 · Ramesh Sir 2222 · Rao Sir 9999 (unless changed)
-          </p>
+          {auth.users.length === 0 && (
+            <p className="rounded-xl bg-white/10 p-3 text-center text-sm">Cannot reach the school server to list staff. Check the internet and reload.</p>
+          )}
+          {showDemo && (
+            <p className="mt-6 text-center text-xs text-white/70">
+              Demo PINs: Lakshmi Ma'am 1111 · Ramesh Sir 2222 · Rao Sir 9999 (unless changed)
+            </p>
+          )}
         </section>
       ) : (
         <section className="mt-8 flex w-full max-w-xs flex-col items-center" aria-label={`Enter PIN for ${picked.name}`}>
@@ -137,7 +158,7 @@ export function LoginScreen({ auth }: { auth: Auth }) {
             ))}
           </div>
           <p className="mb-3 h-5 text-sm font-semibold text-amber-200" role="alert">
-            {locked ? `Locked · ${Math.ceil((lockedUntil - now) / 1000)}s` : error}
+            {locked ? (left > 60_000 ? `Locked · ${Math.ceil(left / 60_000)} min` : `Locked · ${Math.ceil(left / 1000)}s`) : error}
           </p>
           <div className="grid w-full grid-cols-3 gap-3">
             {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
@@ -158,5 +179,53 @@ export function LoginScreen({ auth }: { auth: Auth }) {
         </section>
       )}
     </div>
+  );
+}
+
+/** First run against a new school server: create the headteacher account with the setup code. */
+function SetupSchool({ auth }: { auth: Auth }) {
+  const [code, setCode] = useState('');
+  const [name, setName] = useState('');
+  const [pin, setPin] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const allowed = !!serverInfo()?.setupAllowed;
+  return (
+    <form
+      className="mt-8 w-full max-w-sm space-y-3 rounded-2xl bg-white p-5 text-slate-800 shadow-lg"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!/^\d{4}$/.test(pin)) return setError('Choose a 4-digit PIN.');
+        setBusy(true);
+        const err = await auth.setupSchool(code.trim(), name.trim(), pin);
+        setBusy(false);
+        setError(err);
+      }}
+    >
+      <h2 className="text-lg font-bold">Set up this school</h2>
+      {allowed ? (
+        <>
+          <p className="text-sm text-slate-600">The school server has no accounts yet. Create the headteacher account; the headteacher then adds teachers in Staff &amp; PINs.</p>
+          <label className="block text-sm font-semibold">
+            Setup code (SETUP_TOKEN from the server settings)
+            <input value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" className="mt-1 h-11 w-full rounded-lg border-2 border-slate-300 px-3" />
+          </label>
+          <label className="block text-sm font-semibold">
+            Headteacher&rsquo;s name
+            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} className="mt-1 h-11 w-full rounded-lg border-2 border-slate-300 px-3" />
+          </label>
+          <label className="block text-sm font-semibold">
+            4-digit PIN
+            <input value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} inputMode="numeric" type="password" autoComplete="new-password" className="mt-1 h-11 w-full rounded-lg border-2 border-slate-300 px-3" />
+          </label>
+          {error && <p className="text-sm font-semibold text-red-800" role="alert">{error}</p>}
+          <button type="submit" disabled={busy} className="btn-primary min-h-11 w-full disabled:opacity-50">
+            {busy ? 'Setting up…' : 'Create headteacher account'}
+          </button>
+        </>
+      ) : (
+        <p className="text-sm text-slate-600">The school server has no accounts yet, and no SETUP_TOKEN is set. Add SETUP_TOKEN to the server&rsquo;s environment variables (see docs/DEPLOYMENT.md), then reload.</p>
+      )}
+    </form>
   );
 }
