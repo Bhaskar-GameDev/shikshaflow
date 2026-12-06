@@ -10,6 +10,8 @@ export function RiskCard({ store, onOpenProfile }: { store: ShikshaStore; onOpen
   const [expanded, setExpanded] = useState(false);
   if (risks.length === 0) return null;
   const shown = expanded ? risks : risks.slice(0, 3);
+  // Follows "Parent message language" in Settings. "Same as I speak" has no spoken command to follow here, so it is English.
+  const msgLang = store.settings.smsLang === 'hi' || store.settings.smsLang === 'te' ? store.settings.smsLang : 'en';
 
   return (
     <section className="card overflow-hidden border-2 border-warn" aria-label="Students who need attention">
@@ -22,7 +24,7 @@ export function RiskCard({ store, onOpenProfile }: { store: ShikshaStore; onOpen
           const s = students.find((x) => x.name === r.name);
           const first = r.name.split(' ')[0];
           const links = s
-            ? contactLinks(s.phone, parentMessage(r.name, store.workbook.classLabel, r.reasons))
+            ? contactLinks(s.phone, parentMessage(r.name, store.workbook.classLabel, r.reasons, msgLang))
             : null;
           return (
             <li key={r.name} className="flex items-center gap-2 px-3 py-2.5">
