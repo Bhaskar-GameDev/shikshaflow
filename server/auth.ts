@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
-import type { StaffPublic, StaffRow } from './types';
+import type { StaffPublic, StaffRow } from './types.js';
 
 /**
  * Accounts on the school server.

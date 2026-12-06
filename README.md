@@ -28,7 +28,7 @@ npm install
 npm run dev            # http://localhost:5173
 npm run build          # strict type-check + production build in dist/
 npm run build:single   # one self-contained dist-single/index.html (works from a pen drive, no server)
-npm test               # 381 tests (395 with TEST_DATABASE_URL): parser, guardrails, attendance, storage, server API, two-phone sync
+npm test               # 394 tests (408 with TEST_DATABASE_URL): parser, guardrails, attendance, storage, server API, two-phone sync
 ```
 
 No API key is needed. The on-device parser is deterministic TypeScript and needs no connection: typed commands,
@@ -69,7 +69,7 @@ The Excel library loads on demand, so the first screen is about half the size it
 ## Try it in 60 seconds
 
 Phone-only mode starts with two demo classes: **6A** (40 students) and **3B** (32), with two weeks of history
-(menu -> *Load demo classes* restores them). Log in as Lakshmi Ma'am (1111), open Class 6A, tap
+(menu -> *Load demo classes* restores them and leaves your other classes alone). Log in as Lakshmi Ma'am (1111), open Class 6A, tap
 **Speak an update** and open **Demo and troubleshooting**. The scripted demos play the whole voice flow with no
 mic and no key:
 

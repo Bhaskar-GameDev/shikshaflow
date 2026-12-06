@@ -1,7 +1,7 @@
-import { createApp, type Handler, type ServerEnv } from './app';
-import { createMemoryStore } from './store/memory';
-import { createPostgresStore } from './store/postgres';
-import type { Store } from './types';
+import { createApp, type Handler, type ServerEnv } from './app.js';
+import { createMemoryStore } from './store/memory.js';
+import { createPostgresStore } from './store/postgres.js';
+import type { Store } from './types.js';
 
 /**
  * Builds the server from environment variables. One instance per process: a warm serverless

@@ -88,7 +88,7 @@ No server. No database. No CI.
 
 | Feature | Status | Notes / finding |
 |---|---|---|
-| Build, type-check, 156 unit tests | ✅ | Clean. 211 after Phase 1, 233 after Phase 2, 274 after Phase 3, 395 after Phase 4 |
+| Build, type-check, 156 unit tests | ✅ | Clean. 211 after Phase 1, 233 after Phase 2, 274 after Phase 3, 408 after Phase 4 |
 | Login screen, 3 demo users, logout | ✅ | Bypassable on the device (SF-15) |
 | 5-wrong-PIN lockout | ✅ P4 | Was 🟡 (reset on reload). Phone-only: kept on the phone, doubles from 30 s to 15 min. Server mode: 15 min on every phone (P3). Devtools can still clear the phone-only count (SF-15) |
 | Teacher sees only own classes (normal path) | ✅ P1 | Was 🟡: stale scope (SF-04), ungated clear (SF-03). Now enforced in the store (Phase 1) |
@@ -466,7 +466,7 @@ The rule behind all four items: **a command may be saved with one tap, or one sp
   - **Rename:** "Sana Qureshi" (4 absences) → "Sana Qureshi Rao" keeps all 4 absences, the same ID and the marks row. Removing roll 01 leaves 02, 03, 04… unchanged.
   - The Phase 1 access checks still pass.
 
-**Not done at the end of Phase 2** (column mapping and the dev advisories were closed in Phase 4):
+**Not done at the end of Phase 2** (column mapping, the dev advisories and the English-only parent message were closed in Phase 4):
 - **IndexedDB was not adopted.** The revision checks fix the lost-update bug on localStorage, and a full phone is now reported, but capacity is still about 5 MB per site. Moving storage now would be done twice, because Phase 3 makes the server the source of truth. It is a candidate for the offline cache then.
 - **No column-mapping step in the import (rest of SF-18).** A register with unusual headers imports, but the manage screen still assumes English column names.
 - **Dev tooling advisories.** `npm audit` still reports 6 dev-only advisories (vite 5, vitest 2, esbuild); upgrading to vite 6/vitest 3 is a separate change (rest of SF-34).
@@ -542,8 +542,13 @@ Everything that was still open after Phase 3 and could be fixed in code. Each it
 - **Dev advisories (SF-34).** vite 5 → 7.3, vitest 2 → 4.1, plugin-react 4 → 5. `npm audit` reports 0 vulnerabilities (it was 6, two critical, all dev-only). An `overrides` entry pins every package to the project's own vite; without it npm 10 crashes while resolving vitest's optional peers. Node 20.19 or newer is enough, so CI and the Dockerfile are unchanged.
 - **README and deployment guide (SF-45).** Rewritten where they no longer matched: demo buttons, Undo, voice engine order, what works offline, what is sent to AI services, native-script input, reading-check sync, Docker.
 
+**21. Found on the live site after Phase 4 was deployed.** The sandbox could reach `shikshaflow-three.vercel.app` for the first time, so the deployed site was checked directly.
+- **The school server never started on Vercel (new, Critical for server mode).** Every `/api/*` request answered `500 FUNCTION_INVOCATION_FAILED`, so the site silently ran in phone-only mode: no accounts, no sync, no server-held AI keys. Cause: `package.json` has `"type": "module"`, so the function runs as native ES modules, and Node does not guess file extensions; `api/router.ts` and `server/*.ts` imported each other without one. Vite and the tests resolve that, which is why Phase 3 passed everywhere except the one place it could not be run. Fix: relative imports in `api/` and `server/` name the compiled file (`./config.js`); `server/esmImports.test.ts` compiles each deployed file and fails on any import without an extension. Reproduced and verified by compiling the files per file to ES modules and loading `api/router.js` in Node: `ERR_MODULE_NOT_FOUND` before, `/api/health` 200 after.
+- **Checked on the live site (deployed Phase 4 build):** the page, the service worker and the security headers are served; no API key is in the published JavaScript; `/sarvam-api/speech-to-text` reaches Sarvam (it answers "invalid API key" itself, so the SF-14 proxy works); a demo teacher can log in and a typed Hinglish command gives the right review, handled by the on-device parser. With the server down and no key typed into Settings, **no command reached Gemini or Groq**.
+- **Two leftovers closed:** "Load demo classes" now keeps the school's other classes and asks only when a class with a demo class's name would be overwritten; the needs-attention parent message follows the parent-message language in Settings (Hindi and Telugu texts added, written without gendered verb forms; they should be read once by a native speaker).
+
 **Verified.**
-- `tsc -b`; 395 tests in 35 files (381 without a database), including the server suite against Postgres 16 in a container; `npm run build` and `npm run build:single`.
+- `tsc -b`; 408 tests in 36 files (394 without a database), including the server suite against Postgres 16 in a container; `npm run build` and `npm run build:single`.
 - Playwright on the production build (`vite preview`): five wrong PINs then a reload is still locked; a typed Devanagari command produces the right review; "Sita nahi, Pooja" swaps the absentee; a dictated "confirm" saves; the offline switch is back online after a reload; a register with the columns "Sr / Pupil / Guardian Mobile" imports as Class 7C with standard columns; focus stays inside the import dialog over 25 Tab presses.
 - Playwright on the dev server, desktop and an iPhone profile: confirmations, SMS states, focus traps on six dialogs, touch-target sizes. Scripts: `docs/assessment/evidence/phase4/`.
 - The school server still mounts under `vite` and `vite preview` on vite 7 (health, login, security headers).
@@ -552,7 +557,8 @@ Everything that was still open after Phase 3 and could be fixed in code. Each it
 - **Owner actions (cannot be done from the code):** set the Vercel variables in docs/DEPLOYMENT.md; delete the old `VITE_*` keys and rotate them at each provider (SF-13); make "CI / check" a required status check on `main` (SF-36).
 - **Wispr protocol (SF-25):** still unverified. The docs hosts could not be reached again. Treat the integration as not working until someone with a developer account checks the `WISPR` block in `src/voice/wisprFlow.ts`.
 - **Not tested on real services or devices:** the Docker proxy against the live Sarvam service (the sandbox has no outbound DNS from containers, so only the configuration was checked); the iOS `sms:` link forms; screen readers, Firefox and Safari; real microphones.
-- **Design limits that remain:** phone-only mode is not a security boundary (SF-15) and its activity log is editable (SF-29); offline-login checks can be brute-forced for a 4-digit PIN by someone holding the phone; attendance history is keyed by student name; "Load demo classes" still replaces rather than merges (it now warns first); the parent message text is English only.
+- **Design limits that remain:** phone-only mode is not a security boundary (SF-15) and its activity log is editable (SF-29); offline-login checks can be brute-forced for a 4-digit PIN by someone holding the phone; attendance history is keyed by student name.
+- **AI on the live site:** whether a command reaches Gemini or Groq there depends on the Vercel variables (`DATABASE_URL`, `SESSION_SECRET`, `GEMINI_API_KEY` …). After the server fix is deployed, `/api/health` reports which are set (`configured`, `ai.gemini`, `ai.groq`, `ai.sarvam`).
 - **Romanisation is rule-based.** It covers register vocabulary and names; free Hindi or Telugu prose outside that vocabulary still needs an AI key.
 
 ---
@@ -574,7 +580,7 @@ Everything that was still open after Phase 3 and could be fixed in code. Each it
 
 | Gap | Why | How to close |
 |---|---|---|
-| Live vercel.app behaviour, its env vars and response headers | Sandbox network blocks vercel.app | Open DevTools on the live site: Network tab during a Sarvam mic tap (CORS error?), Sources → search the JS for `AIza`/`gsk_`; check Vercel → Settings → Environment Variables |
+| Live vercel.app env vars; a real Gemini/Groq/Sarvam answer on the live site | The page, headers, bundle and Sarvam proxy were checked in Phase 4 (item 21); the server function was down and no keys were available | After the server fix is deployed, open `/api/health`; then log in and say a command with *Details for troubleshooting* open to see which parser answered |
 | Whether Sarvam and Groq allow browser CORS | Hosts blocked | Same DevTools check, or `curl -X OPTIONS` from an unrestricted machine |
 | Real Gemini/Groq model behaviour on negation/dates | No keys or network | Run the evidence battery with a real key |
 | Real Wispr protocol | Invite-only API, docs unreachable (tried again in Phase 4) | Test with an approved key |
