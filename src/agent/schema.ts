@@ -103,6 +103,17 @@ export function inspectWorkbook(workbook: Workbook): WorkbookSchema {
   };
 }
 
+/**
+ * Columns the agent and the reports depend on (student name, status, date, meal count, ...).
+ * Deleting or renaming one silently breaks the tab ("No attendance tab"), so the store refuses.
+ */
+export function coreColumns(sheet: SheetData): string[] {
+  const s = inspectSheet(sheet);
+  if (s.role === 'unknown') return [];
+  const c = s.cols;
+  return [c.roll, c.name, c.status, c.date, c.mdm, c.present, c.max, c.period, c.topic].filter((x): x is string => !!x);
+}
+
 export const ROLE_LABEL: Record<SheetRole, string> = {
   attendance: 'Attendance register',
   mdm: 'Mid-Day Meal log',

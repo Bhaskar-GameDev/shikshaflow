@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { ArrowLeft, LogOut } from 'lucide-react';
 import { useAuth } from './auth/useAuth';
 import { ROLE_LABEL, classesFor } from './auth/users';
@@ -91,14 +91,17 @@ export default function App() {
   }, [user?.role]);
 
   // Role-based access: scope the store to this user's classes and stamp their name on commits.
-  const { setClassScope, setActor, switchClass, activeClassLabel, classList } = store;
+  // The store checks every change against this session itself; the UI only hides what it refuses.
+  const { startSession, endSession, switchClass, activeClassLabel, classList } = store;
   const allowed = user ? classesFor(user, classList.map((c) => c.label)) : [];
   const allowedKey = allowed.join('|');
-  useEffect(() => {
-    if (!user) return;
-    setClassScope(user.role === 'teacher' ? user.classes : null);
-    setActor(user.name);
-  }, [user, setClassScope, setActor]);
+  const userClassesKey = user?.classes.join('|') ?? '';
+  // Layout effect: the session is in place before the browser paints or any tap can reach an action.
+  useLayoutEffect(() => {
+    if (user) startSession({ name: user.name, role: user.role, classes: user.classes });
+    else endSession();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, user?.name, user?.role, userClassesKey, startSession, endSession]);
   useEffect(() => {
     if (user?.role === 'teacher' && allowed.length > 0 && !allowed.includes(activeClassLabel)) switchClass(allowed[0]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -111,6 +114,7 @@ export default function App() {
   const logout = useCallback(() => {
     // Shared phone: the next person must not see this person's draft, transcript or review.
     store.clearSession();
+    store.endSession();
     setMenuOpen(false);
     setPanel(null);
     setHeadteacherOpen(false);
@@ -131,6 +135,15 @@ export default function App() {
           <LogOut size={18} aria-hidden />
           Switch user
         </button>
+      </div>
+    );
+  }
+
+  // A teacher must never see another class's register, not even for the moment it takes to switch.
+  if (!isHead && !allowed.includes(store.workbook.classLabel)) {
+    return (
+      <div className="flex h-full items-center justify-center bg-canvas p-6 text-center">
+        <p className="text-base font-semibold text-slate-600">Opening your class…</p>
       </div>
     );
   }

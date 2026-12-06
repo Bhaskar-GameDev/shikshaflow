@@ -36,7 +36,8 @@ export type AuditAction =
   | 'login_failed'
   | 'lockout'
   | 'logout'
-  | 'staff_change';
+  | 'staff_change'
+  | 'access_denied';
 
 export const ACTION_LABEL: Record<AuditAction, string> = {
   commit: 'Saved by voice',
@@ -66,6 +67,7 @@ export const ACTION_LABEL: Record<AuditAction, string> = {
   lockout: 'PIN locked',
   logout: 'Logged out',
   staff_change: 'Staff changed',
+  access_denied: 'Access refused',
 };
 
 /** Groups for the filter chips. */
@@ -97,6 +99,7 @@ export const ACTION_GROUP: Record<AuditAction, 'attendance' | 'records' | 'messa
   lockout: 'access',
   logout: 'access',
   staff_change: 'access',
+  access_denied: 'access',
 };
 
 export interface AuditDetail {
