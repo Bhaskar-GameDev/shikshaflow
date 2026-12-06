@@ -2,6 +2,7 @@ import type { Lang } from '../types';
 import { segmentNames } from './fuzzy';
 import {
   canonicalize,
+  detectSpokenDay,
   extractClass,
   extractPeriod,
   extractTest,
@@ -44,6 +45,15 @@ export const EMPTY_CONTEXT: ParserContext = { rosterNames: [], nameTokens: new S
 
 const CONJUNCTIONS = new Set(['aur', 'and', 'mariyu', 'tatha', 'evam', 'plus', 'or', 'ya']);
 
+/**
+ * "All present except Ravi" / "Ravi ko chhod ke sab present" / "Ravi tappa andaru vacharu":
+ * the names next to one of these words are the absentees of an all-present roll call.
+ */
+const EXCEPT_WORDS = new Set([
+  'except', 'excluding', 'besides', 'siwa', 'siwaay', 'siwaye', 'siway', 'sivay', 'sivaay', 'sivaa', 'minus',
+  'chhod', 'chhodke', 'chhodkar', 'chod', 'chodke', 'chodkar', 'chhodkr', 'tappa', 'thappa',
+]);
+
 const ALL_WORDS = new Set([
   'sab', 'sabhi', 'sabke', 'sabko', 'sare', 'saare', 'all', 'andaru', 'andariki', 'everyone', 'everybody',
   'poori', 'poora', 'pura', 'entire', 'full',
@@ -74,6 +84,9 @@ const STOP = new Set([
   'register', 'sheet', 'tab', 'excel', 'boys', 'girls', 'i', 'we', 'my', 'our',
   'give', 'gave', 'gets', 'put', 'make', 'ivala', 'ivvala', 'nedu', 'here', 'came', 'come', 'did', 'not',
   'sorry', 'oops', 'actually', 'correction', 'wait',
+  // "absent nahi hai, aaya hai" / "absent tha lekin ab aa gaya": connective words, never names.
+  'aaya', 'aayi', 'aaye', 'aa', 'ab', 'lekin', 'magar', 'but', 'kani', 'kaani', 'kya', 'yesterday',
+  'tomorrow', 'parso', 'parson', 'monna', 'repu',
 ]);
 
 const MARKS_STOP = new Set([
@@ -193,6 +206,8 @@ function parseAdmin(tokens: Token[], intent: ParsedIntent, ctx: ParserContext): 
   let awaitingNum: 'present' | 'mdm' | null = null;
   let awaitingNames: 'absent' | 'sms' | null = null;
   let allFlag = false;
+  /** "roll (number) 5": the next number is a roll number, not a count. */
+  let rollNext = false;
 
   const assignNames = (role: 'absent' | 'sms', list: string[]): void => {
     pushUnique(role === 'absent' ? intent.absentees : intent.smsTargets, list);
@@ -210,6 +225,14 @@ function parseAdmin(tokens: Token[], intent: ParsedIntent, ctx: ParserContext): 
       return;
     }
     if (token.type === 'num') {
+      if (rollNext) {
+        // A roll number names one student: kept as its own name, resolved by roll in the planner.
+        rollNext = false;
+        names.split();
+        names.push(`roll#${token.value}`);
+        names.split();
+        return;
+      }
       if (awaitingNum === 'present') intent.presentCount = token.value;
       else if (awaitingNum === 'mdm') intent.mdmCount = token.value;
       else {
@@ -220,6 +243,24 @@ function parseAdmin(tokens: Token[], intent: ParsedIntent, ctx: ParserContext): 
       return;
     }
     const word = token.value;
+    if (word === 'roll') {
+      rollNext = true;
+      return;
+    }
+    if (rollNext && (word === 'number' || word === 'no' || word === 'num' || word === 'nambar')) return;
+    rollNext = false;
+    if (EXCEPT_WORDS.has(word)) {
+      // Names already said are the exceptions ("Sita ko chhod ke sab present"); otherwise the
+      // names that follow are ("all present except Ravi Kumar").
+      if (awaitingNames && awaitingNames !== 'absent') closeAwaiting();
+      if (names.hasNames) {
+        assignNames('absent', names.take());
+        awaitingNames = null;
+      } else {
+        awaitingNames = 'absent';
+      }
+      return;
+    }
     if (word === 'absent') {
       if (awaitingNames === 'sms' && !names.hasNames) {
         // "sms bhejo absent walon ko" -> message every absentee.
@@ -310,8 +351,10 @@ function parseMarks(tokens: Token[], intent: ParsedIntent, ctx: ParserContext, s
   /** A mark spoken before its student: "18 Ravi Kumar ko". */
   let leadingValue: MarkValue | null = null;
 
+  let outOf: number | null = null;
   const record = (value: MarkValue): void => {
-    for (const name of names.take()) marks.entries.push({ name, value });
+    for (const name of names.take()) marks.entries.push(outOf !== null ? { name, value, outOf } : { name, value });
+    outOf = null;
   };
   const flushLeading = (): void => {
     if (leadingValue !== null && names.hasNames) {
@@ -331,6 +374,7 @@ function parseMarks(tokens: Token[], intent: ParsedIntent, ctx: ParserContext, s
         flushLeading();
         leadingValue = token.value;
       } else if (names.hasNames) {
+        outOf = token.outOf;
         record(token.value);
       } else {
         leadingValue = token.value;
@@ -597,6 +641,7 @@ export function applySelfCorrection(transcript: string): string {
 export function parseLocal(rawTranscript: string, ctx: ParserContext = EMPTY_CONTEXT): ParsedIntent {
   const transcript = applySelfCorrection(rawTranscript);
   const intent = emptyIntent(detectLanguage(transcript));
+  intent.day = detectSpokenDay(transcript);
   let text = canonicalize(transcript, ctx.nameTokens);
 
   const cls = extractClass(text);
@@ -607,10 +652,16 @@ export function parseLocal(rawTranscript: string, ctx: ParserContext = EMPTY_CON
     (/\b(?:add|insert|naya|kotha)\b/i.test(text) && /\b(?:student|vidyarthi|baccha|bacha|pilladu)\b/i.test(text)) ||
     /\badd\s+student\b/i.test(transcript);
 
-  const isStudentRemove =
-    /\b(?:remove|delete|hatao|nikaalo|nikalo|theeseyyi|tiseyyi|theeyandi)\b/i.test(text) &&
-    (/\b(?:student|vidyarthi|baccha|bacha|pilladu|roll)\b/i.test(text) ||
-      ctx.rosterNames.some((rn) => new RegExp(`\\b${escapeRegExp(rn)}\\b`, 'i').test(text)));
+  // Removing a student needs the student as the object: "remove Ravi Kumar from the class",
+  // "Ravi Kumar ko register se hatao". "Delete Ravi's maths mark" or "remove Ravi's absent" is
+  // about a mark or a status, never about taking the child off the roll.
+  const removeVerb = /\b(?:remove|delete|hatao|nikaalo|nikalo|theeseyyi|tiseyyi|theeyandi)\b/i.test(text);
+  const otherObject = /\b(?:marks?|ank|score|scores|absent|present|attendance|hajri|phone|mobile|number|mdm|diary|sms)\b/i.test(text);
+  const studentObject =
+    /\b(?:student|vidyarthi|baccha|bacha|pilladu|roll)\b/i.test(text) ||
+    /\b(?:register|class|list|roster|kaksha)\s+(?:se|nunchi|nundi|lo\s+nunchi)\b|\bfrom\s+(?:the\s+)?(?:register|class|list|roster)\b/i.test(text);
+  const namesRosterStudent = ctx.rosterNames.some((rn) => new RegExp(`\\b${escapeRegExp(rn)}\\b`, 'i').test(text));
+  const isStudentRemove = removeVerb && !otherObject && (studentObject || namesRosterStudent);
 
   if (isStudentAdd) {
     text = extractClass(canonicalize(transcript, addCommandNameTokens(transcript, ctx.nameTokens))).rest;

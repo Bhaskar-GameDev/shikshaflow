@@ -9,7 +9,12 @@ import type { RegisterQuery } from './types';
 
 const WHO = '(?:who|which (?:students?|children|kids)|kaun|kon|kaun kaun|kis kis|evaru|evarevaru|yevaru)';
 const ABSENT = "(?:absent|not present|missing|didn'?t come|did not come|not come|nahi aaya|nahi aaye|nahi aayi|nahin aaya|nahin aaye|gair ?haazir|raledu|raaledu|ra ledu)";
-const QUESTION_RE = new RegExp(`\\b${WHO}\\b.*\\b${ABSENT}\\b|\\b${ABSENT}\\b.*\\b${WHO}\\b|^\\s*(?:list|show|tell me)\\b.*\\babsent(?:ees)?\\b`, 'i');
+/** "How many…", "Was Ravi…?", "Kya Ravi … tha?": counts and yes/no questions are read-only too. */
+const ASKS = "(?:how many|kitne|kitni|entha mandi|enta mandi|enni|was|were|is|did|kya)";
+const QUESTION_RE = new RegExp(
+  `\\b${WHO}\\b.*\\b${ABSENT}\\b|\\b${ABSENT}\\b.*\\b${WHO}\\b|^\\s*(?:list|show|tell me)\\b.*\\babsent(?:ees)?\\b|^\\s*${ASKS}\\b.*\\b${ABSENT}\\b|\\b${ABSENT}\\b[^.!]*\\?\\s*$`,
+  'i',
+);
 
 const DAY_BEFORE = /\b(?:day before yesterday|parso|parson|monna)\b/i;
 const YESTERDAY = /\b(?:yesterday|kal|ninna)\b/i;
