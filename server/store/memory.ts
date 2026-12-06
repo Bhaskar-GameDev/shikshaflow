@@ -1,5 +1,5 @@
-import { GENESIS, rowHash } from '../chain';
-import type { AttendanceHistory, AuditInput, AuditRow, ClassMetaRow, ClassRecord, PutResult, StaffRow, Store } from '../types';
+import { GENESIS, rowHash } from '../chain.js';
+import type { AttendanceHistory, AuditInput, AuditRow, ClassMetaRow, ClassRecord, PutResult, StaffRow, Store } from '../types.js';
 
 /**
  * In-memory store: used by the tests and by `npm run dev` when no database is configured

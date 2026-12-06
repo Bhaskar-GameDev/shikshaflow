@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { AuditRow } from './types';
+import type { AuditRow } from './types.js';
 
 /**
  * Hash chain for the activity log. Each row's hash covers the previous row's hash and every field

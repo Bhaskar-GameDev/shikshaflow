@@ -1,6 +1,6 @@
 import postgres from 'postgres';
-import { GENESIS, rowHash } from '../chain';
-import type { AuditInput, AuditRow, ClassMetaRow, ClassRecord, PutResult, Role, StaffRow, Store } from '../types';
+import { GENESIS, rowHash } from '../chain.js';
+import type { AuditInput, AuditRow, ClassMetaRow, ClassRecord, PutResult, Role, StaffRow, Store } from '../types.js';
 
 /**
  * Postgres store (any hosted Postgres: Neon, Supabase, Vercel Postgres, RDS...).

@@ -1,4 +1,4 @@
-import { serverFromEnv } from '../server/config';
+import { serverFromEnv } from '../server/config.js';
 
 /**
  * Vercel function: every /api/* request is rewritten here (see vercel.json) and handled by the
