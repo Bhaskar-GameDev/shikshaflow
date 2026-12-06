@@ -187,8 +187,9 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
             </div>
             <p className="mt-1 flex items-start gap-1.5 text-xs text-slate-500">
               <ShieldCheck size={14} className="mt-0.5 shrink-0" aria-hidden />
-              Stored only in this browser's localStorage and sent only to api.groq.com. Only the transcript and the
-              tab/column names are sent - never phone numbers or marks. Leave blank to stay fully offline.
+              Stored only in this browser's localStorage and sent only to api.groq.com. What is sent: the words
+              you spoke or typed (including any names, marks or phone numbers you said), the tab/column names, and,
+              for a follow-up, the change waiting to be confirmed. Leave blank to keep commands on this phone.
             </p>
           </div>
 
