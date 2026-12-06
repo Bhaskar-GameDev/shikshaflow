@@ -1,0 +1,30 @@
+const L = require('./lib');
+const wbc = async (page) => L.lsJ(page,'shikshaflow.workbook.v1');
+(async () => {
+  const { browser, page, logs } = await L.launch();
+  await L.login(page, 'Lakshmi');
+  const dp = page.locator('#day-picker');
+  await dp.fill('2026-11-24'); await page.waitForTimeout(500);
+  await page.locator('textarea').fill('Arjun aur Sita absent, MDM 36'); await page.waitForTimeout(2000);
+  const b = await page.innerText('body'); const i = b.indexOf('Review changes\nNot saved'); console.log('review', b.slice(i, i+400).replace(/\n+/g,' | '));
+  await page.getByRole('button',{name:'Save changes'}).click(); await page.waitForTimeout(700);
+  const h = await L.lsJ(page,'shikshaflow.attHistory.6A.v1');
+  console.log('hist 11-24 absent', Object.entries(h['2026-11-24']||{}).filter(([k,v])=>v==='Absent').map(x=>x[0]), 'n', Object.keys(h['2026-11-24']||{}).length, '| hist has 12-06?', !!h['2026-12-06']);
+  let wb = await wbc(page); console.log('MDM 11-24', JSON.stringify(wb.sheets[1].rows.filter(r=>r.Date==='2026-11-24')), 'MDM order', wb.sheets[1].rows.map(r=>r.Date.slice(5)).join(','));
+  console.log('Arjun Last_Updated', wb.sheets[0].rows[3].Last_Updated);
+  await page.getByRole('button',{name:'Back to today'}).click(); await page.waitForTimeout(500);
+  wb = await wbc(page); console.log('today statuses', wb.sheets[0].rows.slice(2,4).map(r=>r.Status));
+  // draft then change date
+  await page.getByRole('button',{name:'Take attendance'}).click(); await page.waitForTimeout(300);
+  await page.locator('[role=group]').nth(1).getByRole('button',{name:'Mark absent'}).click();
+  console.log('draftChanges shown', await page.getByText(/not saved yet/).allInnerTexts());
+  await page.getByRole('button',{name:'Home'}).click(); await page.waitForTimeout(300);
+  console.log('after Home dialog?', await page.locator('[role=dialog]').count(), 'home text attendance:', (await page.getByRole('region',{name:'Attendance'}).allInnerTexts()).join('|').slice(0,120));
+  await dp.evaluate(e=>e.scrollIntoView()); await dp.fill('2026-12-02'); await page.waitForTimeout(500);
+  console.log('dialog?', (await page.locator('[role=alertdialog],[role=dialog]').allInnerTexts()).join('||').slice(0,200));
+  console.log('heading', (await page.getByRole('region',{name:'Class and date'}).innerText()).replace(/\n/g,' | ').slice(0,80));
+  await page.getByRole('button',{name:/View or change|Take attendance|Continue/}).first().click().catch(()=>{}); await page.waitForTimeout(300);
+  console.log('att screen summary now', (await page.getByRole('region',{name:'Attendance summary'}).innerText().catch(()=>'n/a')).replace(/\n/g,' '));
+  await L.shot(page,'72-after-date-change-draft');
+  console.log(logs); await browser.close();
+})();
