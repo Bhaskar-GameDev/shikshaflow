@@ -44,17 +44,18 @@ export function markAllPresentImpact(rows: Row[], dayText: string): BulkPresentI
 }
 
 /**
- * "Load demo classes" writes sample data over any class with a demo class's name and leaves only the
- * demo classes in the class list. Returns null when there is no class yet.
+ * "Load demo classes" adds the demo classes next to the classes already on the phone. Only a class
+ * that has a demo class's name is overwritten, so only that asks. Returns null when nothing is lost.
  */
 export function demoLoadWarning(existing: string[], demo: string[] = DEMO_CLASSES.map((c) => c.label)): string | null {
-  if (existing.length === 0) return null;
   const replaced = existing.filter((l) => demo.includes(l));
-  const dropped = existing.filter((l) => !demo.includes(l));
-  const parts: string[] = [];
-  if (replaced.length > 0) parts.push(`Class ${listOf(replaced)} will be replaced with made-up sample students: the students, attendance history, marks and reading checks saved there now are overwritten.`);
-  if (dropped.length > 0) parts.push(`Class ${listOf(dropped)} will disappear from the class list.`);
-  parts.push(`After this the phone shows only the demo classes (${demo.join(', ')}). This cannot be undone. If these are real registers, cancel and use "Download as Excel" for each class first.`);
+  if (replaced.length === 0) return null;
+  const kept = existing.filter((l) => !demo.includes(l));
+  const parts = [
+    `Class ${listOf(replaced)} will be replaced with made-up sample students: the students, attendance history, marks and reading checks saved there now are overwritten. This cannot be undone.`,
+  ];
+  if (kept.length > 0) parts.push(`Class ${listOf(kept)} ${kept.length === 1 ? 'stays as it is' : 'stay as they are'}.`);
+  parts.push(`If ${replaced.length === 1 ? 'this is a real register' : 'these are real registers'}, cancel and use "Download as Excel" first.`);
   return parts.join(' ');
 }
 

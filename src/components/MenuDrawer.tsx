@@ -32,7 +32,7 @@ export function MenuDrawer(props: MenuDrawerProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [demoWarning, setDemoWarning] = useState<string | null>(null);
   const navRef = useModalFocus<HTMLElement>(props.open, props.onClose);
-  /** One tap used to wipe real 6A / 3B and hide every other class (SF-28): ask first whenever a class exists. */
+  /** One tap used to wipe real 6A / 3B (SF-28): ask first when a class with a demo class's name would be overwritten. Other classes are kept. */
   const requestDemo = (): void => {
     // On a real school server the store refuses the demo and says why; asking "replace?" first would be a false alarm.
     const refused = serverMode() && !serverInfo()?.demo;

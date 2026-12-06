@@ -135,18 +135,49 @@ export function computeRisks(
 /**
  * The WhatsApp / SMS text for a "needs attention" student, built from the actual reasons. It used to
  * say "has been absent" for every student, including ones flagged only for reading or marks (SF-30).
+ *
+ * `lang` follows the parent-message language in Settings. The Hindi and Telugu texts are written
+ * without gendered verb forms, because the register does not record whether a child is a boy or a
+ * girl. The name stays in the Latin script exactly as in the register.
  */
-export function parentMessage(name: string, classLabel: string, reasons: string[]): string {
+export function parentMessage(name: string, classLabel: string, reasons: string[], lang: 'en' | 'hi' | 'te' = 'en'): string {
   const first = name.split(' ')[0];
-  const parts: string[] = [];
+  const found: { kind: 'streak' | 'attendance' | 'reading' | 'marks'; n: string }[] = [];
   for (const r of reasons) {
     let m: RegExpExecArray | null;
-    if ((m = /^Absent (\d+) days in a row/.exec(r))) parts.push(`has been absent for ${m[1]} days in a row`);
-    else if ((m = /^Attendance ([\d.]+)%/.exec(r))) parts.push(`has come to school on only ${m[1]}% of days`);
+    if ((m = /^Absent (\d+) days in a row/.exec(r))) found.push({ kind: 'streak', n: m[1] });
+    else if ((m = /^Attendance ([\d.]+)%/.exec(r))) found.push({ kind: 'attendance', n: m[1] });
     else if (/^Reading/.test(r)) {
-      if (!parts.includes('needs some extra help with reading')) parts.push('needs some extra help with reading');
-    } else if ((m = /^Below pass in (\d+) subjects/.exec(r))) parts.push(`is finding ${m[1]} subjects difficult`);
+      if (!found.some((f) => f.kind === 'reading')) found.push({ kind: 'reading', n: '' });
+    } else if ((m = /^Below pass in (\d+) subjects/.exec(r))) found.push({ kind: 'marks', n: m[1] });
   }
+  if (lang === 'hi') {
+    const line = {
+      streak: (n: string) => `${first} लगातार ${n} दिनों से स्कूल से अनुपस्थित है।`,
+      attendance: (n: string) => `${first} की उपस्थिति केवल ${n}% है।`,
+      reading: () => `${first} को पढ़ने में थोड़ी अतिरिक्त मदद की ज़रूरत है।`,
+      marks: (n: string) => `${first} को ${n} विषयों में कठिनाई हो रही है।`,
+    };
+    const what = found.length === 0 ? `${first} के बारे में आपसे बात करनी है।` : found.map((f) => line[f.kind](f.n)).join(' ');
+    return `नमस्ते। यह संदेश ${first} (कक्षा ${classLabel}) के कक्षा अध्यापक की ओर से है। ${what} कृपया मुझे फ़ोन करें ताकि हम बात कर सकें।`;
+  }
+  if (lang === 'te') {
+    const line = {
+      streak: (n: string) => `${first} వరుసగా ${n} రోజులుగా పాఠశాలకు రావడం లేదు.`,
+      attendance: (n: string) => `${first} హాజరు ${n}% మాత్రమే ఉంది.`,
+      reading: () => `${first} కు చదవడంలో కొంత అదనపు సహాయం అవసరం.`,
+      marks: (n: string) => `${first} కు ${n} సబ్జెక్టులలో ఇబ్బందిగా ఉంది.`,
+    };
+    const what = found.length === 0 ? `${first} గురించి మీతో మాట్లాడాలి.` : found.map((f) => line[f.kind](f.n)).join(' ');
+    return `నమస్కారం. ఇది ${first} (${classLabel} తరగతి) క్లాస్ టీచర్ నుండి సందేశం. ${what} దయచేసి నాకు ఫోన్ చేయండి, మనం మాట్లాడుకుందాం.`;
+  }
+  const phrase = {
+    streak: (n: string) => `has been absent for ${n} days in a row`,
+    attendance: (n: string) => `has come to school on only ${n}% of days`,
+    reading: () => 'needs some extra help with reading',
+    marks: (n: string) => `is finding ${n} subjects difficult`,
+  };
+  const parts = found.map((f) => phrase[f.kind](f.n));
   const what = parts.length === 0 ? 'is on my list to talk to you about' : parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
   return `Namaste, this is ${first}'s class teacher (Class ${classLabel}). ${first} ${what}. Could you please call me so we can talk?`;
 }
