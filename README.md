@@ -16,9 +16,10 @@ Demo logins: Lakshmi Ma'am (teacher) PIN `1111` · Ramesh Sir (teacher) PIN `222
 
 - **No secret keys and no `.env` file are required.** Attendance, meals, typed commands, review / save / undo and
   Excel import / export all work without any key. Typed commands are understood on the device.
-- **Optional keys** (voice transcription and the AI brain): copy `.env.example` to `.env`, fill in what you have, and
-  run the command again. Without a key the app says so ("No AI key is set…") and keeps working.
-- Placeholder values left in `.env` are ignored, so an unedited copy of `.env.example` is safe.
+- **Optional keys** (voice transcription and the AI brain): headteacher login → Settings. They stay on that phone.
+  Without a key the app says so ("No AI key is set…") and keeps working.
+- The Docker image is a static build, so it runs in **phone-only mode**. For a school server with real accounts,
+  one shared copy of every register and sync between phones, see [School server](#school-server-accounts-and-sync).
 
 ## Run it without Docker
 
@@ -27,10 +28,41 @@ npm install
 npm run dev            # http://localhost:5173
 npm run build          # strict type-check + production build in dist/
 npm run build:single   # one self-contained dist-single/index.html (works from a pen drive, no server)
-npm test               # 156 unit tests: demo flows, guardrails, day-wise attendance, follow-ups, attendance drafts
+npm test               # 274 tests: parser, guardrails, day-wise attendance, storage, server API, two-phone sync
 ```
 
 No API key is needed. The default parser is deterministic TypeScript and works fully offline.
+
+## School server: accounts and sync
+
+Deployed on Vercel with a Postgres database, the same site becomes a school server (full guide:
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). The app detects it at start-up (`/api/health`) and the login screen says
+which mode it is in.
+
+- **Real accounts.** The headteacher creates the first account with a one-time `SETUP_TOKEN`, then adds teachers.
+  PINs are checked on the server (5 wrong PINs lock the account for 15 minutes on every phone). Roles and class
+  access are enforced by the server, not just by hiding buttons.
+- **One copy of every register.** Each phone keeps a working copy and keeps working offline; saves upload when online
+  and other phones pick them up within two minutes or when the app is reopened. The header badge says honestly what
+  has and has not reached the server. If two phones edit the same class, the server keeps the first save, the second
+  phone gets the school copy plus its own attendance entries, and its version is kept as a backup.
+- **Server activity log.** Every event is stamped with the logged-in person and hash-chained on the server; the
+  headteacher can check the chain is unbroken.
+- **No keys in the browser.** Gemini, Sarvam and Groq keys are server environment variables; phones call them through
+  `/api/proxy`, with per-person limits. `VITE_*` keys are no longer read: they were visible to anyone in the
+  published JavaScript.
+
+Local development with the server:
+
+```bash
+SHIKSHAFLOW_DEV_MEMORY=1 SESSION_SECRET=dev-secret-dev-secret-dev-secret-00 SHIKSHAFLOW_DEMO_SEED=1 npm run dev
+```
+
+## Works offline
+
+After one visit the site opens with no signal (service worker, `/sw.js`). In server mode a teacher who has logged
+in online on that phone in the last 14 days can log in offline; their saves upload at the next online login.
+The Excel library loads on demand, so the first screen is about half the size it was.
 
 ## Try it in 60 seconds
 
@@ -50,11 +82,11 @@ The big mic records the teacher, converts the audio to base64 16 kHz 16-bit mono
 (`src/voice/wav.ts`) and sends it to the **Wispr Flow API**: WebSocket first, REST if the socket
 fails (`src/voice/wisprFlow.ts`). The card shows "Transcribed by Wispr Flow · 0.42s".
 
-- **Key:** Settings -> Wispr Flow API key, or at build time `VITE_WISPR_API_KEY`
-  (`.env`, or `VITE_WISPR_API_KEY=... docker compose up -d --build`).
-- **No key = mock mode:** the mic falls back to the browser's speech recognition and the badge says so.
-- **Verify the protocol** once the developer account is approved: every endpoint and message field
-  is in the `WISPR` block at the top of `src/voice/wisprFlow.ts`.
+- **Key:** Settings -> Wispr Flow API key (marked *experimental*). There is no build-time key any more.
+- **No key = the next engine:** Sarvam, then Groq, then the browser's speech recognition; the badge says which.
+- **The protocol is still unverified.** Wispr's API is invite-only and its docs could not be reached when this was
+  built. Every endpoint and message field is in the `WISPR` block at the top of `src/voice/wisprFlow.ts`; check them
+  against the docs once a developer account is approved. Offline, Wispr is never called.
 
 ## Demo
 
@@ -79,7 +111,7 @@ Attendance is kept per day. The register's single `Status` column shows the sele
 ## Roles: teacher and headteacher
 
 The app opens on a **"Who is using the phone?"** screen: pick your profile, enter a 4-digit PIN
-(5 wrong tries = 30 s lockout). Demo staff: **Lakshmi Ma'am** 1111 (teacher, 6A + 3B, multi-grade),
+(phone-only: 5 wrong tries = 30 s lockout; school server: 15 minutes, on every phone). Demo staff: **Lakshmi Ma'am** 1111 (teacher, 6A + 3B, multi-grade),
 **Ramesh Sir** 2222 (teacher, 3B), **Rao Sir** 9999 (headteacher).
 
 | | Teacher | Headteacher |
@@ -95,8 +127,9 @@ and is written to the activity log as "Access refused". Logging in switches the 
 before anything can be saved, and logging out clears the previous person's undo history.
 
 Every commit is stamped with who confirmed it ("Updated by Lakshmi Ma'am · 09:12" in the headteacher view).
-Profiles and salted-hash PINs live only on the device (`src/auth/`): they keep colleagues out of each
-other's registers on a shared phone, but they are not online accounts - that needs a server.
+In phone-only mode, profiles and salted-hash PINs live only on the device (`src/auth/`): they keep colleagues out
+of each other's registers on a shared phone, but they are not online accounts. With a school server they are real
+accounts checked by the server (see [School server](#school-server-accounts-and-sync)).
 
 ## Activity log: who did what
 
@@ -149,7 +182,7 @@ The last auto-run phrase is shown under the box with an **Edit** link. Answers a
 
 | Step | Module | What it does |
 | --- | --- | --- |
-| 1. Noise gate | `src/agent/noise.ts` | Rejects input above 70 dB, garbled transcripts, and low-confidence speech |
+| 1. Noise gate | `src/agent/noise.ts` | Rejects recordings where the voice is under 10 dB above the background, garbled transcripts, and low-confidence speech. Typed text is never rejected for noise |
 | 2. Inspect workbook | `src/agent/schema.ts` | Works out which tab is attendance / MDM / marks / diary from its columns - no hard-coded names |
 | 3. Parse | `src/agent/localParser.ts` or `groqParser.ts` | Turns speech into a structured intent |
 | 4. Route + validate | `src/agent/planner.ts`, `fuzzy.ts` | Levenshtein + phonetic name matching, ambiguity detection, range and head-count checks |
@@ -167,7 +200,11 @@ src/
   components/   Header, VoiceHub, DiffCard, SheetViewer, SmsExportsPanel, SettingsModal, ...
   data/         default Class 6A workbook, demo chips
   store/        application state, localStorage persistence, undo stack, SMS queue, offline sync queue
-  hooks/        Web Speech recognition, simulated noise meter
+  hooks/        Web Speech recognition
+  voice/        recorder, WAV encoding, speech engines, noise measurement (signal.ts)
+  lib/schoolServer.ts, lib/serverSync.ts   server detection, login, sync queue
+server/         the school server: routes, auth, Postgres and in-memory stores, tests
+api/router.ts   Vercel function entry point
   lib/          xlsx import/export (SheetJS), dates, speech synthesis
 ```
 
@@ -186,11 +223,12 @@ the phone numbers and marks already saved in the register are not sent. The key 
 ## Recommended keys: Sarvam for voice, Gemini for the brain
 
 ```
-VITE_SARVAM_API_KEY=...   # speech to text (Hindi / Telugu / Hinglish in Roman script)
-VITE_GEMINI_API_KEY=...   # understands the command (src/agent/geminiParser.ts)
+SARVAM_API_KEY=...   # speech to text (Hindi / Telugu / Hinglish in Roman script)
+GEMINI_API_KEY=...   # understands the command (src/agent/geminiParser.ts)
 ```
 
-Put them in `.env.local` (or Settings, headteacher login). Command parsing order: Gemini -> Groq -> on-device
+On a school server these are server environment variables (never sent to phones). In phone-only mode, type them
+into Settings (headteacher login). Command parsing order: Gemini -> Groq -> on-device
 parser. Gemini only extracts meaning into a strict JSON shape that is re-validated; name matching, guardrails and
 the diff stay deterministic, and phone numbers and marks are never sent. If a voice key is rejected or unreachable,
 the mic switches to the next engine (in the end the phone's own speech) and says so.
@@ -209,8 +247,8 @@ date; leaving with unsaved taps asks first, and logging out clears the draft, th
 Headteachers land on **School overview**, which leads with "Needs action today" (attendance not taken, meals not
 entered) and opens the class in one tap, with a "School overview" button to come back.
 
-Wording is deliberately literal: a save is "Saved on this phone" (there is no school server; the sync mark is a
-simulation), a parent message is a draft until the teacher sends it from their own SMS app, and with an online
+Wording is deliberately literal: a save is "Saved on this phone" until the server has it (the header badge shows
+what is still waiting to upload), a parent message is a draft until the teacher sends it from their own SMS app, and with an online
 speech or AI key the audio or words spoken are sent to that service.
 
 The spreadsheet view ("Full register (Excel view)") still edits cells directly, like a spreadsheet.
@@ -229,7 +267,7 @@ class, the register date, a short summary of the pending preview and any open qu
 
 ## Sarvam AI voice (recommended)
 
-With `VITE_SARVAM_API_KEY` in `.env.local` (or Settings -> Sarvam AI speech key), the mic sends audio to Sarvam AI
+With `SARVAM_API_KEY` on the school server (or Settings -> Sarvam AI speech key), the mic sends audio to Sarvam AI
 (`saaras:v3`, `mode: translit`, `src/lib/sarvamTranscribe.ts`). Sarvam writes Hindi, Telugu and Hinglish in Roman
 script, which the on-device parser reads. If a Sarvam call fails, the same recording is retried on Groq Whisper.
 Engine order: Wispr Flow -> Sarvam AI -> Groq Whisper -> browser speech (cloud engines only when online).
@@ -241,15 +279,8 @@ When there is no Wispr Flow key but there is a Groq key, the mic records with th
 `src/lib/groqTranscribe.ts`). Engine order: Wispr Flow -> Groq Whisper (online only) -> browser speech.
 The badge shows "Groq Whisper" and the card shows "Transcribed by Groq Whisper · 0.6s".
 
-Put the key in a local, git-ignored `.env.local` (see `.env.example`):
-
-```
-VITE_GROQ_API_KEY=gsk_...
-```
-
-A key saved in Settings overrides it. Note: `VITE_` variables are baked into the built JS, so anyone
-who opens a build made with this file can read the key. Do not deploy such a build publicly; use a small
-server-side proxy for production.
+The key is `GROQ_API_KEY` on the school server, or Settings in phone-only mode. A key saved in Settings
+overrides the server's.
 
 ## Data on this phone: backup, import and two tabs
 
@@ -272,17 +303,24 @@ server-side proxy for production.
 - Stored data carries a format version (`shikshaflow.schemaVersion`); each format change is a numbered
   migration in `src/store/migrations.ts` that runs once per device.
 
-## What is simulated
+## What is real and what is not
 
-- **Ambient noise meter** - a simulation with a toggle, as specified; it does not read the real microphone level.
-- **Sync** - offline commits are genuinely persisted and queued in `localStorage`; "syncing" marks them as
-  sent after a short delay because there is no school server yet. Flush the queue to your endpoint in
-  `useShikshaStore.ts` (search for `offlineBacklog`).
+- **Noise meter** - real. It shows the live mic level while recording and, after, how far the voice rose above the
+  background in that recording (`src/voice/signal.ts`). A phone mic cannot give calibrated decibels, so this is a
+  signal-to-noise ratio, not a sound level. The *Noisy class* demo uses a simulated recording and says so.
+- **Sync** - real when a school server is configured (see above). In phone-only mode nothing is uploaded and the
+  badge says "This phone only".
+- **Reading check** - uses every voice engine (Sarvam, Groq, browser) in long-form mode: pauses up to 5 s and
+  readings up to 2.5 minutes. The demo reading is shown but never saved. Results are not synced to the server yet.
+- **Wispr Flow** - protocol unverified (see above).
+- **"Simulate offline"** in Settings is a developer toggle for testing the offline path.
 - **SMS** - messages are drafted and queued; "Open in SMS app" hands the text to the phone's own
   messaging app. Nothing is sent automatically.
 
 ## Notes for production
 
+- Security headers (CSP, frame blocking, HSTS, no-sniff, permissions policy) are set in `vercel.json` and
+  `nginx.conf`; `vite preview` serves the same ones.
 - `xlsx` comes from SheetJS's own CDN (0.20.3, `https://cdn.sheetjs.com`): the npm package stopped at
   0.18.5, which has known advisories for parsing untrusted files. `npm install` needs that host.
 - Browser speech recognition (Chrome/Edge) needs internet. Offline, dictate into the transcript box with
