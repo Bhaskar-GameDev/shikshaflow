@@ -8,17 +8,10 @@ COPY package.json package-lock.json ./
 RUN npm ci && test -x node_modules/.bin/tsc && test -x node_modules/.bin/vite
 
 # Copy source and build the production bundle into /app/dist.
-# All keys are optional and default to empty: the app builds and starts without any.
-# Note: a key baked in at build time is visible to anyone who loads the page.
+# No API keys are built in: a key in the JavaScript bundle is readable by anyone who opens the page
+# (SF-13). This image serves the phone-only app; for shared accounts, sync and server-held AI keys,
+# deploy the school server (docs/DEPLOYMENT.md).
 COPY . .
-ARG VITE_SARVAM_API_KEY=""
-ARG VITE_GEMINI_API_KEY=""
-ARG VITE_GROQ_API_KEY=""
-ARG VITE_WISPR_API_KEY=""
-ENV VITE_SARVAM_API_KEY=$VITE_SARVAM_API_KEY \
-    VITE_GEMINI_API_KEY=$VITE_GEMINI_API_KEY \
-    VITE_GROQ_API_KEY=$VITE_GROQ_API_KEY \
-    VITE_WISPR_API_KEY=$VITE_WISPR_API_KEY
 RUN npm run build
 
 # ---- Serve stage ----

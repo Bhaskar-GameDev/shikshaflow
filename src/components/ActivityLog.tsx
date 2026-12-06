@@ -1,4 +1,4 @@
-import { csvSafe } from '../lib/xlsxIO';
+import { csvSafe } from '../lib/csv';
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, Download, History, Search, ShieldCheck, X } from 'lucide-react';
 import { api, serverMode } from '../lib/schoolServer';

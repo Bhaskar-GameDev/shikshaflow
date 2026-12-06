@@ -1,6 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
 import { logEvent } from '../lib/audit';
-import { ApiError, api, loadServerSession, onSessionExpired, saveServerSession, serverInfo, type ServerUser } from '../lib/schoolServer';
+import {
+  ApiError,
+  api,
+  cacheStaffList,
+  cachedStaffList,
+  checkOfflineLogin,
+  forgetOfflineLogin,
+  loadServerSession,
+  onSessionExpired,
+  rememberOfflineLogin,
+  saveServerSession,
+  serverInfo,
+  sessionToken,
+  type ServerUser,
+} from '../lib/schoolServer';
 import { startSync, stopSync } from '../lib/serverSync';
 import { ROLE_LABEL, type StaffUser } from './users';
 import type { LoginResult, StaffDraft } from './useAuth';
@@ -32,9 +46,11 @@ export function useServerAuth() {
         const { staff } = await api<{ staff: ServerUser[] }>('auth/staff', { auth: false });
         setUsers(staff.map((s) => asStaff({ ...s, classes: s.classes ?? [] })));
         setNeedsSetup(staff.length === 0);
+        cacheStaffList(staff);
       }
     } catch {
-      /* offline: keep what we have */
+      // Offline: the names from the last visit, so someone who logged in here before can log in.
+      if (!asHead) setUsers(cachedStaffList().map((s) => asStaff({ ...s, classes: s.classes ?? [] })));
     } finally {
       setReady(true);
     }
@@ -49,7 +65,7 @@ export function useServerAuth() {
   useEffect(() => {
     if (!user) return undefined;
     let cancelled = false;
-    void api<{ user: ServerUser }>('auth/me')
+    if (sessionToken()) void api<{ user: ServerUser }>('auth/me')
       .then(({ user: fresh }) => {
         if (cancelled) return;
         const s = loadServerSession();
@@ -78,10 +94,30 @@ export function useServerAuth() {
     try {
       const res = await api<{ token: string; expiresAt: number; user: ServerUser }>('auth/login', { method: 'POST', body: { id, pin }, auth: false });
       saveServerSession({ token: res.token, expiresAt: res.expiresAt, user: res.user });
+      void rememberOfflineLogin(res.user, pin);
       setExpired(false);
       setUser(asStaff(res.user));
       return { ok: true };
     } catch (e) {
+      if (e instanceof ApiError && e.status === 0) {
+        // No connection: check the PIN on the phone (only for someone who logged in here online recently).
+        const off = await checkOfflineLogin(id, pin);
+        if (off.ok) {
+          saveServerSession({ token: '', expiresAt: Date.now() + 12 * 60 * 60_000, user: off.user });
+          logEvent('login', `${off.user.name} logged in without a connection (checked on this phone)`, { actor: { name: off.user.name, role: ROLE_LABEL[off.user.role] } });
+          setExpired(false);
+          setUser(asStaff(off.user));
+          return { ok: true };
+        }
+        if (off.reason === 'wrong' || off.reason === 'locked') return { ok: false, reason: off.reason, attemptsLeft: off.attemptsLeft, lockedForMs: off.lockedForMs };
+        return {
+          ok: false,
+          reason: 'offline',
+          message: 'No connection to the school server, and this person has not logged in on this phone in the last 14 days.',
+          attemptsLeft: 0,
+          lockedForMs: 0,
+        };
+      }
       if (e instanceof ApiError && e.status === 423) {
         const until = typeof e.body.lockedUntil === 'number' ? e.body.lockedUntil : Date.now() + 15 * 60_000;
         return { ok: false, reason: 'locked', attemptsLeft: 0, lockedForMs: Math.max(0, until - Date.now()) };
@@ -110,6 +146,7 @@ export function useServerAuth() {
           method: 'PUT',
           body: { name: draft.name.trim(), role: draft.role, classes: draft.classes, ...(draft.pin ? { pin: draft.pin } : {}) },
         });
+        if (draft.id && draft.pin) forgetOfflineLogin(draft.id);
         await refreshUsers(true);
         return null;
       } catch (e) {
@@ -123,6 +160,7 @@ export function useServerAuth() {
     async (id: string): Promise<string | null> => {
       try {
         await api(`staff/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        forgetOfflineLogin(id);
         await refreshUsers(true);
         return null;
       } catch (e) {
