@@ -1,6 +1,18 @@
 import { readJson, writeJson } from '../lib/persist';
 import { ensureStudentIds } from '../lib/students';
-import { KEYS, SCHEMA_VERSION_KEY, loadClassList, loadClassWorkbook, saveActiveClassLabel, saveClassList, saveClassWorkbook, loadWorkbook } from './storage';
+import { historyToIds } from '../lib/studentHistory';
+import {
+  KEYS,
+  SCHEMA_VERSION_KEY,
+  loadAttendanceHistory,
+  loadClassList,
+  loadClassWorkbook,
+  loadWorkbook,
+  saveActiveClassLabel,
+  saveAttendanceHistory,
+  saveClassList,
+  saveClassWorkbook,
+} from './storage';
 
 /**
  * Versioned storage migrations.
@@ -117,6 +129,28 @@ registerMigration({
       if (!wb) continue;
       const withIds = ensureStudentIds(wb);
       if (withIds !== wb) saveClassWorkbook(label, withIds, { force: true });
+    }
+  },
+});
+
+// ── Step 3: dated attendance stored by Student_ID ──
+// The history was keyed by student name: a rename had to rewrite every day, a second phone that had
+// not seen the rename saved its day under the old name, and a new student with a former student's
+// name inherited that student's days. Names of students who are no longer in the register move to
+// `workbook.left`, so their days are kept and still named in the Excel backup.
+registerMigration({
+  to: 3,
+  name: 'Store dated attendance by Student_ID',
+  run: () => {
+    for (const { label } of loadClassList()) {
+      const stored = loadClassWorkbook(label);
+      if (!stored) continue;
+      const wb = ensureStudentIds(stored);
+      const before = loadAttendanceHistory(label);
+      const out = historyToIds(before, wb);
+      // The register first: a history on IDs beside a register without them would show no attendance.
+      if (out.workbook !== stored && saveClassWorkbook(label, out.workbook, { force: true }) === 'failed') continue;
+      if (out.history !== before) saveAttendanceHistory(label, out.history);
     }
   },
 });

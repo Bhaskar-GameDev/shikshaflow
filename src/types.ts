@@ -21,6 +21,16 @@ export interface Workbook {
    * so two open tabs can no longer silently undo each other's saves (SF-09).
    */
   rev?: number;
+  /**
+   * Students who are no longer in the register, by Student_ID. Their dated attendance stays in the
+   * history under that ID; this keeps the name it belongs to (for the Excel backup).
+   */
+  left?: Record<string, FormerStudent>;
+}
+
+export interface FormerStudent {
+  name: string;
+  roll?: CellValue;
 }
 
 export type Lang = 'hi' | 'te' | 'en';
@@ -150,8 +160,19 @@ export const DEFAULT_SETTINGS: Settings = {
 export const SMS_TAB = 'SMS Queue';
 export const REPORTS_TAB = 'Reports';
 
-/** Map of ISO date (YYYY-MM-DD) -> student name -> status. */
+/**
+ * Map of ISO date (YYYY-MM-DD) -> student NAME -> status. This is the view that reports, the
+ * needs-attention list and the agent read; it is built from StoredHistory for the current roster.
+ */
 export type AttendanceHistory = Record<string, Record<string, 'Present' | 'Absent' | ''>>;
+
+declare const keyedByStudentId: unique symbol;
+/**
+ * Map of ISO date -> student KEY -> status, as saved on the phone and on the school server. The key
+ * is the student's permanent Student_ID, so a rename changes nothing here and a new student who
+ * takes a former student's name starts with no history. See lib/studentHistory.ts.
+ */
+export type StoredHistory = Record<string, Record<string, 'Present' | 'Absent' | ''>> & { readonly [keyedByStudentId]: true };
 
 export function cellKey(sheet: string, rowIndex: number, column: string): string {
   return `${sheet}|${rowIndex}|${column}`;

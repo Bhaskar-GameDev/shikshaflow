@@ -57,7 +57,7 @@ Check it: `https://<your-site>/api/health` should return `"configured":true,"rea
   run the setup step again with a `SETUP_TOKEN`.
 - **Offline login:** a phone that has logged in online keeps a slow-hash check of that PIN for 14 days, so a teacher can open
   the app and take attendance without signal. That check gives no access to the server; changes upload at the next online
-  login. Someone with the phone and devtools could brute-force a 4-digit PIN from it, so prefer 6-digit PINs on shared phones.
+  login. Someone with the phone and devtools could brute-force a 4-digit PIN from it, so give staff 6-digit PINs on shared phones (the app accepts 4 or 6 digits).
 - **Reading checks** are stored with the class register on the server. Each phone uploads its own and merges the
   others' by check, so two phones never overwrite each other. The merge only ever adds: checks dropped on one phone
   (for example with a removed student) can come back from another phone that still holds them.
