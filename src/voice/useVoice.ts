@@ -40,6 +40,8 @@ export interface VoiceState {
   level: number;
   interim: string;
   error: string | null;
+  /** Which part failed: the phone's microphone, or the step that turns the recording into text. */
+  errorSource: 'mic' | 'speech' | null;
   lastMeta: HeardMeta | null;
   toggle: () => void;
 }
@@ -229,6 +231,9 @@ export function useVoice(opts: {
     interim: engine === 'browser' ? browser.interim : '',
     // After a fallback to the phone's speech, keep showing why (until the next tap clears it).
     error: recorded ? (recorder.error ?? wisprError) : (browser.error ?? wisprError),
+    // A recording that was made but came back with no text (key refused, service down, nothing heard)
+    // is not a microphone problem, and the teacher should not be told it is.
+    errorSource: (recorded ? recorder.error : browser.error) ? 'mic' : wisprError ? 'speech' : null,
     lastMeta,
     toggle,
   };

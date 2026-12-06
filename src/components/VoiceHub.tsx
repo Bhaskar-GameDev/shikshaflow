@@ -451,8 +451,11 @@ export function VoiceHub({
           <div className="mt-2 rounded-lg border-2 border-danger/40 bg-danger-soft p-3" role="alert">
             <p className="flex items-start gap-2 text-sm font-semibold text-red-900">
               <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
-              The microphone didn’t work. You can still do it another way.
+              {voice.errorSource === 'speech'
+                ? 'Your words could not be turned into text. You can still do it another way.'
+                : 'The microphone didn’t work. You can still do it another way.'}
             </p>
+            {voice.errorSource === 'speech' && <p className="mt-1 text-xs text-red-900">{voice.error}</p>}
             <div className="mt-2 flex flex-wrap gap-2">
               <button type="button" onClick={openTyping} className="btn-ghost min-h-11">
                 <Keyboard size={16} aria-hidden />
@@ -463,10 +466,12 @@ export function VoiceHub({
                 Take attendance
               </button>
             </div>
-            <details className="mt-2 text-xs text-red-900">
-              <summary className="cursor-pointer font-semibold">Details</summary>
-              <p className="mt-1">{voice.error}</p>
-            </details>
+            {voice.errorSource !== 'speech' && (
+              <details className="mt-2 text-xs text-red-900">
+                <summary className="cursor-pointer font-semibold">Details</summary>
+                <p className="mt-1">{voice.error}</p>
+              </details>
+            )}
           </div>
         )}
         {typing && (
