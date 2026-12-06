@@ -1,9 +1,15 @@
 import * as XLSX from 'xlsx';
-import { detectClassLabel } from '../agent/schema';
-import { toISODate } from './dates';
-import { SMS_TAB, type CellValue, type Row, type SheetData, type SmsItem, type Workbook } from '../types';
+import { detectClassLabel, normHeader } from '../agent/schema';
+import { normalizeDateCell, toISODate } from './dates';
+import { SMS_TAB, type AttendanceHistory, type CellValue, type Row, type SheetData, type SmsItem, type Workbook } from '../types';
 
 /** Real .xlsx in, real .xlsx / .csv out (SheetJS). Everything stays in the browser. */
+
+/** Tabs ShikshaFlow adds to its own export; on import they are read back, not shown as register tabs. */
+export const HISTORY_TAB = 'Attendance_History';
+export const INFO_TAB = 'ShikshaFlow_Info';
+/** Version of the exported file layout (history + info tabs). */
+export const FILE_FORMAT = 1;
 
 function toCell(v: unknown): CellValue {
   if (v === null || v === undefined) return null;
@@ -11,7 +17,68 @@ function toCell(v: unknown): CellValue {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
   const s = String(v).trim();
-  return s === '' ? null : s;
+  if (s === '') return null;
+  // Plain numbers become numbers (marks, counts) - but not codes: a leading zero ("01", "098...")
+  // or a 10+ digit run (phone numbers) stays text, exactly as typed (SF-18).
+  if (/^-?\d+(\.\d+)?$/.test(s) && !/^-?0\d/.test(s) && s.replace(/\D/g, '').length < 10) return Number(s);
+  return s;
+}
+
+/** Excel date serial -> YYYY-MM-DD, in UTC so the phone's time zone can never shift the day (SF-35). */
+function serialToISO(serial: number): string | null {
+  return normalizeDateCell(Math.floor(serial + 1e-6));
+}
+
+/**
+ * Fixes cell types before reading: date-formatted numbers become ISO dates (no local-time
+ * conversion), and numbers shown with leading zeros ("01" roll numbers) keep their shown text.
+ */
+function normaliseCells(ws: XLSX.WorkSheet): void {
+  for (const addr of Object.keys(ws)) {
+    if (addr.startsWith('!')) continue;
+    const c = ws[addr] as XLSX.CellObject;
+    if (c.t !== 'n' || typeof c.v !== 'number') continue;
+    if (c.z && XLSX.SSF.is_date(String(c.z))) {
+      const iso = serialToISO(c.v);
+      if (iso) {
+        Object.assign(c, { t: 's', v: iso, w: iso });
+        delete c.z; // otherwise SheetJS still treats the (now text) cell as a date
+      }
+    } else if (typeof c.w === 'string' && /^0\d+$/.test(c.w.trim())) {
+      Object.assign(c, { t: 's', v: c.w.trim() });
+    }
+  }
+}
+
+/** Header words a register's column row is likely to contain (English, Hindi and Telugu via normHeader). */
+const HEADER_HINT =
+  /name|roll|status|attend|date|phone|mobile|contact|mdm|meal|mark|class|section|sr_?no|^s_?no$|serial|admission|total|max|topic|period|present|absent|father|mother|parent|subject|maths|science|english|hindi|telugu|gender|dob/;
+
+/**
+ * The header is the row (among the first ten) that looks most like column titles - not simply the
+ * first non-empty row, which in real registers is often a school name or "Attendance Register
+ * 2026-27" title (SF-18).
+ */
+function pickHeaderRow(grid: unknown[][]): number {
+  let best = -1;
+  let bestScore = 0;
+  let firstNonEmpty = -1;
+  let seen = 0;
+  for (let i = 0; i < grid.length && seen < 10; i++) {
+    const row = grid[i];
+    if (!Array.isArray(row)) continue;
+    const cells = row.filter((c) => c !== null && String(c).trim() !== '');
+    if (cells.length === 0) continue;
+    seen++;
+    if (firstNonEmpty < 0) firstNonEmpty = i;
+    if (cells.length < 2) continue;
+    const score = cells.filter((c) => typeof c === 'string' && HEADER_HINT.test(normHeader(c))).length;
+    if (score > bestScore) {
+      best = i;
+      bestScore = score;
+    }
+  }
+  return best >= 0 ? best : firstNonEmpty;
 }
 
 function uniqueHeaders(raw: unknown[]): string[] {
@@ -25,8 +92,11 @@ function uniqueHeaders(raw: unknown[]): string[] {
 }
 
 function readSheet(name: string, ws: XLSX.WorkSheet): SheetData | null {
+  normaliseCells(ws);
   const grid = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: null, blankrows: false });
-  const headerIndex = grid.findIndex((r) => Array.isArray(r) && r.some((c) => c !== null && String(c).trim() !== ''));
+  // ShikshaFlow's own tabs have a fixed layout: their header is always the first row.
+  const own = name === HISTORY_TAB || name === INFO_TAB;
+  const headerIndex = own ? grid.findIndex((r) => Array.isArray(r) && r.some((c) => c !== null && String(c).trim() !== '')) : pickHeaderRow(grid);
   if (headerIndex < 0) return null;
   const header = grid[headerIndex];
   let width = header.length;
@@ -47,18 +117,69 @@ function readSheet(name: string, ws: XLSX.WorkSheet): SheetData | null {
   return { name, columns, rows };
 }
 
-/** Parses an uploaded workbook. The first non-empty row of each tab is treated as its header. */
-export async function parseWorkbookFile(file: File): Promise<Workbook> {
+export interface ParsedUpload {
+  workbook: Workbook;
+  /** Day-wise attendance from a ShikshaFlow export (null for any other file). */
+  history: AttendanceHistory | null;
+  /** The class the file was exported from, when it says so. */
+  exportedClass: string | null;
+}
+
+function readHistory(sheet: SheetData | null): AttendanceHistory | null {
+  if (!sheet) return null;
+  const col = (re: RegExp) => sheet.columns.find((c) => re.test(normHeader(c)));
+  const dateCol = col(/^date$/);
+  const nameCol = col(/name/);
+  const statusCol = col(/status/);
+  if (!dateCol || !nameCol || !statusCol) return null;
+  const history: AttendanceHistory = {};
+  for (const r of sheet.rows) {
+    const date = normalizeDateCell(r[dateCol] ?? null);
+    const name = String(r[nameCol] ?? '').trim();
+    const st = String(r[statusCol] ?? '').trim();
+    if (!date || !name) continue;
+    const status = st === 'Present' || st === 'Absent' ? st : '';
+    (history[date] ??= {})[name] = status;
+  }
+  return history;
+}
+
+function readInfo(sheet: SheetData | null): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!sheet || sheet.columns.length < 2) return out;
+  const [k, v] = sheet.columns;
+  for (const r of sheet.rows) if (r[k] !== null && r[k] !== undefined) out[String(r[k])] = String(r[v] ?? '');
+  return out;
+}
+
+/** Parses an uploaded workbook (.xlsx, .xls or .csv). Each tab's header row is detected (see pickHeaderRow). */
+export async function parseWorkbookFile(file: File): Promise<ParsedUpload> {
   const buffer = await file.arrayBuffer();
-  const book = XLSX.read(buffer, { type: 'array', cellDates: true });
+  const isText = /\.(csv|txt|tsv)$/i.test(file.name);
+  // CSV is read as text: SheetJS would otherwise read "05/12/2026" US-style (12 May) and turn
+  // roll "01" into 1. toCell turns plain numbers back into numbers.
+  const book = isText
+    ? XLSX.read(new TextDecoder('utf-8').decode(buffer), { type: 'string', raw: true })
+    : XLSX.read(buffer, { type: 'array', cellDates: false, cellNF: true });
   const sheets: SheetData[] = [];
+  let historySheet: SheetData | null = null;
+  let infoSheet: SheetData | null = null;
   for (const name of book.SheetNames) {
     if (name === SMS_TAB.replace(' ', '_')) continue;
     const sheet = readSheet(name, book.Sheets[name]);
-    if (sheet) sheets.push(sheet);
+    if (!sheet) continue;
+    if (name === HISTORY_TAB) historySheet = sheet;
+    else if (name === INFO_TAB) infoSheet = sheet;
+    else sheets.push(sheet);
   }
   if (sheets.length === 0) throw new Error('This file has no tabs with a header row.');
-  return { fileName: file.name, classLabel: detectClassLabel({ sheets }, file.name), isDemo: false, sheets };
+  const info = readInfo(infoSheet);
+  const exportedClass = info.Class?.trim() || null;
+  return {
+    workbook: { fileName: file.name, classLabel: exportedClass ?? detectClassLabel({ sheets }, file.name), isDemo: false, sheets },
+    history: readHistory(historySheet),
+    exportedClass,
+  };
 }
 
 function toWorksheet(sheet: SheetData): XLSX.WorkSheet {
@@ -91,18 +212,54 @@ function stamp(): string {
   return toISODate(new Date());
 }
 
-/** Portal-ready .xlsx: every tab exactly as shown, plus the SMS queue when it has entries. */
-export function exportWorkbookXlsx(workbook: Workbook, smsQueue: SmsItem[]): string {
+/** Every recorded day as one row per student, oldest first: the backup of the dated register (SF-12). */
+export function historySheet(history: AttendanceHistory, rolls: Map<string, CellValue> = new Map()): SheetData {
+  const rows: Row[] = [];
+  for (const date of Object.keys(history).sort()) {
+    for (const [name, status] of Object.entries(history[date])) {
+      rows.push({ Date: date, Roll_No: rolls.get(name) ?? null, Student_Name: name, Status: status || null });
+    }
+  }
+  return { name: HISTORY_TAB, columns: ['Date', 'Roll_No', 'Student_Name', 'Status'], rows };
+}
+
+function infoSheet(workbook: Workbook, history: AttendanceHistory): SheetData {
+  const days = Object.keys(history).sort();
+  const pairs: [string, CellValue][] = [
+    ['App', 'ShikshaFlow'],
+    ['Format', FILE_FORMAT],
+    ['Class', workbook.classLabel],
+    ['Exported', new Date().toISOString()],
+    ['Days of attendance', days.length],
+    ['First day', days[0] ?? null],
+    ['Last day', days[days.length - 1] ?? null],
+    ['Note', `The ${HISTORY_TAB} tab is the day-wise register. Open this file in ShikshaFlow (Open an Excel register) to restore it.`],
+  ];
+  return { name: INFO_TAB, columns: ['Key', 'Value'], rows: pairs.map(([Key, Value]) => ({ Key, Value })) };
+}
+
+/**
+ * Portal-ready .xlsx: every tab exactly as shown, the SMS queue when it has entries and, when the
+ * dated history is given, an Attendance_History tab plus a ShikshaFlow_Info tab - so this file is
+ * also a complete backup that can be opened again to restore the class.
+ */
+export function exportWorkbookXlsx(workbook: Workbook, smsQueue: SmsItem[], opts: { history?: AttendanceHistory; fileName?: string } = {}): string {
   const book = XLSX.utils.book_new();
   const used = new Set<string>();
-  for (const sheet of [...workbook.sheets, ...(smsQueue.length > 0 ? [smsSheet(smsQueue)] : [])]) {
+  const extra: SheetData[] = [];
+  if (opts.history) {
+    const att = workbook.sheets.find((s) => s.columns.includes('Student_Name') && s.columns.includes('Roll_No'));
+    const rolls = new Map<string, CellValue>((att?.rows ?? []).map((r) => [String(r.Student_Name ?? '').trim(), r.Roll_No ?? null]));
+    extra.push(historySheet(opts.history, rolls), infoSheet(workbook, opts.history));
+  }
+  for (const sheet of [...workbook.sheets, ...(smsQueue.length > 0 ? [smsSheet(smsQueue)] : []), ...extra]) {
     let name = sheet.name.replace(/[\\/?*[\]:]/g, '_').slice(0, 31) || 'Sheet';
     while (used.has(name)) name = `${name.slice(0, 28)}_${used.size}`;
     used.add(name);
     XLSX.utils.book_append_sheet(book, toWorksheet(sheet), name);
   }
   const base = workbook.fileName.replace(/\.[^.]+$/, '') || 'ShikshaFlow';
-  const fileName = `${base}_${stamp()}.xlsx`;
+  const fileName = opts.fileName ?? `${base}_${stamp()}.xlsx`;
   XLSX.writeFile(book, fileName, { bookType: 'xlsx', compression: true });
   return fileName;
 }
@@ -118,9 +275,20 @@ function download(fileName: string, mime: string, content: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/**
+ * A CSV cell that starts with = + - @ (or a tab / carriage return) is run as a formula when the
+ * file is opened in Excel or Sheets, so a student "name" like =HYPERLINK(...) becomes a live link
+ * (SF-31). Such text gets a leading apostrophe; real numbers are left alone.
+ */
+export function csvSafe<T>(v: T): T | string {
+  if (typeof v !== 'string') return v;
+  return /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+}
+
 /** Portal-ready .csv for one tab. UTF-8 with BOM so Excel shows Hindi and Telugu correctly. */
 export function exportSheetCsv(sheet: SheetData, workbook: Workbook): string {
-  const csv = XLSX.utils.sheet_to_csv(toWorksheet(sheet));
+  const safe: SheetData = { ...sheet, rows: sheet.rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, csvSafe(v)]))) as Row[] };
+  const csv = XLSX.utils.sheet_to_csv(toWorksheet(safe));
   const base = workbook.fileName.replace(/\.[^.]+$/, '') || 'ShikshaFlow';
   const fileName = `${base}_${sheet.name.replace(/\s+/g, '_')}_${stamp()}.csv`;
   download(fileName, 'text/csv;charset=utf-8', `﻿${csv}`);

@@ -1,3 +1,4 @@
+import { STUDENT_ID_COL } from '../lib/students';
 import { useEffect, useRef, useState } from 'react';
 import {
   BookMarked,
@@ -48,6 +49,10 @@ interface StudentRow {
   name: string;
   phone: string;
   _id: string; // internal key for react
+  /** Permanent Student_ID ('' for a student added in this editor). */
+  sid: string;
+  /** The name this student had when the editor opened ('' when new): a change is a rename. */
+  origName: string;
 }
 
 function studentsFromWorkbook(store: ShikshaStore): StudentRow[] {
@@ -58,6 +63,8 @@ function studentsFromWorkbook(store: ShikshaStore): StudentRow[] {
     name: String(r.Student_Name ?? ''),
     phone: String(r.Parent_Phone ?? ''),
     _id: `${i}-${String(r.Roll_No)}`,
+    sid: String(r[STUDENT_ID_COL] ?? ''),
+    origName: String(r.Student_Name ?? '').trim(),
   }));
 }
 
@@ -80,14 +87,17 @@ function StudentsTab({ store, onClose }: { store: ShikshaStore; onClose: () => v
   };
 
   const addStudent = () => {
-    const nextRoll = String(rows.length + 1).padStart(2, '0');
-    setRows((r) => [...r, { roll: nextRoll, name: '', phone: '', _id: `new-${Date.now()}` }]);
+    // Next number after the highest roll in use: removing a student never renumbers the others.
+    const highest = rows.reduce((n, s) => Math.max(n, parseInt(s.roll, 10) || 0), 0);
+    const nextRoll = String(highest + 1).padStart(2, '0');
+    setRows((r) => [...r, { roll: nextRoll, name: '', phone: '', _id: `new-${Date.now()}`, sid: '', origName: '' }]);
     setDirty(true);
     setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 50);
   };
 
   const removeStudent = (i: number) => {
-    setRows((r) => r.filter((_, idx) => idx !== i).map((s, idx) => ({ ...s, roll: String(idx + 1).padStart(2, '0') })));
+    // Roll numbers are kept as they are (they are on report cards and the school register).
+    setRows((r) => r.filter((_, idx) => idx !== i));
     setErrors({});
     setDirty(true);
     setConfirmDeleteIdx(null);
@@ -117,20 +127,24 @@ function StudentsTab({ store, onClose }: { store: ShikshaStore; onClose: () => v
     }
 
     const validRows = rows.filter((s) => s.name.trim());
-    // Re-sequence roll numbers
-    const resequenced = validRows.map((s, i) => ({ ...s, roll: String(i + 1).padStart(2, '0') }));
+    // Roll numbers stay as entered; only a missing one gets the next free number.
+    let highestRoll = validRows.reduce((n, s) => Math.max(n, parseInt(s.roll, 10) || 0), 0);
+    const resequenced = validRows.map((s) => (s.roll.trim() ? s : { ...s, roll: String(++highestRoll).padStart(2, '0') }));
+    const attSheet = store.workbook.sheets.find((sh) => sh.name === 'Attendance');
+    const byOriginal = (s: StudentRow) =>
+      attSheet?.rows.find((r) => (s.sid && String(r[STUDENT_ID_COL] ?? '') === s.sid) || (s.origName && String(r.Student_Name ?? '').trim() === s.origName));
+    const renames = resequenced.filter((s) => s.origName && s.origName !== s.name.trim()).map((s) => ({ from: s.origName, to: s.name.trim() }));
 
     const attendanceRows: Row[] = resequenced.map((s) => {
-      // Preserve existing Status / Last_Updated for existing students
-      const existing = store.workbook.sheets
-        .find((sh) => sh.name === 'Attendance')
-        ?.rows.find((r) => String(r.Student_Name) === s.name.trim());
+      // Preserve existing Status / Last_Updated / ID, found by ID (or original name), so a rename keeps them.
+      const existing = byOriginal(s);
       return {
         Roll_No: s.roll,
         Student_Name: s.name.trim(),
         Parent_Phone: s.phone.trim(),
         Status: existing?.Status ?? '',
         Last_Updated: existing?.Last_Updated ?? '',
+        [STUDENT_ID_COL]: s.sid || (existing?.[STUDENT_ID_COL] ?? null),
       };
     });
 
@@ -141,7 +155,7 @@ function StudentsTab({ store, onClose }: { store: ShikshaStore; onClose: () => v
     const defaultMax = Number(marksSheet?.rows[0]?.Max_Marks) || 20;
 
     const marksRows: Row[] = resequenced.map((s) => {
-      const existing = marksSheet?.rows.find((r) => String(r.Student_Name) === s.name.trim());
+      const existing = marksSheet?.rows.find((r) => String(r.Student_Name).trim() === (s.origName || s.name.trim()));
       const row: Row = {
         Roll_No: s.roll,
         Student_Name: s.name.trim(),
@@ -165,14 +179,16 @@ function StudentsTab({ store, onClose }: { store: ShikshaStore; onClose: () => v
       );
       const after = new Map(attendanceRows.map((r) => [String(r.Student_Name), String(r.Parent_Phone ?? '')]));
       const details: AuditDetail[] = [
-        ...[...after.keys()].filter((n) => !before.has(n)).map((n) => ({ text: `Added ${n}`, student: n })),
-        ...[...before.keys()].filter((n) => n && !after.has(n)).map((n) => ({ text: `Removed ${n}`, student: n })),
+        ...[...after.keys()].filter((n) => !before.has(n) && !renames.some((r) => r.to === n)).map((n) => ({ text: `Added ${n}`, student: n })),
+        ...[...before.keys()].filter((n) => n && !after.has(n) && !renames.some((r) => r.from === n)).map((n) => ({ text: `Removed ${n}`, student: n })),
         ...[...after.entries()]
           .filter(([n, ph]) => before.has(n) && before.get(n) !== ph)
           .map(([n, ph]) => ({ text: `${n}: phone ${before.get(n) || '(empty)'} → ${ph || '(empty)'}`, student: n })),
       ];
       if (details.length > 0) logEvent('students_saved', `Updated the student list (${details.length} change${details.length === 1 ? '' : 's'})`, { classLabel: store.workbook.classLabel, details });
     }
+    // A rename moves the student's whole history (all days), marks and reading checks to the new name.
+    if (renames.length > 0) store.renameStudents(renames);
     store.loadUploadedWorkbook(updated, { audit: false });
     setDirty(false);
     store.showToast(`${resequenced.length} student${resequenced.length === 1 ? '' : 's'} saved.`, 'ok');

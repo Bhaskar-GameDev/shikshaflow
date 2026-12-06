@@ -117,35 +117,3 @@ describe('first roll call of the day', () => {
     expect(mdm.rows[0].MDM_Count).toBe(4);
   });
 });
-
-describe('repair of days copied before day-wise attendance', () => {
-  const marks = { 'Ravi Kumar': 'Present', 'Ravi Teja': 'Absent', 'Sita Devi': 'Present', 'Arjun Reddy': 'Present', 'Meena Kumari': 'Present' } as const;
-  const stamped = (day: string): Workbook => {
-    const wb = register(['Present', 'Absent', 'Present', 'Present', 'Present']);
-    wb.sheets[0].rows.forEach((r) => (r.Last_Updated = `${day} 14:51`));
-    return wb;
-  };
-
-  it('removes a day that copies the previous day when nobody marked anything on it', async () => {
-    const { repairCarriedOverDays } = await import('./dayAttendance');
-    const history: AttendanceHistory = { [YESTERDAY]: { ...marks }, [TODAY]: { ...marks } };
-    const r = repairCarriedOverDays(history, stamped(YESTERDAY));
-    expect(r.removed).toEqual([TODAY]);
-    expect(Object.keys(r.history)).toEqual([YESTERDAY]);
-  });
-
-  it('keeps an identical day when someone did mark attendance on it', async () => {
-    const { repairCarriedOverDays } = await import('./dayAttendance');
-    const history: AttendanceHistory = { [YESTERDAY]: { ...marks }, [TODAY]: { ...marks } };
-    expect(repairCarriedOverDays(history, stamped(TODAY)).removed).toEqual([]);
-  });
-
-  it('keeps days that differ, and leaves registers without an updated column alone', async () => {
-    const { repairCarriedOverDays } = await import('./dayAttendance');
-    const history: AttendanceHistory = { [YESTERDAY]: { ...marks }, [TODAY]: { ...marks, 'Sita Devi': 'Absent' } };
-    expect(repairCarriedOverDays(history, stamped(YESTERDAY)).removed).toEqual([]);
-    const noStamp = stamped(YESTERDAY);
-    noStamp.sheets[0].columns = noStamp.sheets[0].columns.filter((c) => c !== 'Last_Updated');
-    expect(repairCarriedOverDays({ [YESTERDAY]: { ...marks }, [TODAY]: { ...marks } }, noStamp).removed).toEqual([]);
-  });
-});

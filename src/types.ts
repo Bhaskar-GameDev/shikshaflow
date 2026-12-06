@@ -15,6 +15,11 @@ export interface Workbook {
   classLabel: string;
   isDemo: boolean;
   sheets: SheetData[];
+  /**
+   * Storage revision, bumped on every save. A tab may only overwrite the revision it last read,
+   * so two open tabs can no longer silently undo each other's saves (SF-09).
+   */
+  rev?: number;
 }
 
 export type Lang = 'hi' | 'te' | 'en';

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { ArrowLeft, LogOut } from 'lucide-react';
 import { useAuth } from './auth/useAuth';
+import { StorageWarning } from './components/StorageWarning';
+import { ImportDialog } from './components/ImportDialog';
+import type { ParsedUpload } from './lib/xlsxIO';
 import { ROLE_LABEL, classesFor } from './auth/users';
 import { setAuditActor } from './lib/audit';
 import { ActivityLog } from './components/ActivityLog';
@@ -19,7 +22,7 @@ import { ToastView } from './components/Toast';
 import { VoiceHub } from './components/VoiceHub';
 import { inspectWorkbook } from './agent';
 import { useShikshaStore } from './store/useShikshaStore';
-import { REPORTS_TAB, SMS_TAB, type Workbook } from './types';
+import { REPORTS_TAB, SMS_TAB } from './types';
 
 const PANEL_TITLE: Record<Panel, string> = { sheet: 'Live register', sms: 'Parent messages', reports: 'Reports' };
 
@@ -36,7 +39,7 @@ export default function App() {
   const [panel, setPanel] = useState<Panel | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [manageTab, setManageTab] = useState<'students' | 'classes' | null>(null);
-  const [pendingUpload, setPendingUpload] = useState<Workbook | null>(null);
+  const [pendingUpload, setPendingUpload] = useState<ParsedUpload | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [headteacherOpen, setHeadteacherOpen] = useState(false);
   /** Students modal: undefined = closed, null = the list, a name = that student's profile. */
@@ -160,6 +163,8 @@ export default function App() {
       />
 
       {/* Phone: one column. Laptop/projector: the live register sits beside it so cells visibly update. */}
+      <StorageWarning problem={store.storageProblem} onBackup={store.exportXlsx} />
+
       <main className="min-h-0 flex-1 lg:grid lg:grid-cols-[minmax(420px,520px)_1fr]">
         <section aria-label="Voice" className="scrollbar-thin h-full overflow-y-auto lg:border-r lg:border-slate-200">
           <VoiceHub
@@ -249,16 +254,13 @@ export default function App() {
         onClassDeleted={(label) => auth.renameClassForStaff(label, null)}
       />
 
-      <ConfirmDialog
-        open={pendingUpload !== null}
-        title={`Open ${pendingUpload?.fileName ?? 'workbook'}?`}
-        body={`This replaces the workbook on screen with ${pendingUpload?.sheets.length ?? 0} tab(s) from your file and clears the undo stack. Export the current workbook first if you still need it. Your file stays on this device.`}
-        confirmLabel="Open workbook"
-        tone="primary"
+      <ImportDialog
+        upload={pendingUpload}
+        classLabels={store.classList.map((c) => c.label)}
+        studentCount={store.classStudentCount}
         onCancel={cancelUpload}
-        onConfirm={() => {
-          if (pendingUpload) store.loadUploadedWorkbook(pendingUpload);
-          setPendingUpload(null);
+        onConfirm={(label) => {
+          if (pendingUpload && store.importWorkbook(pendingUpload, label)) setPendingUpload(null);
         }}
       />
       <ConfirmDialog

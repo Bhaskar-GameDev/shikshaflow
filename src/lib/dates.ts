@@ -41,11 +41,21 @@ export function normalizeDateCell(value: CellValue): string | null {
     return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
   }
   const text = value.trim();
+  // Indian registers write day first (05/12/2026 = 5 December). A date that does not exist
+  // ("31-02-2026") is rejected instead of rolling over into March (SF-35).
   const iso = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(text);
-  if (iso) return `${iso[1]}-${pad(Number(iso[2]))}-${pad(Number(iso[3]))}`;
+  if (iso) return validDate(Number(iso[1]), Number(iso[2]), Number(iso[3]));
   const dmy = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/.exec(text);
-  if (dmy) return `${dmy[3]}-${pad(Number(dmy[2]))}-${pad(Number(dmy[1]))}`;
+  if (dmy) return validDate(Number(dmy[3]), Number(dmy[2]), Number(dmy[1]));
   return null;
+}
+
+/** YYYY-MM-DD when the date exists on the calendar, else null. */
+function validDate(y: number, m: number, d: number): string | null {
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const t = new Date(Date.UTC(y, m - 1, d));
+  if (t.getUTCFullYear() !== y || t.getUTCMonth() !== m - 1 || t.getUTCDate() !== d) return null;
+  return `${y}-${pad(m)}-${pad(d)}`;
 }
 
 export function uid(prefix: string): string {

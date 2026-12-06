@@ -1,3 +1,4 @@
+import { csvSafe } from '../lib/xlsxIO';
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, Download, History, Search, X } from 'lucide-react';
 import { ACTION_GROUP, ACTION_LABEL, useAuditLog, type AuditEvent } from '../lib/audit';
@@ -89,7 +90,8 @@ export function ActivityLog({
     e.details.filter((d) => (group === 'absent' ? isAbsentLine(d.text, d.attendance) : true) && (q ? d.text.toLowerCase().includes(q) : group === 'absent'));
 
   const exportCsv = (): void => {
-    const esc = (v: string): string => `"${v.replace(/"/g, '""')}"`;
+    // csvSafe: a summary or name starting with = + - @ must not run as a formula in Excel (SF-31).
+    const esc = (v: string): string => `"${String(csvSafe(v)).replace(/"/g, '""')}"`;
     const rows = [['Date', 'Time', 'Who', 'Role', 'Class', 'Action', 'Summary', 'Detail']];
     for (const e of shown) {
       const lines = e.details.length > 0 ? e.details.map((d) => d.text) : [''];
