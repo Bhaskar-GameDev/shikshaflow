@@ -1,5 +1,4 @@
 import { useCallback, useRef, useState } from 'react';
-import { envKey } from '../types';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 import { useRecorder } from './useRecorder';
 import { transcribeWithGroq } from '../lib/groqTranscribe';
@@ -9,10 +8,10 @@ import { transcribeWithWispr, type WisprPath } from './wisprFlow';
 
 /**
  * One push-to-talk mic for the whole app.
- * - Wispr Flow API when a key is configured (settings or VITE_WISPR_API_KEY).
+ * - Wispr Flow API when a key is configured in Settings.
  * - Else Sarvam AI (Roman-script output for Hindi / Telugu / Hinglish) when a Sarvam key is set and online;
  *   if a Sarvam call fails, the same recording is retried on Groq Whisper when a Groq key is set.
- * - Else Groq Whisper when a Groq key is configured (settings or VITE_GROQ_API_KEY) and the app is online.
+ * - Else Groq Whisper when a Groq key is available (Settings, or the school server's) and the app is online.
  * - Otherwise "mock mode": the browser's built-in speech recognition, clearly labelled,
  *   so the mic still works in a demo before the Wispr key is approved.
  */
@@ -42,22 +41,18 @@ export interface VoiceState {
   toggle: () => void;
 }
 
-export function envWisprKey(): string {
-  return envKey((import.meta.env as Record<string, string | undefined>).VITE_WISPR_API_KEY);
-}
-
 export function useVoice(opts: {
   wisprKey: string;
-  /** Effective Sarvam key (settings or env); empty disables Sarvam transcription. */
+  /** Effective Sarvam key (Settings, or SERVER_KEY for the school server's); empty disables Sarvam. */
   sarvamKey?: string;
-  /** Effective Groq key (settings or env); empty disables Groq transcription. */
+  /** Effective Groq key (Settings, or SERVER_KEY for the school server's); empty disables Groq. */
   groqKey?: string;
   /** Groq needs the network; when offline the browser recognizer is used instead. */
   online?: boolean;
   micLang: string;
   onText: (text: string, meta: HeardMeta) => void;
 }): VoiceState {
-  const key = opts.wisprKey.trim() || envWisprKey();
+  const key = opts.wisprKey.trim();
   const groqKey = (opts.groqKey ?? '').trim();
   const sarvamKey = (opts.sarvamKey ?? '').trim();
   const [transcribing, setTranscribing] = useState(false);

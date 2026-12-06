@@ -84,8 +84,8 @@ export function StaffModal({ auth, open, classLabels, onClose, onSaved }: { auth
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        const err = auth.removeStaff(u.id);
+                      onClick={async () => {
+                        const err = await auth.removeStaff(u.id);
                         if (err) setError(err);
                         else onSaved(`Removed ${u.name}.`);
                       }}

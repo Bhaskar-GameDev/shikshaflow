@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Cpu, Eye, EyeOff, KeyRound, ShieldCheck, Sparkles, X } from 'lucide-react';
-import { envWisprKey } from '../voice/useVoice';
-import { DEFAULT_GROQ_MODEL, ENV_GEMINI_KEY, ENV_GROQ_KEY, ENV_SARVAM_KEY, LANG_LABEL, type Settings, type SmsLangSetting } from '../types';
+import { serverInfo } from '../lib/schoolServer';
+import { DEFAULT_GROQ_MODEL, LANG_LABEL, type Settings, type SmsLangSetting } from '../types';
 
 interface SettingsModalProps {
   open: boolean;
@@ -53,8 +53,9 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
   }, [open, settings, onClose]);
 
   if (!open) return null;
-  const usingGemini = geminiKey.trim() !== '' || ENV_GEMINI_KEY !== '';
-  const usingGroq = !usingGemini && (groqKey.trim() !== '' || ENV_GROQ_KEY !== '');
+  const server = serverInfo();
+  const usingGemini = geminiKey.trim() !== '' || !!server?.ai.gemini;
+  const usingGroq = !usingGemini && (groqKey.trim() !== '' || !!server?.ai.groq);
   const usingAi = usingGemini || usingGroq;
 
   return (
@@ -93,7 +94,7 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
               type={reveal ? 'text' : 'password'}
               value={sarvamKey}
               onChange={(e) => setSarvamKey(e.target.value)}
-              placeholder={ENV_SARVAM_KEY ? 'Using the key from VITE_SARVAM_API_KEY' : 'From dashboard.sarvam.ai → API keys'}
+              placeholder={server?.ai.sarvam ? 'Using the school server’s key' : 'From dashboard.sarvam.ai → API keys'}
               autoComplete="off"
               spellCheck={false}
               className="mt-1 h-12 w-full rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"
@@ -114,7 +115,7 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
               type={reveal ? 'text' : 'password'}
               value={geminiKey}
               onChange={(e) => setGeminiKey(e.target.value)}
-              placeholder={ENV_GEMINI_KEY ? 'Using the key from VITE_GEMINI_API_KEY' : 'From aistudio.google.com → Get API key'}
+              placeholder={server?.ai.gemini ? 'Using the school server’s key' : 'From aistudio.google.com → Get API key'}
               autoComplete="off"
               spellCheck={false}
               className="mt-1 h-12 w-full rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"
@@ -135,13 +136,13 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
               type={reveal ? 'text' : 'password'}
               value={wisprKey}
               onChange={(e) => setWisprKey(e.target.value)}
-              placeholder={envWisprKey() ? 'Using the key from VITE_WISPR_API_KEY' : 'From platform.wisprflow.ai → API Keys'}
+              placeholder="From platform.wisprflow.ai → API Keys"
               autoComplete="off"
               spellCheck={false}
               className="mt-1 h-12 w-full rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"
             />
             <p className="mt-1 text-xs text-slate-500">
-              {wisprKey.trim() || envWisprKey()
+              {wisprKey.trim()
                 ? 'The mic records and sends audio to the Wispr Flow API (WebSocket, REST fallback).'
                 : 'Empty = mock mode: the mic uses the browser\'s speech recognition until a Wispr key is added.'}{' '}
               Stored only in this browser.
@@ -175,7 +176,7 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
                 type={reveal ? 'text' : 'password'}
                 value={groqKey}
                 onChange={(e) => setGroqKey(e.target.value)}
-                placeholder="gsk_…"
+                placeholder={server?.ai.groq ? "Using the school server’s key" : "gsk_…"}
                 autoComplete="off"
                 spellCheck={false}
                 className="h-12 min-w-0 flex-1 rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"

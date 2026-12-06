@@ -1,3 +1,4 @@
+import { SERVER_KEY, serverInfo } from './lib/schoolServer';
 /** Shared domain types for ShikshaFlow. */
 
 export type CellValue = string | number | null;
@@ -99,41 +100,32 @@ export interface Settings {
   noisy: boolean;
   /** Run the agent as soon as a dictation app (Wispr Flow) finishes typing into the command box. */
   autoRun: boolean;
-  /** Wispr Flow API key. Empty -> VITE_WISPR_API_KEY, else mock mode (browser speech). */
+  /** Wispr Flow API key. Empty -> the phone's own speech recognition. */
   wisprKey: string;
-  /** Sarvam AI speech-to-text key. Empty -> VITE_SARVAM_API_KEY. */
+  /** Sarvam AI speech-to-text key. Empty -> the school server's key, if it has one. */
   sarvamKey: string;
-  /** Google Gemini key for understanding commands. Empty -> VITE_GEMINI_API_KEY. */
+  /** Google Gemini key for understanding commands. Empty -> the school server's key, if it has one. */
   geminiKey: string;
 }
 
 export const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
 
-/** Build-time Groq key from `.env.local` (VITE_GROQ_API_KEY). A key saved in Settings wins. */
-/** A key from the build environment; the unedited placeholders from .env.example count as "not set". */
-export function envKey(value: string | undefined): string {
-  const v = (value ?? '').trim();
-  return /^your_.*_here$/i.test(v) || /^(changeme|placeholder|xxx+)$/i.test(v) ? '' : v;
-}
-
-export const ENV_GROQ_KEY: string = envKey(import.meta.env?.VITE_GROQ_API_KEY);
-
+/**
+ * Which key an AI / speech call uses. A key typed into Settings (single-device, self-hosted use)
+ * wins; otherwise, when the school server holds a key for that service, SERVER_KEY routes the call
+ * through the server's proxy. Keys are never built into the app any more: `VITE_*` keys ended up
+ * in the public JavaScript bundle for anyone to copy (SF-13).
+ */
 export function effectiveGroqKey(settings: Pick<Settings, 'groqKey'>): string {
-  return settings.groqKey.trim() || ENV_GROQ_KEY;
+  return settings.groqKey.trim() || (serverInfo()?.ai.groq ? SERVER_KEY : '');
 }
-
-/** Build-time Sarvam key from `.env.local` (VITE_SARVAM_API_KEY). A key saved in Settings wins. */
-export const ENV_SARVAM_KEY: string = envKey(import.meta.env?.VITE_SARVAM_API_KEY);
-
-/** Build-time Gemini key from `.env.local` (VITE_GEMINI_API_KEY). A key saved in Settings wins. */
-export const ENV_GEMINI_KEY: string = envKey(import.meta.env?.VITE_GEMINI_API_KEY);
 
 export function effectiveGeminiKey(settings: Pick<Settings, 'geminiKey'>): string {
-  return settings.geminiKey.trim() || ENV_GEMINI_KEY;
+  return settings.geminiKey.trim() || (serverInfo()?.ai.gemini ? SERVER_KEY : '');
 }
 
 export function effectiveSarvamKey(settings: Pick<Settings, 'sarvamKey'>): string {
-  return settings.sarvamKey.trim() || ENV_SARVAM_KEY;
+  return settings.sarvamKey.trim() || (serverInfo()?.ai.sarvam ? SERVER_KEY : '');
 }
 
 export const DEFAULT_SETTINGS: Settings = {

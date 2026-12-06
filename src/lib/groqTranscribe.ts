@@ -1,3 +1,4 @@
+import { aiRoute } from './schoolServer';
 /**
  * Speech-to-text through Groq's hosted Whisper. Used instead of the browser's
  * Web Speech API whenever a Groq key is available, because Whisper handles
@@ -47,10 +48,11 @@ export async function transcribeWithGroq({ audio, apiKey, lang }: TranscribeArgs
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(ENDPOINT, {
+    const route = aiRoute('groq-stt', apiKey, { url: ENDPOINT, headers: { Authorization: `Bearer ${apiKey}` } });
+    const res = await fetch(route.url, {
       method: 'POST',
       signal: controller.signal,
-      headers: { Authorization: `Bearer ${apiKey}` },
+      headers: route.headers,
       body: form,
     });
     if (!res.ok) {
