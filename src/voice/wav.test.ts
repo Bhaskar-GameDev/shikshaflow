@@ -20,6 +20,24 @@ describe('Wispr audio format', () => {
     expect(resample(new Float32Array(48000), 48000).length).toBe(16000);
   });
 
+  // SF-44: sound above the new 8 kHz limit must be filtered out, not folded into the speech band.
+  const tone = (hz: number, rate: number, seconds = 0.25): Float32Array => Float32Array.from({ length: Math.round(rate * seconds) }, (_, i) => Math.sin((2 * Math.PI * hz * i) / rate));
+  const level = (x: Float32Array): number => Math.sqrt(x.subarray(200, x.length - 200).reduce((n, v) => n + v * v, 0) / (x.length - 400));
+
+  it.each([48000, 44100, 32000])('keeps speech and removes what would alias when going down from %i Hz', (rate) => {
+    // A 1 kHz tone (speech band) comes through at full strength: RMS of a sine is 0.707.
+    expect(level(resample(tone(1000, rate), rate))).toBeGreaterThan(0.68);
+    // A 10 kHz tone cannot exist at 16 kHz. Plain interpolation turned it into a loud 6 kHz tone.
+    expect(level(resample(tone(10000, rate), rate))).toBeLessThan(0.03);
+    expect(resample(tone(1000, rate), rate).length).toBe(Math.floor(Math.round(rate * 0.25) / (rate / 16000)));
+  });
+
+  it('still upsamples an 8 kHz recording', () => {
+    const up = resample(tone(500, 8000), 8000);
+    expect(up.length).toBe(4000);
+    expect(level(up)).toBeGreaterThan(0.68);
+  });
+
   it('base64-encodes', () => {
     expect(toBase64(new Uint8Array([72, 105]))).toBe('SGk=');
   });

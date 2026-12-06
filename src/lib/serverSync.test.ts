@@ -165,6 +165,25 @@ describe('sync with the school server', () => {
     await B.sync.pull('teacher');
     expect(B.storageMod.loadAttendanceHistory('6A')['2026-12-02']).toEqual({ Asha: 'Present', Ravi: 'Present', Meena: 'Absent' });
 
+    // A reading check taken on B reaches the server with the class, and A gets it. A's own check,
+    // taken before A had pulled, is kept and uploaded too: neither phone loses one.
+    const check = (id: string, student: string, at: string) => ({ id, student, passageId: 'l1-mango', level: 1, at, statuses: [], wordsCorrect: 20, accuracy: 0.9, wpm: 40 });
+    use(B);
+    B.storageMod.saveReadingChecks('6A', [check('rc-b', 'Asha', '2026-12-02T09:00:00.000Z')]);
+    await B.sync.flush();
+    expect(((await store.getClass('6A'))?.workbook as { reading?: { id: string }[] }).reading?.map((c) => c.id)).toEqual(['rc-b']);
+    use(A);
+    A.storageMod.saveReadingChecks('6A', [check('rc-a', 'Ravi', '2026-12-03T09:00:00.000Z')]);
+    await A.sync.flush();
+    await A.sync.flush();
+    expect(A.storageMod.loadReadingChecks('6A').map((c) => c.id)).toEqual(['rc-b', 'rc-a']);
+    expect(((await store.getClass('6A'))?.workbook as { reading?: { id: string }[] }).reading?.map((c) => c.id)).toEqual(['rc-b', 'rc-a']);
+    // The register saved on the phone never carries the reading list inside it.
+    expect((A.storageMod.loadClassWorkbook('6A') as unknown as { reading?: unknown }).reading).toBeUndefined();
+    use(B);
+    await B.sync.pull('teacher');
+    expect(B.storageMod.loadReadingChecks('6A').map((c) => c.id)).toEqual(['rc-b', 'rc-a']);
+
     // B's activity log reaches the server, stamped with the logged-in teacher.
     B.audit.logEvent('attendance_tap', 'Asha marked Absent', { classLabel: '6A', actor: { name: 'Someone Else', role: 'Teacher' } });
     await B.sync.flush();

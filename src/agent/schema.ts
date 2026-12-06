@@ -114,9 +114,36 @@ function inspectSheet(sheet: SheetData): SheetSchema {
   return { name: sheet.name, role, columns, rowCount: sheet.rows.length, cols, subjectColumns };
 }
 
-export function inspectWorkbook(workbook: Workbook): WorkbookSchema {
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+
+/** The month (0-11) a tab name mentions ("Attendance_Nov", "Hajri November 2026"), or null. */
+export function monthInTabName(name: string): number | null {
+  for (const token of normHeader(name).split('_')) {
+    const word = token.replace(/\d+$/, '');
+    if (word.length < 3) continue;
+    const at = MONTHS.findIndex((m) => m === word || m.slice(0, 3) === word || (word === 'sept' && m === 'september'));
+    if (at >= 0) return at;
+  }
+  return null;
+}
+
+/**
+ * Which tab plays each role. A workbook kept month by month has several attendance tabs
+ * ("Attendance_Nov", "Attendance_Dec", "Attendance"), and taking the first one in tab order sent
+ * today's roll call into last month's sheet (SF-23). The tab for the current month wins, then a
+ * tab with no month in its name, and a tab named for another month comes last.
+ */
+export function inspectWorkbook(workbook: Workbook, now: Date = new Date()): WorkbookSchema {
   const sheets = workbook.sheets.map(inspectSheet);
-  const first = (role: SheetRole): SheetSchema | undefined => sheets.find((s) => s.role === role);
+  const rank = (s: SheetSchema): number => {
+    const month = monthInTabName(s.name);
+    return month === null ? 1 : month === now.getMonth() ? 0 : 2;
+  };
+  const first = (role: SheetRole): SheetSchema | undefined => {
+    const of = sheets.filter((s) => s.role === role);
+    // Array.sort is stable, so equal ranks keep their tab order.
+    return of.length > 1 ? [...of].sort((a, b) => rank(a) - rank(b))[0] : of[0];
+  };
   return {
     sheets,
     attendance: first('attendance'),

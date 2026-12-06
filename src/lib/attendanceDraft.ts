@@ -143,11 +143,11 @@ function statusWord(wb: Workbook, cols: AttCols, status: 'Present' | 'Absent'): 
 }
 
 /** A plan that records only a meal count for the register date (0 is a real value, not "empty"). */
-export function mealsPlan(wb: Workbook, meals: number, at: Date, smsLang: SmsLangSetting = 'auto'): Plan {
+export function mealsPlan(wb: Workbook, meals: number, at: Date, smsLang: SmsLangSetting = 'auto', enteredAt: Date = at): Plan {
   return buildPlan(
     { intent: { ...emptyIntent('en'), mdmCount: meals }, resolutions: {}, smsEdits: {} },
     wb,
-    { now: at, smsLang },
+    { now: at, smsLang, enteredAt },
   );
 }
 
@@ -155,11 +155,13 @@ export function mealsPlan(wb: Workbook, meals: number, at: Date, smsLang: SmsLan
  * Turns a draft (and optionally a meal count) into one plan for the existing commit path,
  * so it is written once, logged, and reversible with Undo. Returns null when nothing changes.
  */
-export function draftPlan(wb: Workbook, draft: AttendanceDraft, at: Date, meals: number | null = null): Plan | null {
+export function draftPlan(wb: Workbook, draft: AttendanceDraft, at: Date, meals: number | null = null, enteredAt: Date = at): Plan | null {
   const cols = attendanceCols(wb);
   if (!cols) return null;
   const review = reviewDraft(wb, draft);
-  const stamp = toTimestamp(at);
+  // `at` is the register date; the stamp is the real time of entry, so a back-filled day is not
+  // shown as if it had been entered on that day.
+  const stamp = toTimestamp(enteredAt);
   const sheet = wb.sheets.find((s) => s.name === cols.sheet)!;
   const mutations: Mutation[] = [];
   const cell = (rowIndex: number, label: string, column: string, newValue: CellValue, derived: boolean): void => {
@@ -180,7 +182,7 @@ export function draftPlan(wb: Workbook, draft: AttendanceDraft, at: Date, meals:
         s.name === cols.sheet ? { ...s, rows: s.rows.map((row, i) => (review.changes.some((c) => c.rowIndex === i) ? { ...row, [cols.status]: review.changes.find((c) => c.rowIndex === i)!.status } : row)) } : s,
       ),
     };
-    const mp = mealsPlan(after, meals, at);
+    const mp = mealsPlan(after, meals, at, 'auto', enteredAt);
     mutations.push(...mp.mutations);
     warnings = mp.warnings.filter((w) => w.tone !== 'info');
   }

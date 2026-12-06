@@ -7,11 +7,14 @@ import {
   deleteClassWorkbook,
   loadAttendanceHistory,
   loadClassList,
+  loadReadingChecks,
   saveAttendanceHistory,
   saveClassList,
   saveClassWorkbook,
+  saveReadingChecks,
 } from '../store/storage';
 import type { AttendanceHistory, Workbook } from '../types';
+import type { ReadingCheck } from './reading';
 
 /**
  * Real sync with the school server (replaces the 1.1-second "sync simulated" timer).
@@ -119,13 +122,16 @@ function enqueue(op: Op): void {
 let applying = false;
 const CLASS_KEY = /^shikshaflow\.class\.(.+)\.v1$/;
 const HISTORY_KEY = /^shikshaflow\.attHistory\.(.+)\.v1$/;
+/** Reading checks travel with their class (they used to stay on the phone that took them). */
+const READING_KEY = /^shikshaflow\.reading\.(.+)\.v1$/;
 
 let unhook: (() => void) | null = null;
 function hookWrites(): void {
   unhook ??= onWriteSuccess((key) => {
     if (applying || !state.active) return;
-    const m = CLASS_KEY.exec(key) ?? HISTORY_KEY.exec(key);
-    if (m && m[1] !== '_default') enqueue({ kind: 'push', label: m[1] });
+    const m = CLASS_KEY.exec(key) ?? HISTORY_KEY.exec(key) ?? READING_KEY.exec(key);
+    // A reading check for a class that is not saved here has nothing to travel with.
+    if (m && m[1] !== '_default' && (!READING_KEY.test(key) || readJson(classWorkbookKey(m[1])))) enqueue({ kind: 'push', label: m[1] });
   });
 }
 
@@ -158,14 +164,34 @@ interface ServerClass {
   history: AttendanceHistory;
 }
 
-function applyServerClass(rec: ServerClass, history: AttendanceHistory = rec.history): void {
+/**
+ * Reading checks are only ever added (and renamed with their student), so two copies are joined by
+ * check id: the school's version of a check wins, and checks only this phone has are kept.
+ */
+export function mergeReading(server: ReadingCheck[], local: ReadingCheck[]): { merged: ReadingCheck[]; added: number } {
+  const ids = new Set(server.map((c) => c.id));
+  const mine = local.filter((c) => !ids.has(c.id));
+  return { merged: [...server, ...mine].sort((a, b) => a.at.localeCompare(b.at)), added: mine.length };
+}
+
+function isReadingCheck(c: unknown): c is ReadingCheck {
+  const r = c as Partial<ReadingCheck> | null;
+  return !!r && typeof r.id === 'string' && typeof r.student === 'string' && typeof r.at === 'string' && typeof r.wpm === 'number' && typeof r.accuracy === 'number';
+}
+
+/** Saves the school's copy of a class on this phone. Returns how many reading checks only this phone had. */
+function applyServerClass(rec: ServerClass, history: AttendanceHistory = rec.history): number {
   applying = true;
   try {
-    const { rev: _ignored, ...wb } = rec.workbook as Workbook & { rev?: number };
+    const { rev: _ignored, reading: theirs, ...wb } = rec.workbook as Workbook & { rev?: number; reading?: unknown };
     saveClassWorkbook(rec.label, { ...wb, classLabel: rec.label }, { force: true });
     saveAttendanceHistory(rec.label, history);
+    const local = loadReadingChecks(rec.label);
+    const reading = mergeReading(Array.isArray(theirs) ? theirs.filter(isReadingCheck) : [], local);
+    if (JSON.stringify(reading.merged) !== JSON.stringify(local)) saveReadingChecks(rec.label, reading.merged);
     const list = loadClassList();
     if (!list.some((c) => c.label === rec.label)) saveClassList([...list, { label: rec.label, fileName: rec.fileName, createdAt: new Date().toISOString() }]);
+    return reading.added;
   } finally {
     applying = false;
   }
@@ -208,7 +234,9 @@ export function mergeHistory(server: AttendanceHistory, local: AttendanceHistory
 async function push(label: string): Promise<void> {
   const raw = readJson(classWorkbookKey(label)) as (Workbook & { rev?: number }) | null;
   if (!raw || !Array.isArray(raw.sheets)) return;
-  const { rev: _localRev, ...workbook } = raw;
+  const { rev: _localRev, ...register } = raw;
+  // The class's reading checks ride inside the register the server stores, so they need no table of their own.
+  const workbook = { ...register, reading: loadReadingChecks(label) };
   const history = loadAttendanceHistory(label);
   const revs = loadRevs();
   const baseRev = revs[label] ?? 0;
@@ -230,9 +258,9 @@ async function push(label: string): Promise<void> {
     }
     writeJson(conflictCopyKey(label), { at: new Date().toISOString(), workbook, history });
     const { merged, added, differing } = baseRev > 0 ? mergeHistory(current.history, history) : { merged: current.history, added: 0, differing: 0 };
-    applyServerClass(current, merged);
+    const readingAdded = applyServerClass(current, merged);
     saveRevs({ ...loadRevs(), [label]: current.rev });
-    if (added > 0) enqueue({ kind: 'push', label });
+    if (added > 0 || readingAdded > 0) enqueue({ kind: 'push', label });
     remoteListeners.forEach((l) => l([label]));
     const parts = [`Class ${label} was also changed on another phone (by ${current.updatedBy}). You are seeing the school copy.`];
     if (added) parts.push(`${added} attendance mark${added === 1 ? '' : 's'} from this phone were added to it.`);
@@ -352,7 +380,8 @@ export async function pull(role: 'teacher' | 'headteacher'): Promise<void> {
       if (pendingLabels.has(meta.label)) continue;
       if (revs[meta.label] === meta.rev && localLabels.has(meta.label) && readJson(classWorkbookKey(meta.label))) continue;
       const { class: rec } = await api<{ class: ServerClass }>(`classes/${encodeURIComponent(meta.label)}`);
-      applyServerClass(rec);
+      // Reading checks taken on this phone that the school copy lacks are uploaded on top of it.
+      if (applyServerClass(rec) > 0) enqueue({ kind: 'push', label: meta.label });
       revs[meta.label] = rec.rev;
       changed.push(meta.label);
     }

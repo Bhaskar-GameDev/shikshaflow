@@ -24,10 +24,15 @@
     outline: 3px solid #f59e0b;
     outline-offset: 2px;
   }
+  /* A dialog takes focus itself when it opens (useModalFocus); the ring belongs on its controls, not around the whole sheet. */
+  [role='dialog']:focus-visible,
+  [role='alertdialog']:focus-visible {
+    outline: none;
+  }
 }
 
 @layer components {
-  /* Every interactive control keeps a 48px minimum touch target. */
+  /* Every interactive control keeps a 44px minimum touch target. */
   .btn {
     @apply inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition-all duration-150 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100;
   }
@@ -53,7 +58,30 @@
     @apply inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition-all;
   }
   .label {
-    @apply text-xs font-bold uppercase tracking-wider text-slate-500;
+    @apply text-xs font-bold uppercase tracking-wider text-slate-600;
+  }
+  /* Icon-only buttons (close, edit, delete): the picture stays small, the tap area is 44 x 44 px (SF-42). */
+  .icon-btn {
+    @apply inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg;
+  }
+  /*
+   * For small controls in dense places (table cells, chips) where a 44 px box would push the layout
+   * apart: the control looks the same, and on touch screens an invisible pad around it takes the tap,
+   * 44 x 44 px or the control's own size if that is larger. A mouse keeps the exact shape.
+   */
+  .tap-pad {
+    position: relative;
+  }
+  @media (pointer: coarse) {
+    .tap-pad::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: max(100%, 2.75rem);
+      height: max(100%, 2.75rem);
+      transform: translate(-50%, -50%);
+    }
   }
 }
 

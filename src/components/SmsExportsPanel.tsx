@@ -2,18 +2,10 @@ import { serverMode } from '../lib/schoolServer';
 import { useState } from 'react';
 import { Check, CloudOff, CloudUpload, Copy, Download, FileSpreadsheet, MessageSquareText, Plus, RotateCcw, Send, Trash2, Undo2, X } from 'lucide-react';
 import { shortTime } from '../lib/dates';
+import { detectSmsPlatform, smsLink } from '../lib/smsLink';
 import { sanitizePhoneInput, validatePhone, validateStudentName } from '../lib/validation';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { LANG_LABEL, SMS_TAB, type Lang, type SmsItem } from '../types';
-
-function formatPhone(raw: string): string {
-  const digits = raw.replace(/[^\d+]/g, '');
-  return digits.startsWith('+') ? digits : digits.length === 10 ? `+91${digits}` : digits;
-}
-
-function smsHref(item: SmsItem): string {
-  return `sms:${formatPhone(item.phone)}?body=${encodeURIComponent(item.text)}`;
-}
 
 /**
  * One sms: link sends one body to every recipient, so bulk send is only offered when every
@@ -23,13 +15,16 @@ function canBulkSend(items: SmsItem[]): boolean {
   return items.length > 0 && items.every((i) => i.text === items[0].text);
 }
 
-function bulkSmsHref(items: SmsItem[]): string {
-  const phones = [...new Set(items.map((i) => formatPhone(i.phone)).filter(Boolean))].join(',');
-  return `sms:${phones}?body=${encodeURIComponent(items[0]?.text ?? '')}`;
-}
+const STATUS_PILL: Record<SmsItem['status'], { text: string; cls: string }> = {
+  Queued: { text: 'Draft - not sent', cls: 'bg-warn-soft text-warn-dark' },
+  Opened: { text: 'Opened - not confirmed', cls: 'bg-ink-soft text-ink' },
+  Sent: { text: 'Sent', cls: 'bg-confirm-soft text-confirm-dark' },
+};
 
 function SmsCard({ item, store }: { item: SmsItem; store: ShikshaStore }) {
   const sent = item.status === 'Sent';
+  const opened = item.status === 'Opened';
+  const pill = STATUS_PILL[item.status] ?? STATUS_PILL.Queued;
   return (
     <li className="rounded-lg border border-slate-200 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -39,11 +34,7 @@ function SmsCard({ item, store }: { item: SmsItem; store: ShikshaStore }) {
             Roll {item.roll || '-'} · {item.phone}
           </span>
         </p>
-        <span
-          className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${sent ? 'bg-confirm-soft text-confirm-dark' : 'bg-warn-soft text-warn-dark'}`}
-        >
-          {sent ? 'Opened in SMS app' : 'Draft - not sent'}
-        </span>
+        <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${pill.cls}`}>{pill.text}</span>
       </div>
       <p lang={item.lang} className="mt-2 whitespace-pre-wrap rounded-md bg-slate-50 p-2 text-sm leading-relaxed text-slate-800">
         {item.text}
@@ -51,10 +42,23 @@ function SmsCard({ item, store }: { item: SmsItem; store: ShikshaStore }) {
       <p className="mt-1 text-xs text-slate-500">
         {LANG_LABEL[item.lang]} · {shortTime(item.createdAt)}
       </p>
+      {opened && (
+        // The app cannot see what happened inside the SMS app, so it asks instead of assuming "sent" (SF-40).
+        <div role="group" aria-label={`Did you send the message to ${item.studentName}'s parent?`} className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border-2 border-indigo-200 bg-ink-soft/40 p-2">
+          <p className="min-w-0 flex-1 text-sm font-bold text-ink">Did you send it?</p>
+          <button type="button" className="btn-confirm" onClick={() => store.markSmsSent(item.id)}>
+            <Check size={16} aria-hidden />
+            Yes, sent
+          </button>
+          <button type="button" className="btn-ghost" onClick={() => store.markSmsNotSent(item.id)}>
+            Not yet
+          </button>
+        </div>
+      )}
       <div className="mt-2 flex flex-wrap gap-2">
-        <a href={smsHref(item)} onClick={() => store.markSmsSent(item.id)} className="btn-primary">
+        <a href={smsLink([item.phone], item.text, detectSmsPlatform())} onClick={() => store.markSmsOpened(item.id)} className={opened || sent ? 'btn-ghost' : 'btn-primary'}>
           <Send size={16} aria-hidden />
-          {sent ? 'Open again' : 'Open in SMS app'}
+          {sent || opened ? 'Open again' : 'Open in SMS app'}
         </a>
         <button
           type="button"
@@ -69,7 +73,7 @@ function SmsCard({ item, store }: { item: SmsItem; store: ShikshaStore }) {
           <Copy size={16} aria-hidden />
           Copy
         </button>
-        {!sent && (
+        {item.status === 'Queued' && (
           <button type="button" className="btn-ghost" onClick={() => store.markSmsSent(item.id)}>
             <Check size={16} aria-hidden />
             Mark sent
@@ -139,6 +143,7 @@ export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore
   };
 
   const queuedItems = smsQueue.filter((m) => m.status === 'Queued');
+  const openedCount = smsQueue.filter((m) => m.status === 'Opened').length;
 
   return (
     <div className="space-y-3 p-3 sm:p-4">
@@ -151,10 +156,10 @@ export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore
           <div className="flex flex-wrap items-center gap-2">
             {canBulkSend(queuedItems) && (
               <a
-                href={bulkSmsHref(queuedItems)}
-                onClick={() => store.markAllSmsSent()}
-                className="btn-confirm min-h-10 px-3.5 text-xs"
-                title="Open SMS app with all queued recipients and mark all as Sent"
+                href={smsLink(queuedItems.map((i) => i.phone), queuedItems[0]?.text ?? '', detectSmsPlatform())}
+                onClick={() => store.markSmsOpened()}
+                className="btn-confirm px-3.5 text-xs"
+                title="Open the SMS app with one message addressed to every parent in the queue"
               >
                 <Send size={15} aria-hidden />
                 Open all {queuedItems.length} drafts in SMS app
@@ -163,7 +168,7 @@ export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore
             <button
               type="button"
               onClick={() => { setComposing((c) => !c); setFormError(null); }}
-              className="btn-ghost min-h-10 px-3 text-xs"
+              className="btn-ghost px-3 text-xs"
             >
               {composing ? <X size={15} aria-hidden /> : <Plus size={15} aria-hidden />}
               {composing ? 'Cancel' : 'Compose SMS'}
@@ -172,8 +177,24 @@ export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore
         </div>
         <p className="mt-1 text-xs text-slate-500">
           ShikshaFlow drafts parent messages; it does not send them itself. “Open in SMS app” hands the text to this phone's
-          messaging app, where you press send.
+          messaging app, where you press send. When you come back, tell ShikshaFlow whether you sent it.
         </p>
+
+        {openedCount > 1 && (
+          <div role="group" aria-label="Did you send the opened messages?" className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border-2 border-indigo-200 bg-ink-soft/40 p-3">
+            <p className="w-full text-sm font-bold text-ink sm:w-auto sm:min-w-0 sm:flex-1">
+              {openedCount} messages were opened in the SMS app. Did you send them all?
+              <span className="block text-xs font-medium text-slate-700">If only some went, answer on each message below.</span>
+            </p>
+            <button type="button" className="btn-confirm" onClick={() => store.markSmsSent()}>
+              <Check size={16} aria-hidden />
+              Yes, all sent
+            </button>
+            <button type="button" className="btn-ghost" onClick={() => store.markSmsNotSent()}>
+              Not yet
+            </button>
+          </div>
+        )}
 
         {composing && (
           <form onSubmit={handleComposeSubmit} className="mt-3 space-y-2.5 rounded-xl border-2 border-indigo-200 bg-ink-soft/30 p-3">
@@ -184,7 +205,7 @@ export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore
                   id="sms-student-pick"
                   value={students.some((s) => s.name === studentName) ? studentName : ''}
                   onChange={(e) => handleSelectStudent(e.target.value)}
-                  className="mt-1 h-10 w-full rounded-lg border-2 border-slate-300 bg-white px-2.5 text-sm focus:border-ink"
+                  className="mt-1 h-11 w-full rounded-lg border-2 border-slate-300 bg-white px-2.5 text-sm focus:border-ink"
                 >
                   <option value="">— Select student or enter below —</option>
                   {students.map((s) => (
@@ -205,7 +226,7 @@ export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore
                   value={studentName}
                   onChange={(e) => { setStudentName(e.target.value); setFormError(null); }}
                   placeholder="Student name"
-                  className="mt-1 h-10 w-full rounded-lg border-2 border-slate-300 bg-white px-2.5 text-sm focus:border-ink"
+                  className="mt-1 h-11 w-full rounded-lg border-2 border-slate-300 bg-white px-2.5 text-sm focus:border-ink"
                 />
               </div>
               <div>
@@ -218,7 +239,7 @@ export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore
                   value={phone}
                   onChange={(e) => { setPhone(sanitizePhoneInput(e.target.value)); setFormError(null); }}
                   placeholder="9876543210"
-                  className="mt-1 h-10 w-full rounded-lg border-2 border-slate-300 bg-white px-2.5 text-sm focus:border-ink"
+                  className="mt-1 h-11 w-full rounded-lg border-2 border-slate-300 bg-white px-2.5 text-sm focus:border-ink"
                 />
               </div>
             </div>
@@ -228,7 +249,7 @@ export function SmsExportsPanel({ store, onRequestReset }: { store: ShikshaStore
                 id="sms-lang-pick"
                 value={lang}
                 onChange={(e) => setLang(e.target.value as Lang)}
-                className="mt-1 h-10 w-full rounded-lg border-2 border-slate-300 bg-white px-2.5 text-sm focus:border-ink"
+                className="mt-1 h-11 w-full rounded-lg border-2 border-slate-300 bg-white px-2.5 text-sm focus:border-ink"
               >
                 <option value="en">{LANG_LABEL.en}</option>
                 <option value="hi">{LANG_LABEL.hi}</option>

@@ -40,7 +40,7 @@ export function LoginScreen({ auth }: { auth: Auth }) {
     if (res.reason === 'locked') {
       setLockedUntil(Date.now() + res.lockedForMs);
       setNow(Date.now());
-      setError(res.lockedForMs > 60_000 ? `Too many wrong PINs. Locked for ${Math.ceil(res.lockedForMs / 60_000)} minutes.` : 'Too many wrong PINs. Wait 30 seconds.');
+      setError(res.lockedForMs > 60_000 ? `Too many wrong PINs. Locked for ${Math.ceil(res.lockedForMs / 60_000)} minutes.` : `Too many wrong PINs. Wait ${Math.ceil(res.lockedForMs / 1000)} seconds.`);
     } else if (res.reason === 'offline') {
       setError(`${res.message} Check the internet and try again.`);
     } else {
@@ -117,7 +117,7 @@ export function LoginScreen({ auth }: { auth: Auth }) {
                       u.role === 'headteacher' ? 'bg-warn-soft text-amber-900' : 'bg-ink-soft text-ink'
                     }`}
                   >
-                    {initials(u.name) || <UserRound size={20} />}
+                    {initials(u.name) || <UserRound size={20} aria-hidden />}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-base font-bold">{u.name}</span>
@@ -143,7 +143,7 @@ export function LoginScreen({ auth }: { auth: Auth }) {
         </section>
       ) : (
         <section className="mt-8 flex w-full max-w-xs flex-col items-center" aria-label={`Enter PIN for ${picked.name}`}>
-          <button type="button" onClick={() => setPicked(null)} className="mb-2 inline-flex items-center gap-1 self-start text-sm font-semibold text-white/80 hover:text-white">
+          <button type="button" onClick={() => setPicked(null)} className="mb-2 inline-flex min-h-11 items-center gap-1 self-start pr-3 text-sm font-semibold text-white/85 hover:text-white">
             <ArrowLeft size={16} aria-hidden />
             Back
           </button>

@@ -6,8 +6,10 @@ export default {
       colors: {
         canvas: '#F8FAFC',
         ink: { DEFAULT: '#1E3A8A', dark: '#172E6E', soft: '#E0E7FF' },
-        confirm: { DEFAULT: '#059669', dark: '#047857', soft: '#D1FAE5' },
-        warn: { DEFAULT: '#D97706', dark: '#B45309', soft: '#FEF3C7' },
+        // Each DEFAULT carries white button text and is used as text on white, so it must reach 4.5:1 (WCAG AA).
+        // confirm and warn were #059669 (3.8:1) and #D97706 (3.2:1); each moved one shade darker (SF-42).
+        confirm: { DEFAULT: '#047857', dark: '#065F46', soft: '#D1FAE5' },
+        warn: { DEFAULT: '#B45309', dark: '#92400E', soft: '#FEF3C7' },
         danger: { DEFAULT: '#DC2626', dark: '#B91C1C', soft: '#FEE2E2' },
       },
       fontFamily: {

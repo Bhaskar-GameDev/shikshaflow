@@ -183,6 +183,19 @@ export async function parseWorkbookFile(file: File): Promise<ParsedUpload> {
   };
 }
 
+/**
+ * A dated log (meals, diary) in date order for a file that leaves the app. A day filled in later is
+ * stored after the newer rows (Undo relies on new rows being last), so on export the rows are put
+ * in order; rows with no readable date keep their place at the end.
+ */
+export function inDateOrder(sheet: SheetData): SheetData {
+  const dateCol = sheet.columns.find((c) => /^(date|dinank|tareekh)$/.test(normHeader(c)));
+  if (!dateCol || sheet.name === HISTORY_TAB) return sheet;
+  const keyed = sheet.rows.map((row, i) => ({ row, i, date: normalizeDateCell(row[dateCol] ?? null) }));
+  const sorted = [...keyed].sort((a, b) => (a.date && b.date ? a.date.localeCompare(b.date) || a.i - b.i : a.date ? -1 : b.date ? 1 : a.i - b.i));
+  return sorted.every((k, i) => k.i === i) ? sheet : { ...sheet, rows: sorted.map((k) => k.row) };
+}
+
 function toWorksheet(sheet: SheetData): XLSX.WorkSheet {
   const aoa: CellValue[][] = [sheet.columns, ...sheet.rows.map((r) => sheet.columns.map((c) => r[c] ?? null))];
   const ws = XLSX.utils.aoa_to_sheet(aoa);
@@ -253,7 +266,7 @@ export function exportWorkbookXlsx(workbook: Workbook, smsQueue: SmsItem[], opts
     const rolls = new Map<string, CellValue>((att?.rows ?? []).map((r) => [String(r.Student_Name ?? '').trim(), r.Roll_No ?? null]));
     extra.push(historySheet(opts.history, rolls), infoSheet(workbook, opts.history));
   }
-  for (const sheet of [...workbook.sheets, ...(smsQueue.length > 0 ? [smsSheet(smsQueue)] : []), ...extra]) {
+  for (const sheet of [...workbook.sheets.map(inDateOrder), ...(smsQueue.length > 0 ? [smsSheet(smsQueue)] : []), ...extra]) {
     let name = sheet.name.replace(/[\\/?*[\]:]/g, '_').slice(0, 31) || 'Sheet';
     while (used.has(name)) name = `${name.slice(0, 28)}_${used.size}`;
     used.add(name);
@@ -285,7 +298,8 @@ export { csvSafe };
 
 /** Portal-ready .csv for one tab. UTF-8 with BOM so Excel shows Hindi and Telugu correctly. */
 export function exportSheetCsv(sheet: SheetData, workbook: Workbook): string {
-  const safe: SheetData = { ...sheet, rows: sheet.rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, csvSafe(v)]))) as Row[] };
+  const ordered = inDateOrder(sheet);
+  const safe: SheetData = { ...ordered, rows: ordered.rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, csvSafe(v)]))) as Row[] };
   const csv = XLSX.utils.sheet_to_csv(toWorksheet(safe));
   const base = workbook.fileName.replace(/\.[^.]+$/, '') || 'ShikshaFlow';
   const fileName = `${base}_${sheet.name.replace(/\s+/g, '_')}_${stamp()}.csv`;

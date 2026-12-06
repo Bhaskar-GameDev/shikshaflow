@@ -1,7 +1,7 @@
 import { detectSpokenDay } from './normalize';
 import type { Workbook } from '../types';
 import { normName } from './fuzzy';
-import { parseLocalTurn } from './followUp';
+import { parseLocalTurn, parseWithdrawal } from './followUp';
 import { parseWithGemini } from './geminiParser';
 import { parseWithGroq, type ParserTurnContext } from './groqParser';
 import { detectCommand, type ParserContext } from './localParser';
@@ -10,6 +10,7 @@ import { assessSignal } from './noise';
 import type { SignalLevel } from '../voice/signal';
 import { buildRoster } from './planner';
 import { inspectWorkbook, normHeader, type WorkbookSchema } from './schema';
+import { checkAgainstTranscript } from './verify';
 import { isEmptyIntent, type AgentCommand, type ParsedIntent, type ParserSource, type Plan, type RegisterQuery, type TraceStep } from './types';
 
 /**
@@ -37,8 +38,12 @@ export interface PipelineInput {
   online: boolean;
   /** Conversation context for follow-ups: register date, the pending preview, the open question. */
   context?: ParserTurnContext;
+  /** The intent behind the pending preview, so "Sita nahi, Pooja" can be read against it on this phone. */
+  pendingIntent?: ParsedIntent | null;
   /** The current time (injected in tests); used to resolve "yesterday". */
   now?: Date;
+  /** Overrides AI_BUDGET_MS (tests). */
+  aiBudgetMs?: number;
 }
 
 export type PipelineResult =
@@ -66,6 +71,13 @@ export function buildParserContext(workbook: Workbook, schema: WorkbookSchema): 
     .filter((h) => h.length >= 3);
   return { rosterNames, nameTokens, subjectHints };
 }
+
+/**
+ * The most time the AI brains may take together before the on-device parser answers instead.
+ * Each provider has its own timeouts and retries, and stacked up they could keep a teacher
+ * waiting about 49 seconds for one command (SF-44).
+ */
+export const AI_BUDGET_MS = 20000;
 
 export async function runPipeline(input: PipelineInput): Promise<PipelineResult> {
   const trace: TraceStep[] = [];
@@ -109,14 +121,31 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   const hasPending = (input.context?.pending?.length ?? 0) > 0;
   const problems: string[] = [];
   let aiFailed = false;
-  if ((geminiKey || key) && !input.online) {
+  const parserContext = buildParserContext(input.workbook, schema);
+  // "Sita nahi, Pooja" against a waiting preview is a fixed shape that names a student already in
+  // it, so it is read on this phone whichever brain is set up.
+  const swap = hasPending && input.pendingIntent ? parseWithdrawal(transcript, parserContext, input.pendingIntent) : null;
+  if (swap) {
+    intent = swap;
+  } else if ((geminiKey || key) && !input.online) {
     notice = 'Offline - used the on-device parser.';
     aiFailed = true;
     trace.push({ id: 'provider-offline', label: 'AI brain', detail: 'Skipped: this phone is offline', status: 'warn' });
   } else {
+    const deadline = Date.now() + (input.aiBudgetMs ?? AI_BUDGET_MS);
+    /** Waits for a provider only as long as the shared budget allows; a late answer is ignored. */
+    const within = <T,>(start: () => Promise<T>): Promise<T> => {
+      const left = deadline - Date.now();
+      if (left <= 0) return Promise.reject(new Error('skipped: the AI was taking too long'));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('took too long')), left);
+      });
+      return Promise.race([start(), late]).finally(() => clearTimeout(timer));
+    };
     if (geminiKey) {
       try {
-        intent = await parseWithGemini({ transcript, schema, classLabel: input.workbook.classLabel, apiKey: geminiKey, context: input.context });
+        intent = await within(() => parseWithGemini({ transcript, schema, classLabel: input.workbook.classLabel, apiKey: geminiKey, context: input.context }));
         source = 'gemini';
         trace.push({ id: 'provider-gemini', label: 'Gemini', detail: 'Answered with a valid result', status: 'ok' });
       } catch (err) {
@@ -127,14 +156,16 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     }
     if (!intent && key) {
       try {
-        intent = await parseWithGroq({
-          transcript,
-          schema,
-          classLabel: input.workbook.classLabel,
-          apiKey: key,
-          model: input.groqModel.trim(),
-          context: input.context,
-        });
+        intent = await within(() =>
+          parseWithGroq({
+            transcript,
+            schema,
+            classLabel: input.workbook.classLabel,
+            apiKey: key,
+            model: input.groqModel.trim(),
+            context: input.context,
+          }),
+        );
         source = 'groq';
         trace.push({ id: 'provider-groq', label: `Groq ${input.groqModel}`, detail: 'Answered with a valid result', status: 'ok' });
       } catch (err) {
@@ -149,7 +180,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     }
   }
   if (!intent) {
-    const local = parseLocalTurn(transcript, buildParserContext(input.workbook, schema), hasPending);
+    const local = parseLocalTurn(transcript, parserContext, hasPending, input.pendingIntent ?? null);
     // With a preview pending and the AI down, only a clear follow-up ("sorry, make that 16",
     // "also ...") may touch it. Anything else is left for the teacher to repeat: an unrelated
     // on-device parse must never silently replace the preview.
@@ -158,6 +189,17 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
       return { kind: 'unavailable', notice: notice ?? 'The AI brain could not be reached.', trace };
     }
     intent = local;
+  }
+
+  // An AI answer is checked against the words actually said; anything it added on its own is
+  // held for a deliberate yes (SF-21). The on-device parser only ever uses words from the transcript.
+  if (source !== 'local' && intent.turn !== 'answer' && intent.turn !== 'clarify') {
+    const followUp = intent.turn === 'add' || intent.turn === 'correct' || (intent.reviseValue ?? null) !== null;
+    const check = checkAgainstTranscript(intent, transcript, followUp ? (input.context?.pending ?? []) : [], parserContext.nameTokens);
+    if (check.unverified.length > 0) {
+      intent = { ...intent, unverified: check.unverified };
+      trace.push({ id: 'verify', label: 'Check against what was said', detail: `Not found in your words: ${check.unverified.join(' · ')}`, status: 'warn' });
+    }
   }
 
   const handledBy = source === 'gemini' ? 'Gemini' : source === 'groq' ? `Groq ${input.groqModel}` : 'the on-device parser';

@@ -162,7 +162,7 @@ export function clearAll(): void {
   try {
     // Every ShikshaFlow key, including per-class workbooks and attendance histories.
     // Staff profiles, PINs, the activity log and the storage version survive: clearing the register is itself a logged action.
-    const keep = new Set(['shikshaflow.users.v1', 'shikshaflow.audit.v1', SCHEMA_VERSION_KEY]);
+    const keep = new Set(['shikshaflow.users.v1', 'shikshaflow.audit.v1', 'shikshaflow.pinFailures.v1', SCHEMA_VERSION_KEY]);
     const ours = Object.keys(window.localStorage).filter((k) => k.startsWith('shikshaflow.') && !keep.has(k));
     for (const key of ours) window.localStorage.removeItem(key);
   } catch {
@@ -226,7 +226,9 @@ export function loadSettings(): Settings {
     muted: pick('muted'),
     micLang: pick('micLang'),
     smsLang: smsLang === 'hi' || smsLang === 'te' || smsLang === 'en' || smsLang === 'auto' ? smsLang : 'auto',
-    online: pick('online'),
+    // "Simulate offline" is a demo switch for this sitting only. Saved, it left the app quietly
+    // offline (no AI, no cloud speech) after the next reload with nothing to say why.
+    online: true,
     autoRun: pick('autoRun'),
     wisprKey: pick('wisprKey'),
     sarvamKey: pick('sarvamKey'),

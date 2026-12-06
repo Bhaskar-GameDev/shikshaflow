@@ -1,4 +1,5 @@
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
+import { useModalFocus } from '../hooks/useModalFocus';
 import { Check, ChevronRight, School, TriangleAlert, UserCheck, Utensils, Volume2, X } from 'lucide-react';
 import { toDisplayDate, toISODate } from '../lib/dates';
 import { spokenSchool } from '../lib/phrases';
@@ -34,12 +35,7 @@ export function HeadteacherView({ store, open, onClose }: { store: ShikshaStore;
     return r ? `${r.by ? `${r.by} · ` : ''}${r.at.slice(11, 16)}` : null;
   };
 
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  const dialogRef = useModalFocus<HTMLDivElement>(open, onClose);
   if (!open) return null;
 
   const rate = totals.present + totals.absent > 0 ? Math.round((totals.present / (totals.present + totals.absent)) * 100) : null;
@@ -60,6 +56,7 @@ export function HeadteacherView({ store, open, onClose }: { store: ShikshaStore;
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 sm:items-center sm:p-4" onClick={onClose}>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="School overview"
@@ -75,12 +72,13 @@ export function HeadteacherView({ store, open, onClose }: { store: ShikshaStore;
           <button
             type="button"
             onClick={() => store.say(spokenSchool(summaries, totals.needAttention, store.getTeacherLang()))}
-            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-white/15 px-3 text-sm font-semibold hover:bg-white/25"
+            className="inline-flex h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg bg-white/15 px-3 text-sm font-semibold hover:bg-white/25"
+            aria-label="Read the school overview aloud"
           >
             <Volume2 size={16} aria-hidden />
             <span className="hidden sm:inline">Read aloud</span>
           </button>
-          <button type="button" onClick={onClose} className="inline-flex h-10 w-10 items-center justify-center rounded-lg hover:bg-white/20">
+          <button type="button" onClick={onClose} className="icon-btn hover:bg-white/20">
             <X size={20} aria-hidden />
             <span className="sr-only">Close</span>
           </button>
@@ -104,7 +102,7 @@ export function HeadteacherView({ store, open, onClose }: { store: ShikshaStore;
                         <span className="font-bold text-slate-900">Class {a.label}</span> · <span className="text-amber-900">{a.text}</span>
                       </span>
                       <span className="shrink-0 text-sm font-bold text-ink">Open</span>
-                      <ChevronRight size={16} className="shrink-0 text-slate-400" aria-hidden />
+                      <ChevronRight size={16} className="shrink-0 text-slate-500" aria-hidden />
                     </button>
                   </li>
                 ))}
@@ -143,7 +141,7 @@ export function HeadteacherView({ store, open, onClose }: { store: ShikshaStore;
                   </span>
                   {markedBy(c.label) && <span className="mt-0.5 block text-xs font-semibold text-confirm-dark">Updated by {markedBy(c.label)}</span>}
                 </span>
-                <ChevronRight size={18} className="shrink-0 text-slate-400" aria-hidden />
+                <ChevronRight size={18} className="shrink-0 text-slate-500" aria-hidden />
               </button>
               {(c.absentNames.length > 0 || c.risks.length > 0) && (
                 <div className="space-y-1 border-t border-slate-100 px-4 py-2 text-xs">

@@ -1,6 +1,7 @@
 import { normName, scoreName } from './fuzzy';
 import type { ParserContext } from './localParser';
 import { parseLocal } from './localParser';
+import { romanize } from './translit';
 import { isEmptyIntent, type ParsedIntent, type PendingQuestion, type Plan, type StagedState } from './types';
 
 /**
@@ -103,6 +104,18 @@ export function mergeIntent(base: ParsedIntent, delta: ParsedIntent, mode: 'add'
   const without = (list: string[], names: string[]): string[] => list.filter((n) => !names.some((m) => sameSpokenStudent(n, m)));
   const union = (list: string[], names: string[]): string[] => [...list, ...names.filter((n) => !list.some((m) => sameSpokenStudent(n, m)))];
 
+  // "Sita nahi, Pooja": Sita leaves the preview altogether before Pooja is added.
+  const withdrawn = delta.withdraw ?? [];
+  if (withdrawn.length > 0) {
+    out.absentees = without(out.absentees, withdrawn);
+    out.presentNames = without(out.presentNames, withdrawn);
+    out.smsTargets = without(out.smsTargets, withdrawn);
+  }
+  out.withdraw = undefined;
+  // Anything the AI added on its own in either turn still needs the teacher's yes.
+  const unverified = [...new Set([...(base.unverified ?? []), ...(delta.unverified ?? [])])];
+  out.unverified = unverified.length > 0 ? unverified : undefined;
+
   if (delta.allPresent) {
     out.allPresent = true;
     out.absentees = [];
@@ -124,7 +137,7 @@ export function mergeIntent(base: ParsedIntent, delta: ParsedIntent, mode: 'add'
       if (mode === 'add' && (differs(base.marks.subject, delta.marks.subject) || differs(base.marks.test, delta.marks.test))) {
         return { ok: false, reason: 'Those marks are for a different subject or test than the preview. Say “confirm” to save the preview first, or “cancel”.' };
       }
-      const entries = base.marks.entries.map((e) => ({ ...e }));
+      const entries = base.marks.entries.filter((e) => !withdrawn.some((w) => sameSpokenStudent(e.name, w))).map((e) => ({ ...e }));
       for (const d of delta.marks.entries) {
         const at = entries.findIndex((e) => sameSpokenStudent(e.name, d.name));
         if (at >= 0) entries[at] = { ...entries[at], value: d.value };
@@ -132,6 +145,9 @@ export function mergeIntent(base: ParsedIntent, delta: ParsedIntent, mode: 'add'
       }
       out.marks = { subject: delta.marks.subject ?? base.marks.subject, test: delta.marks.test ?? base.marks.test, entries };
     }
+  }
+  if (!delta.marks && base.marks && withdrawn.length > 0) {
+    out.marks = { ...base.marks, entries: base.marks.entries.filter((e) => !withdrawn.some((w) => sameSpokenStudent(e.name, w))) };
   }
   if (delta.diary) {
     out.diary = base.diary
@@ -210,7 +226,7 @@ const OPTION_HINTS: Record<string, RegExp> = {
 /** Matches a short reply ("Ravi's mark", "MDM", "second one") to one option of a value question. */
 export function answerValueQuestion(reply: string, q: PendingQuestion): string | null {
   const options = q.options ?? [];
-  const text = normName(reply);
+  const text = normName(romanize(reply));
   if (!text || text.split(' ').length > 8) return null;
   for (const o of options) {
     const hint = OPTION_HINTS[o.id];
@@ -230,12 +246,86 @@ const ADD_LEAD = /^\s*(?:and also|also|and|aur|plus|inka|inkaa|one more|ek aur|i
 const ADD_ANYWHERE = /\b(?:also|bhi|kuda|as well|too)\b/i;
 const BARE_NUMBER = /^(?:(?:please|make|change|set|keep|kar|karo|kar do|kardo|cheyyi|cheyyandi|that|it|this|to|as|usko|isko|adi|idi|is|its)\s+)*(\d+(?:\.\d+)?)(?:\s+(?:kar do|kardo|karo|kar|kijiye|cheyyi|cheyyandi|please|hai|only|instead))*$/i;
 
+/** Every student named in the pending preview, as spoken. */
+function pendingNames(i: ParsedIntent): string[] {
+  return [...i.absentees, ...i.presentNames, ...i.smsTargets, ...(i.marks?.entries.map((e) => e.name) ?? [])];
+}
+
+/** The pending name these spoken words stand for: every word must belong to it ("sita" -> "sita devi"). */
+function findPending(words: string, pending: ParsedIntent): string | null {
+  const spoken = normName(words).split(' ').filter(Boolean);
+  if (spoken.length === 0 || spoken.length > 4) return null;
+  for (const name of pendingNames(pending)) {
+    const tokens = normName(name).split(' ');
+    if (spoken.every((w) => tokens.some((t) => t === w || scoreName(w, t) >= 0.85))) return name;
+  }
+  return null;
+}
+
+const NOT_WORD = '(?:nahi|nahin|nai|not|kaadu|kadu)';
+/** "nahi hai" / "nahi aaya" is "is not here", an absence - never a withdrawal. */
+const NOT_HERE_TAIL = /^(?:hai|hain|hei|tha|thi|the|aaya|aayi|aaye|aa|here|come|came|present|absent|in)\b/i;
+const SWAP_PATTERNS: RegExp[] = [
+  // "Sita nahi, Pooja absent" / "Sita not, Pooja"
+  new RegExp(`^(?<out>.+?)\\s+${NOT_WORD}\\b[\\s,;.:-]*(?<rest>.*)$`, 'i'),
+  // "not Sita, Pooja" / "Sita nahi" said the English way round
+  new RegExp(`^(?:not|no)\\s+(?<out>[^,;.:-]+?)\\s*[,;.:-]+\\s*(?<rest>.*)$`, 'i'),
+  // "Sita ki jagah Pooja" / "Sita badulu Pooja"
+  /^(?<out>.+?)\s+(?:ki jagah|ke badle|ki jagah par|badulu|ku badulu|ki badulu)\s+(?<rest>.*)$/i,
+  // "instead of Sita, Pooja"
+  /^(?:instead of|in place of)\s+(?<out>[^,;.:-]+?)\s*[,;.:-]+\s*(?<rest>.*)$/i,
+];
+
+/**
+ * "Sita nahi, Pooja absent" said while a preview is waiting: Sita is taken out of the preview and
+ * Pooja goes in (SF-32). It used to add Pooja and keep Sita. Only fires when the withdrawn name is
+ * really in the preview, so an ordinary "Ravi nahi aaya" is never read this way.
+ *
+ * A bare replacement name ("Sita nahi, Pooja") takes the place Sita had: absent if she was absent,
+ * her mark if she had one.
+ */
+export function parseWithdrawal(transcript: string, ctx: ParserContext, pending: ParsedIntent): ParsedIntent | null {
+  const plain = romanize(transcript).replace(/[“”"]/g, ' ').replace(/[.!?]+$/, '').trim();
+  const lead = CORRECTION_LEAD.exec(plain);
+  // "nahi" / "not" open two of the patterns themselves, so they are tried with and without the lead.
+  const variants = lead ? [plain, plain.slice(lead[0].length).trim()] : [plain];
+  for (const text of variants) {
+    for (const re of SWAP_PATTERNS) {
+      const m = re.exec(text);
+      const out = m?.groups?.out?.trim();
+      const rest = m?.groups?.rest?.trim() ?? '';
+      if (!out || !rest || NOT_HERE_TAIL.test(rest)) continue;
+      const withdrawn = findPending(out.replace(/\b(?:ko|ka|ki|ke|ni|nu|is|was|the)\b/gi, ' '), pending);
+      if (!withdrawn) continue;
+      const delta = parseLocal(rest, ctx);
+      if (!isEmptyIntent(delta)) return { ...delta, withdraw: [withdrawn], turn: 'correct' };
+      // Only a name followed: it takes the withdrawn student's place.
+      const names = delta.unparsed.filter((w) => /[a-z]/i.test(w));
+      if (names.length === 0) continue;
+      const same = (n: string): boolean => sameSpokenStudent(n, withdrawn);
+      const swap: ParsedIntent = { ...delta, unparsed: [], withdraw: [withdrawn], turn: 'correct' };
+      if (pending.absentees.some(same)) swap.absentees = names;
+      if (pending.presentNames.some(same)) swap.presentNames = names;
+      if (pending.smsTargets.some(same)) swap.smsTargets = names;
+      const mark = pending.marks?.entries.find((e) => same(e.name));
+      if (mark && pending.marks) swap.marks = { subject: pending.marks.subject, test: pending.marks.test, entries: names.map((name) => ({ ...mark, name })) };
+      return swap;
+    }
+  }
+  return null;
+}
+
 /**
  * On-device reading of a follow-up, used when no AI key is set or the AI could not be reached.
  * Only clear cue words count ("sorry", "also", "aur"); anything else is a fresh command.
  */
-export function parseLocalTurn(transcript: string, ctx: ParserContext, hasPending: boolean): ParsedIntent {
-  if (!hasPending) return parseLocal(transcript, ctx);
+export function parseLocalTurn(rawTranscript: string, ctx: ParserContext, hasPending: boolean, pending: ParsedIntent | null = null): ParsedIntent {
+  if (!hasPending) return parseLocal(rawTranscript, ctx);
+  const transcript = romanize(rawTranscript);
+  if (pending) {
+    const swap = parseWithdrawal(transcript, ctx, pending);
+    if (swap) return swap;
+  }
   const plain = transcript.replace(/[“”"]/g, ' ').trim();
   const correction = CORRECTION_LEAD.exec(plain);
   const rest = (correction ? plain.slice(correction[0].length) : plain).replace(/[.!?]+$/, '').trim();

@@ -1,16 +1,19 @@
 import { STUDENT_ID_COL } from '../lib/students';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, CalendarDays, CheckCheck, Download, Eye, MessageSquareText, Pencil, Plus, Search, Table2, Trash2, Utensils, X } from 'lucide-react';
-import { ROLE_LABEL, inspectWorkbook, type Mutation } from '../agent';
+import { ROLE_LABEL, coreColumns, inspectWorkbook, type Mutation } from '../agent';
 import { sanitizePhoneInput, validateCellEdit } from '../lib/validation';
+import { deleteRowWarning, markAllPresentImpact, removeColumnWarning, type DeleteQuestion } from '../lib/confirmText';
 import { toISODate } from '../lib/dates';
+import { smsWaiting } from '../lib/smsQueue';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { REPORTS_TAB, SMS_TAB, cellKey, type CellValue, type SheetData } from '../types';
+import { ConfirmDialog } from './ConfirmDialog';
 import { ReportsPanel } from './ReportsPanel';
 import { SmsExportsPanel } from './SmsExportsPanel';
 
 function ValueView({ value }: { value: CellValue }) {
-  if (value === null || value === '') return <span className="text-slate-300">—</span>;
+  if (value === null || value === '') return <span className="text-slate-500" aria-label="empty">—</span>;
   const text = String(value);
   if (/^(present|p)$/i.test(text)) {
     return <span className="rounded-full bg-confirm-soft px-2.5 py-0.5 text-xs font-bold text-confirm-dark">{text}</span>;
@@ -91,7 +94,7 @@ function SheetGrid({
   let firstAssigned = false;
   const renderRow = (rowIndex: number, isGhost: boolean) => (
     <tr key={rowIndex} className={isGhost ? 'bg-warn-soft/40' : 'group even:bg-slate-50/70'}>
-      <td className="sticky left-0 z-[1] border-b border-r border-slate-200 bg-slate-100 px-2 py-2 text-center text-xs font-semibold text-slate-500">
+      <td className="sticky left-0 z-[1] border-b border-r border-slate-200 bg-slate-100 px-2 py-2 text-center text-xs font-semibold text-slate-600">
         {isGhost ? (
           '+'
         ) : (
@@ -100,7 +103,7 @@ function SheetGrid({
             <button
               type="button"
               onClick={() => onDeleteRow(rowIndex)}
-              className="hidden h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-danger-soft hover:text-danger group-hover:inline-flex"
+              className="tap-pad inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-danger-soft hover:text-danger lg:hidden lg:h-5 lg:w-5 lg:group-hover:inline-flex"
               title="Delete row"
             >
               <Trash2 size={12} aria-hidden />
@@ -154,15 +157,20 @@ function SheetGrid({
                 onBlur={commitEdit}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') commitEdit();
-                  if (e.key === 'Escape') setEditing(null);
+                  if (e.key === 'Escape') {
+                    // preventDefault: Escape cancels this edit only, it must not also close the panel or dialog around the grid.
+                    e.preventDefault();
+                    setEditing(null);
+                  }
                 }}
                 onClick={(e) => e.stopPropagation()}
+                aria-label={`${column}, row ${rowIndex + 1}`}
                 className="w-full min-w-[5rem] rounded border-2 border-ink bg-white px-2 py-0.5 text-sm font-medium focus:outline-none"
               />
             ) : pending ? (
               <span className="inline-flex items-center gap-1.5">
                 {!isGhost && value !== null && value !== '' && (
-                  <span className="text-slate-400 line-through">{String(value)}</span>
+                  <span className="text-slate-600 line-through">{String(value)}</span>
                 )}
                 <span className="font-bold text-amber-800">
                   <ValueView value={pending.newValue} />
@@ -173,10 +181,12 @@ function SheetGrid({
                 <button
                   type="button"
                   onClick={() => onToggleAttendance(rowIndex, 'Present')}
-                  className={`rounded-full px-2.5 py-0.5 text-xs font-bold transition-colors ${
+                  aria-pressed={/^(present|p)$/i.test(String(value ?? ''))}
+                  aria-label={`Mark ${String(sheet.rows[rowIndex].Student_Name ?? `row ${rowIndex + 1}`)} Present`}
+                  className={`tap-pad rounded-full px-2.5 py-0.5 text-xs font-bold transition-colors ${
                     /^(present|p)$/i.test(String(value ?? ''))
                       ? 'bg-confirm text-white shadow-sm'
-                      : 'bg-slate-100 text-slate-500 hover:bg-confirm-soft hover:text-confirm-dark'
+                      : 'bg-slate-100 text-slate-600 hover:bg-confirm-soft hover:text-confirm-dark'
                   }`}
                   title="Mark Present"
                 >
@@ -185,10 +195,12 @@ function SheetGrid({
                 <button
                   type="button"
                   onClick={() => onToggleAttendance(rowIndex, 'Absent')}
-                  className={`rounded-full px-2.5 py-0.5 text-xs font-bold transition-colors ${
+                  aria-pressed={/^(absent|a)$/i.test(String(value ?? ''))}
+                  aria-label={`Mark ${String(sheet.rows[rowIndex].Student_Name ?? `row ${rowIndex + 1}`)} Absent`}
+                  className={`tap-pad rounded-full px-2.5 py-0.5 text-xs font-bold transition-colors ${
                     /^(absent|a)$/i.test(String(value ?? ''))
                       ? 'bg-danger text-white shadow-sm'
-                      : 'bg-slate-100 text-slate-500 hover:bg-danger-soft hover:text-danger-dark'
+                      : 'bg-slate-100 text-slate-600 hover:bg-danger-soft hover:text-danger-dark'
                   }`}
                   title="Mark Absent"
                 >
@@ -210,8 +222,9 @@ function SheetGrid({
         <caption className="sr-only">{sheet.name}</caption>
         <thead>
           <tr>
-            <th scope="col" className="sticky left-0 top-0 z-[3] w-10 border-b border-r border-slate-300 bg-slate-200 px-2 py-2 text-xs text-slate-500">
-              #
+            <th scope="col" className="sticky left-0 top-0 z-[3] w-10 border-b border-r border-slate-300 bg-slate-200 px-2 py-2 text-xs text-slate-700">
+              <span aria-hidden>#</span>
+              <span className="sr-only">Row number</span>
             </th>
             {sheet.columns.map((c) => (
               <th
@@ -239,18 +252,22 @@ function SheetGrid({
                         }
                         setRenamingCol(null);
                       }
-                      if (e.key === 'Escape') setRenamingCol(null);
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setRenamingCol(null);
+                      }
                     }}
+                    aria-label={`New name for column ${c}`}
                     className="w-28 rounded border-2 border-ink bg-white px-1.5 py-0.5 text-xs font-bold normal-case text-slate-900 focus:outline-none"
                   />
                 ) : (
                   <div className="inline-flex items-center gap-1.5">
                     <span>{c}</span>
-                    <span className="inline-flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                    <span className="inline-flex items-center gap-0.5 transition-opacity lg:opacity-0 lg:focus-within:opacity-100 lg:group-hover:opacity-100">
                       <button
                         type="button"
                         onClick={() => setRenamingCol({ col: c, val: c })}
-                        className="rounded p-0.5 text-slate-500 hover:bg-slate-300/70 hover:text-ink"
+                        className="tap-pad inline-flex h-7 w-7 items-center justify-center rounded text-slate-700 hover:bg-slate-300/70 hover:text-ink lg:h-auto lg:w-auto lg:p-0.5"
                         title={`Rename column ${c}`}
                       >
                         <Pencil size={11} aria-hidden />
@@ -260,7 +277,7 @@ function SheetGrid({
                         <button
                           type="button"
                           onClick={() => onRemoveColumn(c)}
-                          className="rounded p-0.5 text-slate-500 hover:bg-danger-soft hover:text-danger"
+                          className="tap-pad inline-flex h-7 w-7 items-center justify-center rounded text-slate-700 hover:bg-danger-soft hover:text-danger lg:h-auto lg:w-auto lg:p-0.5"
                           title={`Remove column ${c}`}
                         >
                           <X size={12} aria-hidden />
@@ -296,17 +313,19 @@ function SheetGrid({
                       setAddingCol(false);
                     }
                     if (e.key === 'Escape') {
+                      e.preventDefault();
                       setNewColVal('');
                       setAddingCol(false);
                     }
                   }}
+                  aria-label="Name of the new column"
                   className="w-28 rounded border-2 border-ink bg-white px-2 py-0.5 text-xs font-semibold text-slate-900 focus:outline-none"
                 />
               ) : (
                 <button
                   type="button"
                   onClick={() => setAddingCol(true)}
-                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold text-ink hover:bg-slate-300/70"
+                  className="tap-pad inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold text-ink hover:bg-slate-300/70"
                   title="Add a new column to this table"
                 >
                   <Plus size={12} aria-hidden /> Col
@@ -344,10 +363,36 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'present' | 'absent' | 'unmarked'>('all');
+  /** The question shown before "Mark all Present" overwrites absences that are already recorded (SF-28). */
+  const [bulkPresent, setBulkPresent] = useState<string | null>(null);
+  /** Row and column deletes cannot be undone, and on a phone their buttons are always in reach: ask when data would go (SF-28). */
+  const [pendingDelete, setPendingDelete] = useState<(DeleteQuestion & { confirmLabel: string; run: () => void }) | null>(null);
+  const requestDeleteRow = (sheetName: string, row: number): void => {
+    const q = deleteRowWarning(sheetName, workbook.sheets.find((s) => s.name === sheetName)?.rows[row], row);
+    if (q) setPendingDelete({ ...q, confirmLabel: 'Delete row', run: () => store.deleteSheetRow(sheetName, row) });
+    else store.deleteSheetRow(sheetName, row);
+  };
+  const requestRemoveColumn = (sheetName: string, col: string): void => {
+    const target = workbook.sheets.find((s) => s.name === sheetName);
+    // A core column (name, status, date…) is refused by the store with its own message: no question first.
+    const q = target && !coreColumns(target).includes(col) ? removeColumnWarning(target, col) : null;
+    if (q) setPendingDelete({ ...q, confirmLabel: 'Remove column', run: () => store.removeColumnFromSheet(sheetName, col) });
+    else store.removeColumnFromSheet(sheetName, col);
+  };
+  const requestMarkAllPresent = (): void => {
+    const rows = workbook.sheets.find((s) => s.name === 'Attendance')?.rows ?? [];
+    const day = attendanceDate === toISODate(new Date()) ? 'today' : attendanceDate.split('-').reverse().join('-');
+    const impact = markAllPresentImpact(rows, day);
+    // Nobody is Absent: the button only fills in unmarked students, which is what it is for.
+    if (impact) setBulkPresent(impact.body);
+    else store.markAllPresent();
+  };
 
   useEffect(() => {
     setSearchQuery('');
     setStatusFilter('all');
+    setBulkPresent(null);
+    setPendingDelete(null);
   }, [active]);
 
   const visibleIndices = useMemo(() => {
@@ -381,7 +426,8 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
         {tabNames.map((name) => {
           const selected = name === active;
           const pending = stagedCount(name);
-          const queued = name === SMS_TAB ? smsQueue.filter((m) => m.status === 'Queued').length : 0;
+          // Drafts plus messages opened in the SMS app but not confirmed: both still need the teacher (SF-40).
+          const queued = name === SMS_TAB ? smsWaiting(smsQueue) : 0;
           return (
             <button
               key={name}
@@ -423,14 +469,14 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
                 {sheet.columns.length} cols
               </span>
               {sheet.name === 'Attendance' && (
-                <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700">
+                <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 lg:py-1">
                   <CalendarDays size={13} className="text-ink" aria-hidden />
                   <input
                     type="date"
                     value={attendanceDate}
                     max={toISODate(new Date())}
                     onChange={(e) => { if (e.target.value && e.target.value <= toISODate(new Date())) store.selectAttendanceDate(e.target.value); }}
-                    className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none"
+                    className="h-11 bg-transparent text-xs font-bold text-slate-800 focus:outline-none lg:h-auto"
                     aria-label="Attendance date"
                   />
                 </label>
@@ -456,8 +502,8 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
               {sheet.name === 'Attendance' && sheet.rows.length > 0 && (
                 <button
                   type="button"
-                  className="btn-ghost min-h-9 px-3 text-xs text-confirm-dark hover:bg-confirm-soft/60"
-                  onClick={store.markAllPresent}
+                  className="btn-ghost px-3 text-xs text-confirm-dark hover:bg-confirm-soft/60 lg:min-h-9"
+                  onClick={requestMarkAllPresent}
                   title="Mark every student Present"
                 >
                   <CheckCheck size={15} aria-hidden />
@@ -467,7 +513,7 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
               {(sheet.name === 'Attendance' || sheet.name === 'MDM_Log') && (
                 <button
                   type="button"
-                  className="btn-ghost min-h-9 px-3 text-xs text-ink hover:bg-ink-soft/60"
+                  className="btn-ghost px-3 text-xs text-ink hover:bg-ink-soft/60 lg:min-h-9"
                   onClick={store.syncMdmFromAttendance}
                   title="Auto-fill today's MDM_Log from Attendance Present count"
                 >
@@ -475,11 +521,11 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
                   Sync MDM
                 </button>
               )}
-              <button type="button" className="btn-ghost min-h-9 px-3 text-xs" onClick={() => store.addSheetRow(sheet.name)}>
+              <button type="button" className="btn-ghost px-3 text-xs lg:min-h-9" onClick={() => store.addSheetRow(sheet.name)}>
                 <Plus size={15} aria-hidden />
                 Add row
               </button>
-              <button type="button" className="btn-ghost min-h-9 px-3 text-xs" onClick={() => store.exportCsv(sheet.name)}>
+              <button type="button" className="btn-ghost px-3 text-xs lg:min-h-9" onClick={() => store.exportCsv(sheet.name)}>
                 <Download size={15} aria-hidden />
                 Export .csv
               </button>
@@ -488,22 +534,24 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
           {sheet.rows.length > 0 && (
             <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5">
               <div className="relative min-w-[10rem] flex-1 max-w-xs">
-                <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden />
+                <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" aria-hidden />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={`Search ${sheet.name}…`}
-                  className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-7 text-xs focus:border-ink focus:bg-white focus:outline-none"
+                  aria-label={`Search ${sheet.name}`}
+                  className="h-11 w-full rounded-lg border border-slate-300 bg-slate-50 pl-8 pr-9 text-sm focus:border-ink focus:bg-white focus:outline-none lg:h-8 lg:pr-7 lg:text-xs"
                 />
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700"
+                    className="tap-pad absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-600 hover:text-slate-900 lg:p-0.5"
                     title="Clear search"
                   >
                     <X size={12} aria-hidden />
+                    <span className="sr-only">Clear search</span>
                   </button>
                 )}
               </div>
@@ -514,10 +562,11 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
                       key={f}
                       type="button"
                       onClick={() => setStatusFilter(f)}
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold capitalize transition-colors ${
+                      aria-pressed={statusFilter === f}
+                      className={`tap-pad rounded-full px-3 py-1.5 text-xs font-bold capitalize transition-colors lg:px-2.5 lg:py-1 lg:text-[11px] ${
                         statusFilter === f
                           ? 'bg-ink text-white'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                       }`}
                     >
                       {f}
@@ -534,10 +583,10 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
             visibleIndices={visibleIndices}
             onUpdateCell={(row, col, val) => store.updateCell(sheet.name, row, col, val)}
             onToggleAttendance={(row, status) => store.toggleAttendanceStatus(row, status)}
-            onDeleteRow={(row) => store.deleteSheetRow(sheet.name, row)}
+            onDeleteRow={(row) => requestDeleteRow(sheet.name, row)}
             onAddColumn={(name) => store.addColumnToSheet(sheet.name, name)}
             onRenameColumn={(oldCol, newCol) => store.renameColumnInSheet(sheet.name, oldCol, newCol)}
-            onRemoveColumn={(col) => store.removeColumnFromSheet(sheet.name, col)}
+            onRemoveColumn={(col) => requestRemoveColumn(sheet.name, col)}
             onValidationError={(msg) => store.showToast(msg, 'warn')}
           />
         </div>
@@ -550,6 +599,30 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
           <SmsExportsPanel store={store} onRequestReset={onRequestReset} />
         </div>
       )}
+      <ConfirmDialog
+        open={bulkPresent !== null}
+        title="Change absent students to Present?"
+        body={bulkPresent ?? ''}
+        confirmLabel="Mark all Present"
+        tone="danger"
+        onCancel={() => setBulkPresent(null)}
+        onConfirm={() => {
+          setBulkPresent(null);
+          store.markAllPresent();
+        }}
+      />
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={pendingDelete?.title ?? ''}
+        body={pendingDelete?.body ?? ''}
+        confirmLabel={pendingDelete?.confirmLabel ?? 'Delete'}
+        tone="danger"
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          pendingDelete?.run();
+          setPendingDelete(null);
+        }}
+      />
     </div>
   );
 }

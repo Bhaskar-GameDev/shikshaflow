@@ -22,6 +22,7 @@ export type AuditAction =
   | 'sheet_change'
   | 'mdm_sync'
   | 'sms_queued'
+  | 'sms_opened'
   | 'sms_sent'
   | 'sms_deleted'
   | 'reading_check'
@@ -54,6 +55,7 @@ export const ACTION_LABEL: Record<AuditAction, string> = {
   sheet_change: 'Sheet structure changed',
   mdm_sync: 'MDM synced',
   sms_queued: 'SMS queued',
+  sms_opened: 'SMS app opened',
   sms_sent: 'SMS sent',
   sms_deleted: 'SMS deleted',
   reading_check: 'Reading check',
@@ -88,6 +90,7 @@ export const ACTION_GROUP: Record<AuditAction, 'attendance' | 'records' | 'messa
   sheet_change: 'admin',
   mdm_sync: 'records',
   sms_queued: 'messages',
+  sms_opened: 'messages',
   sms_sent: 'messages',
   sms_deleted: 'messages',
   reading_check: 'reading',
@@ -130,6 +133,14 @@ export interface AuditEvent {
 }
 
 export const AUDIT_KEY = 'shikshaflow.audit.v1';
+
+/**
+ * File name for the activity-log download, by the phone's own calendar date. toISOString() is UTC,
+ * so a download at 01:00 IST used to be named with yesterday's date (SF-44).
+ */
+export function activityCsvFileName(now: Date): string {
+  return `ShikshaFlow_activity_${toISODate(now)}.csv`;
+}
 const LIMIT = 3000;
 
 let actor = { name: 'Unknown', role: '' };

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useModalFocus } from '../hooks/useModalFocus';
 import { ArrowLeft, BookOpen, MessageCircle, Phone, Search, TriangleAlert, X } from 'lucide-react';
 import { toISODate } from '../lib/dates';
-import { attendanceFor, computeRisks, marksFor } from '../lib/insights';
+import { ATTENDANCE_FLOOR, attendanceFor, computeRisks, marksFor, pctText } from '../lib/insights';
 import { ACTION_LABEL, useAuditLog } from '../lib/audit';
 import type { ShikshaStore } from '../store/useShikshaStore';
 
@@ -56,7 +57,7 @@ function Profile({ store, name, onBack, onReadingCheck }: { store: ShikshaStore;
     <div className="space-y-4">
       <div className="flex items-center gap-2">
         {onBack && (
-          <button type="button" onClick={onBack} className="inline-flex h-10 w-10 items-center justify-center rounded-lg hover:bg-slate-100">
+          <button type="button" onClick={onBack} className="icon-btn hover:bg-slate-100">
             <ArrowLeft size={18} aria-hidden />
             <span className="sr-only">All students</span>
           </button>
@@ -100,7 +101,7 @@ function Profile({ store, name, onBack, onReadingCheck }: { store: ShikshaStore;
         <p className="label mb-2">Attendance</p>
         <div className="grid grid-cols-3 gap-2 text-center">
           <div className="rounded-xl bg-ink-soft py-2 text-ink">
-            <p className="text-2xl font-extrabold">{att.pct === null ? '-' : `${att.pct}%`}</p>
+            <p className="text-2xl font-extrabold">{att.pctLabel === null ? '-' : `${att.pctLabel}%`}</p>
             <p className="text-[11px] font-bold uppercase">overall</p>
           </div>
           <div className="rounded-xl bg-danger-soft py-2 text-red-800">
@@ -162,7 +163,7 @@ function Profile({ store, name, onBack, onReadingCheck }: { store: ShikshaStore;
       <section>
         <div className="mb-2 flex items-center justify-between">
           <p className="label">Reading checks</p>
-          <button type="button" onClick={() => onReadingCheck(name)} className="inline-flex items-center gap-1 text-xs font-bold text-ink hover:underline">
+          <button type="button" onClick={() => onReadingCheck(name)} className="-my-2 inline-flex min-h-11 items-center gap-1 text-xs font-bold text-ink hover:underline">
             <BookOpen size={14} aria-hidden />
             New reading check
           </button>
@@ -177,9 +178,9 @@ function Profile({ store, name, onBack, onReadingCheck }: { store: ShikshaStore;
                 <span
                   className={`w-full rounded-t ${r.accuracy < 0.6 ? 'bg-danger' : r.accuracy < 0.8 ? 'bg-warn' : 'bg-confirm'}`}
                   style={{ height: `${Math.max(8, (r.wpm / maxWpm) * 80)}px` }}
-                  title={`${r.at.slice(0, 10)} · ${r.wpm} wpm · ${Math.round(r.accuracy * 100)}% · level ${r.level}`}
+                  title={`${r.at.slice(0, 10)} · ${r.wpm} wpm · ${pctText(r.accuracy * 100, [60, 80])}% · level ${r.level}`}
                 />
-                <span className="text-[10px] text-slate-500">{r.at.slice(5, 10)}</span>
+                <span className="text-[10px] text-slate-600">{r.at.slice(5, 10)}</span>
               </div>
             ))}
           </div>
@@ -212,12 +213,7 @@ export function StudentsModal({
       setQuery('');
     }
   }, [open, name]);
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  const dialogRef = useModalFocus<HTMLDivElement>(open, onClose);
   if (!open) return null;
 
   const riskByName = new Map(insights.risks.map((r) => [r.name, r]));
@@ -227,6 +223,7 @@ export function StudentsModal({
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 sm:items-center sm:p-4" onClick={onClose}>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={selected ? `${selected} profile` : 'Students'}
@@ -254,29 +251,31 @@ export function StudentsModal({
           ) : (
             <div className="space-y-2">
               <label className="relative block">
-                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden />
+                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" aria-hidden />
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Search name or roll"
+                  aria-label="Search students by name or roll number"
                   className="h-11 w-full rounded-lg border-2 border-slate-300 pl-9 pr-3 text-sm focus:border-ink"
                 />
               </label>
               <ul className="divide-y divide-slate-100">
                 {list.map((s) => {
-                  const pct = attendanceFor(s.name, store.attendanceHistory, insights.today).pct;
+                  // Colour from the unrounded value, text from pctLabel: 74.5% is red and reads "74.5%", never "75%" (SF-43).
+                  const { pct, pctLabel } = attendanceFor(s.name, store.attendanceHistory, insights.today);
                   const risk = riskByName.get(s.name);
                   return (
                     <li key={s.name}>
-                      <button type="button" onClick={() => setSelected(s.name)} className="flex w-full items-center gap-3 px-1 py-2.5 text-left hover:bg-slate-50">
-                        <span className="w-7 shrink-0 text-xs font-bold text-slate-400">{s.roll}</span>
+                      <button type="button" onClick={() => setSelected(s.name)} className="flex min-h-11 w-full items-center gap-3 px-1 py-2.5 text-left hover:bg-slate-50">
+                        <span className="w-7 shrink-0 text-xs font-bold text-slate-600">{s.roll}</span>
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-semibold text-slate-800">{s.name}</span>
                           {risk && <span className="block truncate text-xs text-amber-800">{risk.reasons[0]}</span>}
                         </span>
                         {risk && <TriangleAlert size={16} className="shrink-0 text-warn" aria-label="Needs attention" />}
-                        <span className={`w-11 shrink-0 text-right text-sm font-bold tabular-nums ${pct !== null && pct < 75 ? 'text-danger' : 'text-slate-700'}`}>
-                          {pct === null ? '-' : `${pct}%`}
+                        <span className={`min-w-11 shrink-0 text-right text-sm font-bold tabular-nums ${pct !== null && pct < ATTENDANCE_FLOOR ? 'text-danger-dark' : 'text-slate-700'}`}>
+                          {pctLabel === null ? '-' : `${pctLabel}%`}
                         </span>
                       </button>
                     </li>
