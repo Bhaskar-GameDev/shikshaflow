@@ -30,7 +30,8 @@ The four Critical issues:
 3. **Any teacher can wipe every class's data and history**, via "Parent messages → Clear Register" (`SF-03`).
 4. **A teacher can land in and save to another teacher's class** after a user switch on a shared phone (`SF-04`).
 
-> **Status (Phases 0-4).** Phases 0-3 were merged to `main`; Phase 4 is on branch `claude/sharp-allen-925tiq`.
+> **Status (Phases 0-4).** All four phases are merged to `main` and deployed (Phase 4 in pull requests 19 and 20, 6 December 2026).
+> - **Live site:** the school server on Vercel starts (it crashed until pull request 20), but no database or AI key is set there, so the site runs in phone-only mode and commands are understood by the on-device parser. See Phase 4, item 21.
 > - **Critical and High:** all 4 Critical and all 11 High findings are fixed and covered by tests. SF-13 (keys) and SF-15 (auth) are fixed by the school server and apply once it is configured (docs/DEPLOYMENT.md); phone-only mode keeps device-level PINs.
 > - **Medium:** fixed except SF-25 (Wispr protocol, cannot be checked without the vendor's docs or a key) and the owner's half of SF-36 (making CI a required check on `main`). SF-29 is fixed in server mode only.
 > - **Low:** SF-37 to SF-45 fixed; the iOS `sms:` link format (SF-40) is implemented but not tested on a real iPhone.
@@ -84,7 +85,7 @@ No server. No database. No CI.
 
 ## 4. Feature status matrix
 
-✅ Working · 🟡 Partial / works with caveats · ❌ Broken · ⛔ Not implemented · **P0 … P4** = changed by that phase's fixes (the rest of the row describes the original state; Phases 0-3 are on `main`, Phase 4 on `claude/sharp-allen-925tiq`)
+✅ Working · 🟡 Partial / works with caveats · ❌ Broken · ⛔ Not implemented · **P0 … P4** = changed by that phase's fixes (the rest of the row describes the original state; all phases are on `main`)
 
 | Feature | Status | Notes / finding |
 |---|---|---|
@@ -506,7 +507,7 @@ The rule behind all four items: **a command may be saved with one tap, or one sp
 - **"Simulate offline"** is still a saved developer toggle in Settings.
 - **To do on Vercel:** set the variables in docs/DEPLOYMENT.md, delete the old `VITE_*` keys and rotate them at each provider, and make the CI check required on `main`.
 
-### Phase 4: the remaining Medium and Low findings (branch `claude/sharp-allen-925tiq`)
+### Phase 4: the remaining Medium and Low findings (merged to `main`, pull requests 19 and 20)
 
 Everything that was still open after Phase 3 and could be fixed in code. Each item has tests that fail without the fix unless marked otherwise.
 
@@ -545,6 +546,12 @@ Everything that was still open after Phase 3 and could be fixed in code. Each it
 **21. Found on the live site after Phase 4 was deployed.** The sandbox could reach `shikshaflow-three.vercel.app` for the first time, so the deployed site was checked directly.
 - **The school server never started on Vercel (new, Critical for server mode).** Every `/api/*` request answered `500 FUNCTION_INVOCATION_FAILED`, so the site silently ran in phone-only mode: no accounts, no sync, no server-held AI keys. Cause: `package.json` has `"type": "module"`, so the function runs as native ES modules, and Node does not guess file extensions; `api/router.ts` and `server/*.ts` imported each other without one. Vite and the tests resolve that, which is why Phase 3 passed everywhere except the one place it could not be run. Fix: relative imports in `api/` and `server/` name the compiled file (`./config.js`); `server/esmImports.test.ts` compiles each deployed file and fails on any import without an extension. Reproduced and verified by compiling the files per file to ES modules and loading `api/router.js` in Node: `ERR_MODULE_NOT_FOUND` before, `/api/health` 200 after.
 - **Checked on the live site (deployed Phase 4 build):** the page, the service worker and the security headers are served; no API key is in the published JavaScript; `/sarvam-api/speech-to-text` reaches Sarvam (it answers "invalid API key" itself, so the SF-14 proxy works); a demo teacher can log in and a typed Hinglish command gives the right review, handled by the on-device parser. With the server down and no key typed into Settings, **no command reached Gemini or Groq**.
+- **Checked again after the fix was deployed (pull request 20):**
+  - `/api/health` answers 200: `{"server":true,"configured":false,"reachable":false,…,"ai":{"gemini":false,"groq":false,"sarvam":false}}`. The function starts; no database, session secret or AI key is set in Vercel.
+  - `/api/auth/login` and `/api/proxy/gemini/…` answer 503 "The school server is not set up (DATABASE_URL and SESSION_SECRET)" instead of crashing. The login screen says "This phone only: no school server".
+  - **The route to the AI works.** With a made-up Gemini key saved in a throwaway browser, a typed command was sent to `generativelanguage.googleapis.com` (key in the header, not the URL), Google answered 400, and the app said "Gemini API key rejected (400) - used the offline parser instead" and still produced the right review. No Content-Security-Policy violation.
+  - **Not seen:** a real answer from Gemini, Groq or Sarvam, because no real key exists on the site or in the sandbox.
+  - Scripts: `docs/assessment/evidence/phase4/phase4-live-site.cjs` and `phase4-live-ai-route.cjs`.
 - **Two leftovers closed:** "Load demo classes" now keeps the school's other classes and asks only when a class with a demo class's name would be overwritten; the needs-attention parent message follows the parent-message language in Settings (Hindi and Telugu texts added, written without gendered verb forms; they should be read once by a native speaker).
 
 **Verified.**
@@ -558,7 +565,7 @@ Everything that was still open after Phase 3 and could be fixed in code. Each it
 - **Wispr protocol (SF-25):** still unverified. The docs hosts could not be reached again. Treat the integration as not working until someone with a developer account checks the `WISPR` block in `src/voice/wisprFlow.ts`.
 - **Not tested on real services or devices:** the Docker proxy against the live Sarvam service (the sandbox has no outbound DNS from containers, so only the configuration was checked); the iOS `sms:` link forms; screen readers, Firefox and Safari; real microphones.
 - **Design limits that remain:** phone-only mode is not a security boundary (SF-15) and its activity log is editable (SF-29); offline-login checks can be brute-forced for a 4-digit PIN by someone holding the phone; attendance history is keyed by student name.
-- **AI on the live site:** whether a command reaches Gemini or Groq there depends on the Vercel variables (`DATABASE_URL`, `SESSION_SECRET`, `GEMINI_API_KEY` …). After the server fix is deployed, `/api/health` reports which are set (`configured`, `ai.gemini`, `ai.groq`, `ai.sarvam`).
+- **AI on the live site:** no key is set, so every command is handled by the on-device parser. Either type a Gemini key into Settings on one phone (headteacher login), or set `DATABASE_URL`, `SESSION_SECRET`, `SETUP_TOKEN` and `GEMINI_API_KEY` in Vercel and redeploy; `/api/health` should then show `configured: true` and `ai.gemini: true`.
 - **Romanisation is rule-based.** It covers register vocabulary and names; free Hindi or Telugu prose outside that vocabulary still needs an AI key.
 
 ---
@@ -580,7 +587,7 @@ Everything that was still open after Phase 3 and could be fixed in code. Each it
 
 | Gap | Why | How to close |
 |---|---|---|
-| Live vercel.app env vars; a real Gemini/Groq/Sarvam answer on the live site | The page, headers, bundle and Sarvam proxy were checked in Phase 4 (item 21); the server function was down and no keys were available | After the server fix is deployed, open `/api/health`; then log in and say a command with *Details for troubleshooting* open to see which parser answered |
+| A real Gemini/Groq/Sarvam answer on the live site; server mode on the live site (accounts, sync, proxy with a real key) | The page, headers, bundle, Sarvam proxy, server start-up and the route to Gemini were checked in Phase 4 (item 21), but no database or real key is set there | Set the Vercel variables (docs/DEPLOYMENT.md), check `/api/health`, then log in and say a command with *Details for troubleshooting* open to see which parser answered |
 | Whether Sarvam and Groq allow browser CORS | Hosts blocked | Same DevTools check, or `curl -X OPTIONS` from an unrestricted machine |
 | Real Gemini/Groq model behaviour on negation/dates | No keys or network | Run the evidence battery with a real key |
 | Real Wispr protocol | Invite-only API, docs unreachable (tried again in Phase 4) | Test with an approved key |
