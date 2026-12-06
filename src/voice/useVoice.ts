@@ -156,7 +156,8 @@ export function useVoice(opts: {
 
   const cloud = opts.online !== false;
   const usable = (e: string, k: string): boolean => k !== '' && !failed[failKey(e, k)];
-  const engine: VoiceEngine = usable('wispr', key)
+  // Every cloud engine, Wispr included, is skipped while the app is offline: no audio leaves the phone.
+  const engine: VoiceEngine = usable('wispr', key) && cloud
     ? 'wispr'
     : usable('sarvam', sarvamKey) && cloud
       ? 'sarvam'
