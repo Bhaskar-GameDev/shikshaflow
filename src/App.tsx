@@ -85,7 +85,10 @@ export default function App() {
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const cancelUpload = useCallback(() => setPendingUpload(null), []);
   const cancelReset = useCallback(() => setConfirmReset(false), []);
-  const requestReset = useCallback(() => setConfirmReset(true), []);
+  // Clearing the register is a headteacher action: teachers get no button and no dialog.
+  const requestReset = useCallback(() => {
+    if (user?.role === 'headteacher') setConfirmReset(true);
+  }, [user?.role]);
 
   // Role-based access: scope the store to this user's classes and stamp their name on commits.
   const { setClassScope, setActor, switchClass, activeClassLabel, classList } = store;
@@ -157,7 +160,7 @@ export default function App() {
           />
         </section>
         <section aria-label="Live register" className="hidden h-full min-h-0 lg:block">
-          <SheetViewer store={store} onRequestReset={requestReset} />
+          <SheetViewer store={store} onRequestReset={isHead ? requestReset : null} />
         </section>
       </main>
 
@@ -171,7 +174,7 @@ export default function App() {
             <span className="text-base font-bold">{PANEL_TITLE[panel]}</span>
           </div>
           <div className="min-h-0 flex-1">
-            <SheetViewer store={store} onRequestReset={requestReset} />
+            <SheetViewer store={store} onRequestReset={isHead ? requestReset : null} />
           </div>
         </div>
       )}
@@ -253,7 +256,7 @@ export default function App() {
         tone="danger"
         onCancel={cancelReset}
         onConfirm={() => {
-          store.resetDemo();
+          if (isHead) store.resetDemo();
           setConfirmReset(false);
         }}
       />
