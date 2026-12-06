@@ -251,6 +251,27 @@ A key saved in Settings overrides it. Note: `VITE_` variables are baked into the
 who opens a build made with this file can read the key. Do not deploy such a build publicly; use a small
 server-side proxy for production.
 
+## Data on this phone: backup, import and two tabs
+
+- **Export .xlsx is also the backup.** Besides the register tabs it contains `Attendance_History` (every
+  recorded day, one row per student) and `ShikshaFlow_Info`. Opening that file again (menu: *Open an
+  Excel register*, headteacher) restores the class, history included.
+- **Opening a file asks which class it is for** and says what it replaces ("Class 6A: 40 → 1
+  students"). Before replacing a class, a backup of it (with its history) is downloaded. A plain
+  register's Status column is not saved as today's attendance, because the file does not say which day
+  it is for. Files whose student names repeat are refused. Title rows above the header, Hindi/Telugu
+  column titles, roll numbers like "01" and day-first dates (05/12/2026 = 5 December) are understood.
+- **Every student has a hidden permanent `Student_ID`.** Renaming a student carries their attendance
+  history, marks and reading checks to the new name. Removing a student no longer renumbers the
+  others' roll numbers. A name that is already in the class cannot be added again.
+- **Two tabs on the same class** see each other's saves within a moment. A tab may only overwrite the
+  version of a register it last read: if it is behind, its save is refused, the newer register is
+  shown and the teacher is told. Activity-log events from both tabs are kept.
+- **A full phone is reported.** If a save does not fit, a warning stays on screen with a *Download
+  backup* button until saving works again. Nothing says "Saved" unless it was.
+- Stored data carries a format version (`shikshaflow.schemaVersion`); each format change is a numbered
+  migration in `src/store/migrations.ts` that runs once per device.
+
 ## What is simulated
 
 - **Ambient noise meter** - a simulation with a toggle, as specified; it does not read the real microphone level.
@@ -262,9 +283,8 @@ server-side proxy for production.
 
 ## Notes for production
 
-- `xlsx` on npm is pinned at 0.18.5, which has known advisories for parsing untrusted files. SheetJS
-  publishes patched builds on its own CDN (`https://cdn.sheetjs.com`); switch the dependency before
-  accepting workbooks from outside the school.
+- `xlsx` comes from SheetJS's own CDN (0.20.3, `https://cdn.sheetjs.com`): the npm package stopped at
+  0.18.5, which has known advisories for parsing untrusted files. `npm install` needs that host.
 - Browser speech recognition (Chrome/Edge) needs internet. Offline, dictate into the transcript box with
   Wispr Flow or type; the agent itself needs no connection.
 - The local parser reads Roman-script Hinglish/Tenglish. Native-script (Devanagari/Telugu) transcripts
