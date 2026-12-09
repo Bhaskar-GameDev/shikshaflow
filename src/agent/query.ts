@@ -1,5 +1,6 @@
 import { toDisplayDate, toISODate } from '../lib/dates';
 import type { AttendanceHistory } from '../types';
+import { canonicalize } from './normalize';
 import { romanize } from './translit';
 import type { RegisterQuery } from './types';
 
@@ -38,6 +39,35 @@ export function detectRegisterQuery(transcript: string, now: Date): RegisterQuer
   if (TODAY.test(text)) return { type: 'absentees', day: 'today' };
   // No day said: do not guess one.
   return { type: 'absentees', day: '' };
+}
+
+/** Interrogatives that make a day word part of a question, not a backdated change. */
+const ASKING_RE = /\?|\b(?:who|kaun|kon|kaun kaun|kis kis|evaru|evarevaru|yevaru|kitne|kitni|how many|entha mandi|enta mandi|entha|enta|enni)\b/i;
+
+/**
+ * The day a CHANGE command names, if any. Today has the highest preference: a register entry
+ * goes to the date on screen (today, unless the teacher picked one) except when the command
+ * itself names the day - "kal Ravi absent tha" / "Ravi was absent yesterday" / "parson MDM 25" /
+ * "Ravi absent on 05/12/2026" write to that day. Only attendance and meal commands move (a
+ * diary note about "kal" usually means tomorrow), a question never moves the register, and a
+ * future day is never written.
+ */
+export function spokenChangeDay(transcript: string, now: Date): string | null {
+  const text = romanize(transcript).toLowerCase().replace(/[’`]/g, "'");
+  if (QUESTION_RE.test(text) || ASKING_RE.test(text)) return null;
+  if (!/\b(?:absent|present|mdm)\b/.test(canonicalize(text))) return null;
+  let day: string;
+  const iso = ISO_DATE.exec(text);
+  const dmy = /\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})\b/.exec(text);
+  if (iso) day = `${iso[1]}-${pad(Number(iso[2]))}-${pad(Number(iso[3]))}`;
+  else if (dmy) day = `${dmy[3]}-${pad(Number(dmy[2]))}-${pad(Number(dmy[1]))}`;
+  else if (DAY_BEFORE.test(text)) day = 'day-before-yesterday';
+  else if (YESTERDAY.test(text)) day = 'yesterday';
+  else if (TODAY.test(text)) day = 'today';
+  else return null;
+  const resolved = resolveQueryDate(day, now);
+  if (!resolved || resolved.iso > toISODate(now)) return null;
+  return resolved.iso;
 }
 
 /** Turns "yesterday" into a calendar date, counted from the real current day. */
