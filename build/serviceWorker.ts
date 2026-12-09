@@ -29,7 +29,7 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api/')) return;
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/sarvam-api/')) return;
 
   if (req.mode === 'navigate') {
     // The page itself: newest from the network when there is one, otherwise the saved copy.

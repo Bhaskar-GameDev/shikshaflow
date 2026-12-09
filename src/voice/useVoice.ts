@@ -1,19 +1,29 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
+import { useRecorder } from './useRecorder';
+import { SARVAM, transcribeWithSarvam } from '../lib/sarvamTranscribe';
+import { concatChunks, encodeWav, resample, splitSamples } from './wav';
+import type { SignalLevel } from './signal';
 
 /**
- * One push-to-talk mic for the whole app, using the browser's built-in speech recognition.
- * No audio is recorded or sent to an outside speech service by the app itself.
+ * One push-to-talk mic for the whole app.
+ * - Sarvam AI (Roman-script output for Hindi / Telugu / Hinglish, listening for the class's
+ *   student names) when a Sarvam key is available (Settings, or the school server's) and online.
+ * - Otherwise the browser's built-in speech recognition, so the mic still works with no key.
  */
 
-export type VoiceEngine = 'browser' | 'none';
-export type VoicePhase = 'idle' | 'listening';
+export type VoiceEngine = 'sarvam' | 'browser' | 'none';
+export type VoicePhase = 'idle' | 'listening' | 'transcribing';
 
 export interface HeardMeta {
-  engine: 'browser';
+  engine: Exclude<VoiceEngine, 'none'>;
+  /** Cloud transcription round-trip time, ms. */
+  latencyMs: number | null;
   confidence: number | null;
-  /** How long the teacher/child spoke, ms (tap-to-result). */
+  /** How long the teacher/child spoke, ms (recording length, or tap-to-result for browser speech). */
   audioMs: number | null;
+  /** Voice level above the background, measured from the recording (null for the browser recogniser). */
+  signal?: SignalLevel | null;
 }
 
 export interface VoiceState {
@@ -22,38 +32,143 @@ export interface VoiceState {
   level: number;
   interim: string;
   error: string | null;
+  /** Which part failed: the phone's microphone, or the step that turns the recording into text. */
+  errorSource: 'mic' | 'speech' | null;
+  lastMeta: HeardMeta | null;
   toggle: () => void;
 }
 
 export function useVoice(opts: {
+  /** Effective Sarvam key (Settings, or SERVER_KEY for the school server's); empty disables Sarvam. */
+  sarvamKey?: string;
+  /** Sarvam needs the network; when offline the browser recognizer is used instead. */
+  online?: boolean;
   micLang: string;
+  /** Words Sarvam should listen for, e.g. the class's student names. */
+  keyterms?: readonly string[];
   onText: (text: string, meta: HeardMeta) => void;
-  /** Reading check: keep listening through pauses. */
+  /** Reading check: record through pauses, up to 2.5 minutes. */
   longForm?: boolean;
 }): VoiceState {
+  const sarvamKey = (opts.sarvamKey ?? '').trim();
+  const [transcribing, setTranscribing] = useState(false);
+  const [speechError, setSpeechError] = useState<string | null>(null);
+  const [lastMeta, setLastMeta] = useState<HeardMeta | null>(null);
   const startedAt = useRef(0);
+  /**
+   * A Sarvam key that was rejected or could not reach Sarvam. It is skipped and the mic falls
+   * back to the phone's own speech, instead of failing (and paying) on every tap. A new key is tried.
+   */
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  // Any 4xx is the service refusing this key or this request shape.
+  const isHardFailure = (msg: string): boolean => /rejected|\b4\d\d\b|Could not reach|unreachable/i.test(msg);
+  /**
+   * The key a recording was started with. The engine on offer can change while the teacher is
+   * speaking (the phone goes offline, a key is edited); the recording is sent with the key it
+   * began with, never with whatever happens to be current (SF-39).
+   */
+  const session = useRef<{ key: string } | null>(null);
+  const cloud = opts.online !== false;
+  const cloudRef = useRef(cloud);
+  cloudRef.current = cloud;
+  const keytermsRef = useRef(opts.keyterms);
+  keytermsRef.current = opts.keyterms;
+
+  const emit = (text: string, meta: HeardMeta): void => {
+    setLastMeta(meta);
+    opts.onText(text, meta);
+  };
+
+  const recorder = useRecorder((rec) => {
+    if (!rec.heardSpeech) {
+      setSpeechError('No speech heard. Tap the mic and speak.');
+      return;
+    }
+    const began = session.current;
+    session.current = null;
+    if (!began) {
+      setSpeechError('The recording could not be sent. Tap the mic and say it again.');
+      return;
+    }
+    if (!cloudRef.current) {
+      // Offline now: no audio leaves the phone.
+      setSpeechError('The phone went offline while you were speaking, so nothing was sent. Tap the mic and say it again.');
+      return;
+    }
+    setTranscribing(true);
+    const audioMs = (rec.chunks.reduce((n, c) => n + c.length, 0) / rec.sampleRate) * 1000;
+    // Sarvam takes at most 30 s per request: a long reading is sent in pieces, in order.
+    const pieces = splitSamples(resample(concatChunks(rec.chunks), rec.sampleRate), SARVAM.maxSeconds - 1);
+    const run = async (): Promise<void> => {
+      const sentAt = performance.now();
+      const texts: string[] = [];
+      for (const piece of pieces) {
+        const wav = encodeWav(piece);
+        const audio = new Blob([wav as Uint8Array<ArrayBuffer>], { type: 'audio/wav' });
+        const r = await transcribeWithSarvam({ audio, apiKey: began.key, micLang: opts.micLang, keyterms: keytermsRef.current });
+        if (r.text) texts.push(r.text);
+      }
+      const text = texts.join(' ').trim();
+      if (!text) throw new Error('No speech heard. Tap the mic and try again.');
+      emit(text, { engine: 'sarvam', latencyMs: performance.now() - sentAt, confidence: null, audioMs, signal: rec.signal });
+    };
+    run()
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : 'Sarvam failed';
+        if (isHardFailure(msg)) {
+          setFailedKey(began.key);
+          setSpeechError(`${msg} Switched to this phone's own speech recognition - tap the mic again.`);
+        } else setSpeechError(msg);
+      })
+      .finally(() => setTranscribing(false));
+  }, opts.longForm);
 
   const browser = useSpeechRecognition(
     opts.micLang,
     (text, conf) => {
-      opts.onText(text, { engine: 'browser', confidence: conf > 0 ? conf : null, audioMs: performance.now() - startedAt.current });
+      emit(text, { engine: 'browser', latencyMs: null, confidence: conf > 0 ? conf : null, audioMs: performance.now() - startedAt.current });
     },
     opts.longForm,
   );
 
-  const engine: VoiceEngine = browser.supported ? 'browser' : 'none';
+  // No audio leaves the phone while the app is offline.
+  const engine: VoiceEngine = sarvamKey !== '' && sarvamKey !== failedKey && cloud ? 'sarvam' : browser.supported ? 'browser' : 'none';
+  const recorded = engine === 'sarvam';
 
   const toggle = useCallback(() => {
-    if (!browser.listening) startedAt.current = performance.now();
-    if (engine === 'browser' || browser.listening) browser.toggle();
-  }, [engine, browser]);
+    setSpeechError(null);
+    // Stopping always works, whatever the engine on offer has become since the recording began.
+    if (recorder.recording) {
+      recorder.stop();
+      return;
+    }
+    if (browser.listening) {
+      browser.toggle();
+      return;
+    }
+    startedAt.current = performance.now();
+    if (engine === 'sarvam') {
+      if (transcribing) return;
+      session.current = { key: sarvamKey };
+      void recorder.start();
+    } else if (engine === 'browser') {
+      browser.toggle();
+    }
+  }, [engine, sarvamKey, recorder, transcribing, browser]);
+
+  const phase: VoicePhase = transcribing ? 'transcribing' : recorder.recording || browser.listening ? 'listening' : 'idle';
 
   return {
     engine,
-    phase: browser.listening ? 'listening' : 'idle',
-    level: browser.listening ? 0.5 : 0,
-    interim: browser.interim,
-    error: browser.error,
+    phase,
+    level: recorded ? recorder.level : browser.listening ? 0.5 : 0,
+    interim: engine === 'browser' ? browser.interim : '',
+    // After a fallback to the phone's speech, keep showing why (until the next tap clears it).
+    error: recorded ? (recorder.error ?? speechError) : (browser.error ?? speechError),
+    // A recording that came back with no text (key refused, service down, nothing heard) is not a
+    // microphone problem, and the teacher should not be told it is.
+    errorSource: (recorded ? recorder.error : browser.error) ? 'mic' : speechError ? 'speech' : null,
+    lastMeta,
     toggle,
   };
 }

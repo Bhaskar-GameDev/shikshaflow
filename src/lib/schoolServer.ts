@@ -13,7 +13,7 @@ export interface ServerInfo {
   needsSetup: boolean;
   setupAllowed: boolean;
   demo: boolean;
-  ai: { gemini: boolean; groq: boolean };
+  ai: { gemini: boolean; groq: boolean; sarvam: boolean };
   /** True when the server could not be reached at start-up and the last known details are used. */
   offlineAtStart?: boolean;
 }
@@ -108,7 +108,7 @@ export async function detectServer(timeoutMs = 2500): Promise<ServerInfo | null>
       needsSetup: !!body.needsSetup,
       setupAllowed: !!body.setupAllowed,
       demo: !!body.demo,
-      ai: { gemini: !!body.ai?.gemini, groq: !!body.ai?.groq },
+      ai: { gemini: !!body.ai?.gemini, groq: !!body.ai?.groq, sarvam: !!body.ai?.sarvam },
     };
     try {
       window.localStorage.setItem(INFO_KEY, JSON.stringify(info));
@@ -294,18 +294,19 @@ export async function api<T = Record<string, unknown>>(path: string, init: { met
 }
 
 /**
- * Where an AI request goes, and with which header. With the server key, the request goes
+ * Where an AI / speech request goes, and with which header. With the server key, the request goes
  * to the server's proxy with the staff session; with a key typed into Settings, straight to the
  * provider as before.
  */
 export function aiRoute(
-  provider: 'gemini' | 'groq-chat',
+  provider: 'gemini' | 'groq-chat' | 'sarvam-stt',
   key: string,
   direct: { url: string; headers: Record<string, string> },
   model = '',
 ): { url: string; headers: Record<string, string> } {
   if (key !== SERVER_KEY) return direct;
-  const path = provider === 'gemini' ? `gemini/${encodeURIComponent(model)}` : 'groq/chat';
+  const path =
+    provider === 'gemini' ? `gemini/${encodeURIComponent(model)}` : provider === 'groq-chat' ? 'groq/chat' : 'sarvam/stt';
   const t = sessionToken();
   return { url: `/api/proxy/${path}`, headers: t ? { authorization: `Bearer ${t}` } : {} };
 }
