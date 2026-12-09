@@ -78,8 +78,11 @@ const ABSENT_RE = phraseRegex([
 ]);
 const PRESENT_RE = phraseRegex(['upasthit', 'haazir', 'hazir', 'vacharu', 'vachadu', 'vachindi', 'presentu']);
 const MDM_RE = phraseRegex([
-  'mid day meal', 'midday meal', 'mid-day meal', 'mid day meals', 'm d m', 'madhyan bhojan',
-  'madhyahna bhojanam', 'mdm count', 'meal count',
+  'mid day meal', 'midday meal', 'mid-day meal', 'mid day meals', 'midday meals', 'mid-day meals',
+  'm d m', 'madhyan bhojan', 'madhyahna bhojanam', 'mdm count', 'meal count', 'meals count',
+  // The app's own vocabulary (and the follow-up matcher) treat these as the meal: keep the
+  // on-device parser in step with what Gemini is told.
+  'khana', 'bhojan', 'bhojanam', 'meal', 'meals',
 ]);
 const SMS_RE = phraseRegex(['text message', 'message', 'messages', 'msg', 'sandesh', 'sandesham', 's m s']);
 
