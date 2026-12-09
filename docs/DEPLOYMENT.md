@@ -20,8 +20,7 @@ ShikshaFlow runs in one of two modes. The app picks the mode by itself when it s
    | `SESSION_SECRET` | yes | At least 32 random characters, e.g. `openssl rand -base64 48`. Signs logins **and is mixed into every PIN hash** (see the warning below) |
    | `SETUP_TOKEN` | for first run | A one-time code for creating the first headteacher account. Remove it after setup |
    | `GEMINI_API_KEY` | optional | Gemini, understands commands |
-   | `SARVAM_API_KEY` | optional | Sarvam speech-to-text (Hindi / Telugu / Hinglish) |
-   | `GROQ_API_KEY` | optional | Groq Whisper speech-to-text and the Groq command parser |
+   | `GROQ_API_KEY` | optional | The Groq command parser |
    | `SHIKSHAFLOW_DEMO_SEED` | demo only | `1` = create the demo staff room (demo PINs 1111 / 2222 / 9999) and demo classes in an empty database. **Never on a real school's deployment** |
 
 3. **Delete any old `VITE_*` keys** (`VITE_GEMINI_API_KEY`, `VITE_SARVAM_API_KEY`, `VITE_GROQ_API_KEY`, `VITE_WISPR_API_KEY`) and
@@ -61,9 +60,8 @@ Check it: `https://<your-site>/api/health` should return `"configured":true,"rea
 - **Reading checks** are stored with the class register on the server. Each phone uploads its own and merges the
   others' by check, so two phones never overwrite each other. The merge only ever adds: checks dropped on one phone
   (for example with a removed student) can come back from another phone that still holds them.
-- Vercel limits request bodies to about 4.5 MB: a very large voice recording or register can be refused.
-- The Docker image (nginx) is a static build, so it runs in phone-only mode. Its Sarvam proxy uses the container's
-  own DNS servers and checks Sarvam's certificate, so it needs outbound DNS and HTTPS from the container.
+- Vercel limits request bodies to about 4.5 MB: a very large register can be refused.
+- The Docker image (nginx) is a static build, so it runs in phone-only mode.
 
 ## 2. Local development
 

@@ -8,13 +8,11 @@ import { shortTime, toISODate } from '../lib/dates';
 import { smsWaiting } from '../lib/smsQueue';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { useVoice, type HeardMeta } from '../voice/useVoice';
-import { effectiveGroqKey, effectiveSarvamKey } from '../types';
 import { AttendanceScreen } from './AttendanceScreen';
 import { ClassPlanCard } from './ClassPlanCard';
 import { DiffCard, TraceList } from './DiffCard';
 import { ReadingCheck, type ReadingPreset } from './ReadingCheck';
 import { RiskCard } from './RiskCard';
-import { NoiseMeter } from './NoiseMeter';
 import { SetupWizard } from './SetupWizard';
 
 /** The one example shown next to the speak button. */
@@ -130,7 +128,7 @@ export function VoiceHub({
     }
     if (store.answerByVoice(said)) return;
     // Only microphone input is gated for noise; typed text never is (SF-24).
-    const signal = meta === 'typed' ? null : meta === 'demo' ? demoSignal.current : meta.signal ?? null;
+    const signal = meta === 'demo' ? demoSignal.current : null;
     demoSignal.current = null;
     void store.runAgent(said, { signal, confidence: conf });
   };
@@ -138,10 +136,6 @@ export function VoiceHub({
   submitRef.current = submit;
 
   const voice = useVoice({
-    wisprKey: settings.wisprKey,
-    sarvamKey: effectiveSarvamKey(settings),
-    groqKey: effectiveGroqKey(settings),
-    online: store.online,
     micLang: settings.micLang,
     onText: (text, meta) => submitRef.current(text, meta.confidence, meta),
   });
@@ -188,18 +182,6 @@ export function VoiceHub({
     const m = heard.meta;
     if (m === 'demo') return 'Demo script';
     if (m === 'typed') return 'Typed / dictated';
-    if (m.engine === 'wispr') {
-      const secs = m.latencyMs !== null ? ` · ${(m.latencyMs / 1000).toFixed(2)}s` : '';
-      return `Transcribed by Wispr Flow${secs}${m.path === 'rest' ? ' · REST' : ''}`;
-    }
-    if (m.engine === 'sarvam') {
-      const secs = m.latencyMs !== null ? ` · ${(m.latencyMs / 1000).toFixed(2)}s` : '';
-      return `Transcribed by Sarvam AI${secs}`;
-    }
-    if (m.engine === 'groq') {
-      const secs = m.latencyMs !== null ? ` · ${(m.latencyMs / 1000).toFixed(2)}s` : '';
-      return `Transcribed by Groq Whisper${secs}${m.fallbackFrom ? ' · Sarvam failed, used backup' : ''}`;
-    }
     return "Heard by this phone's speech";
   })();
 
@@ -338,7 +320,7 @@ export function VoiceHub({
     [<Table2 key="i" size={18} aria-hidden />, 'Full register (Excel view)', 'Every sheet, cell by cell', () => onOpenPanel('sheet')],
   ];
 
-  const working = busy || voice.phase === 'transcribing';
+  const working = busy;
   const openTyping = (): void => {
     setTyping(true);
     window.setTimeout(() => boxRef.current?.focus(), 0);
@@ -451,11 +433,8 @@ export function VoiceHub({
           <div className="mt-2 rounded-lg border-2 border-danger/40 bg-danger-soft p-3" role="alert">
             <p className="flex items-start gap-2 text-sm font-semibold text-red-900">
               <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
-              {voice.errorSource === 'speech'
-                ? 'Your words could not be turned into text. You can still do it another way.'
-                : 'The microphone didn’t work. You can still do it another way.'}
+              The microphone didn’t work. You can still do it another way.
             </p>
-            {voice.errorSource === 'speech' && <p className="mt-1 text-xs text-red-900">{voice.error}</p>}
             <div className="mt-2 flex flex-wrap gap-2">
               <button type="button" onClick={openTyping} className="btn-ghost min-h-11">
                 <Keyboard size={16} aria-hidden />
@@ -466,12 +445,10 @@ export function VoiceHub({
                 Take attendance
               </button>
             </div>
-            {voice.errorSource !== 'speech' && (
-              <details className="mt-2 text-xs text-red-900">
-                <summary className="cursor-pointer font-semibold">Details</summary>
-                <p className="mt-1">{voice.error}</p>
-              </details>
-            )}
+            <details className="mt-2 text-xs text-red-900">
+              <summary className="cursor-pointer font-semibold">Details</summary>
+              <p className="mt-1">{voice.error}</p>
+            </details>
           </div>
         )}
         {typing && (
@@ -634,18 +611,10 @@ export function VoiceHub({
           <div className="text-xs text-slate-600">
             <p>
               <span className="font-semibold">Speech-to-text:</span>{' '}
-              {voice.engine === 'wispr'
-                ? 'Wispr Flow (online)'
-                : voice.engine === 'sarvam'
-                  ? 'Sarvam AI (online)'
-                  : voice.engine === 'groq'
-                    ? 'Groq Whisper (online)'
-                    : voice.engine === 'browser'
-                      ? 'this browser’s speech recognition'
-                      : 'not available in this browser'}
+              {voice.engine === 'browser' ? 'this browser’s speech recognition' : 'not available in this browser'}
             </p>
             {heardBadge && <p>Last update: {heardBadge}</p>}
-            <p className="mt-1">With an online speech or AI service, the audio or the words you say are sent to that service. Phone numbers and marks in the register are not.</p>
+            <p className="mt-1">With an online AI service, the words you say are sent to that service. Phone numbers and marks in the register are not.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
@@ -702,7 +671,6 @@ export function VoiceHub({
               ))}
             </div>
           </div>
-          <NoiseMeter level={voice.level} recording={voice.phase === 'listening'} last={voice.lastMeta?.signal ?? null} />
         </div>
       </details>
     </div>

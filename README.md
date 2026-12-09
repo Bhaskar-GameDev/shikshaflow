@@ -16,7 +16,7 @@ Demo logins: Lakshmi Ma'am (teacher) PIN `1111` · Ramesh Sir (teacher) PIN `222
 
 - **No secret keys and no `.env` file are required.** Attendance, meals, typed commands, review / save / undo and
   Excel import / export all work without any key. Typed commands are understood on the device.
-- **Optional keys** (voice transcription and the AI brain): headteacher login → Settings. They stay on that phone.
+- **Optional keys** (the AI brain): headteacher login → Settings. They stay on that phone.
   Without a key the app says so ("No AI key is set…") and keeps working.
 - The Docker image is a static build, so it runs in **phone-only mode**. For a school server with real accounts,
   one shared copy of every register and sync between phones, see [School server](#school-server-accounts-and-sync).
@@ -33,7 +33,7 @@ npm test               # 394 tests (408 with TEST_DATABASE_URL): parser, guardra
 
 No API key is needed. The on-device parser is deterministic TypeScript and needs no connection: typed commands,
 taps, review / save / undo and Excel import / export all work offline. Speech is the part that needs a network
-(see [Voice engines](#voice-engines)); offline, type the update or use a dictation keyboard.
+(see [Voice input](#voice-input)); offline, type the update or use a dictation keyboard.
 
 ## School server: accounts and sync
 
@@ -50,7 +50,7 @@ which mode it is in.
   phone gets the school copy plus its own attendance entries, and its version is kept as a backup.
 - **Server activity log.** Every event is stamped with the logged-in person and hash-chained on the server; the
   headteacher can check the chain is unbroken.
-- **No keys in the browser.** Gemini, Sarvam and Groq keys are server environment variables; phones call them through
+- **No keys in the browser.** Gemini and Groq keys are server environment variables; phones call them through
   `/api/proxy`, with per-person limits. `VITE_*` keys are no longer read: they were visible to anyone in the
   published JavaScript.
 
@@ -85,30 +85,13 @@ sitting, to see what works with no signal; it is never saved, so a reload is alw
 
 The header's **min saved** counter is a conservative estimate per save (`src/lib/timeSaved.ts`).
 
-## Voice engines
+## Voice input
 
-The mic uses the first of these that is available: **Wispr Flow -> Sarvam AI -> Groq Whisper -> the browser's own
-speech recognition**. The cloud engines are used only when online and only when a key is set (Settings in phone-only
-mode, server environment variables on a school server). The badge under the mic names the engine in use, and the
-card shows e.g. "Transcribed by Sarvam AI · 0.6s". If a key is rejected (any 4xx) or the service cannot be reached,
-that engine is skipped from then on and the mic says so: a failed Sarvam recording is retried on Groq when there is
-a Groq key, otherwise the teacher is asked to tap the mic and say it again.
+The mic button uses the browser's own speech recognition (Chrome / Edge; it needs internet on most phones). No
+audio is recorded or sent to an outside speech service by the app. In a browser with no speech recognition
+(Firefox, some in-app browsers) the mic says so and the teacher types instead.
 
-- **Sarvam AI (recommended)**: `saaras:v3`, `mode: translit` (`src/lib/sarvamTranscribe.ts`). It writes Hindi,
-  Telugu and Hinglish in Roman script.
-- **Groq Whisper**: `whisper-large-v3-turbo`, 16 kHz WAV (`src/lib/groqTranscribe.ts`).
-- **Browser speech** (Chrome / Edge): needs internet on most phones. In a browser with no speech recognition
-  (Firefox, some in-app browsers) the mic says so and the teacher types instead.
-- **Wispr Flow API (experimental, unverified)**: WebSocket first, REST if the socket fails
-  (`src/voice/wisprFlow.ts`). Wispr's API is invite-only and its docs could not be reached from the build
-  environment, so the message format has never been checked against the real service. Every endpoint and field is
-  in the `WISPR` block at the top of that file. Treat it as not working until someone with a developer account
-  confirms it.
-
-Recordings are resampled to 16 kHz with a low-pass filter first (`src/voice/wav.ts`). A recording keeps the
-engine and key it started with, even if Settings change while the teacher is speaking.
-
-**Hindi and Telugu script.** If an engine returns देवनागरी or తెలుగు instead of Roman letters, the transcript is
+**Hindi and Telugu script.** If the mic returns देवनागरी or తెలుగు instead of Roman letters, the transcript is
 romanised on the phone before parsing (`src/agent/translit.ts`), so "रवि कुमार और सीता अब्सेंट हैं" is read the
 same as "Ravi Kumar aur Sita absent hain". This is a pronunciation-level conversion matched against the class
 list by sound; unusual spellings can still miss, and then the agent asks.
@@ -239,21 +222,19 @@ follow-up reply, the change waiting to be confirmed (names and values included).
 the phone numbers and marks already saved in the register are not sent. The key is kept in this browser's
 `localStorage`, which is fine for a demo but not for a shared computer.
 
-## Recommended keys: Sarvam for voice, Gemini for the brain
+## Recommended key: Gemini for the brain
 
 ```
-SARVAM_API_KEY=...   # speech to text (Hindi / Telugu / Hinglish in Roman script)
 GEMINI_API_KEY=...   # understands the command (src/agent/geminiParser.ts)
 ```
 
-On a school server these are server environment variables (never sent to phones). In phone-only mode, type them
+On a school server this is a server environment variable (never sent to phones). In phone-only mode, type it
 into Settings (headteacher login). Command parsing order: Gemini -> Groq -> on-device
 parser. The AI only extracts meaning into a strict JSON shape that is re-validated and then checked against the
 transcript (`src/agent/verify.ts`); name matching, guardrails and the diff stay deterministic. What the AI
 service receives is the same as in Groq mode above: the words spoken (including any name, mark or phone number the
 teacher said aloud), the tab and column names, and the pending change on a follow-up. The class list and the phone
-numbers and marks already in the register are not sent. If a voice key is rejected or unreachable, the mic switches
-to the next engine (in the end the phone's own speech) and says so.
+numbers and marks already in the register are not sent.
 
 ## Daily home and manual attendance
 
@@ -271,7 +252,7 @@ entered) and opens the class in one tap, with a "School overview" button to come
 
 Wording is deliberately literal: a save is "Saved on this phone" until the server has it (the header badge shows
 what is still waiting to upload), a parent message is a draft until the teacher sends it from their own SMS app, and with an online
-speech or AI key the audio or words spoken are sent to that service.
+AI key the words spoken are sent to that service.
 
 The spreadsheet view ("Full register (Excel view)") still edits cells directly, like a spreadsheet.
 
@@ -289,9 +270,8 @@ class, the register date, a short summary of the pending preview and any open qu
 - If the AI fails mid-correction the preview is kept and a recovery message is shown. The card's
   "How this was handled" list shows which parser handled the turn (Gemini, Groq or on-device) and what failed.
 
-Voice keys work the same way: `SARVAM_API_KEY` / `GROQ_API_KEY` on the school server, or Settings in phone-only
-mode. A key saved in Settings overrides the server's. The engines and their order are under
-[Voice engines](#voice-engines).
+AI keys work the same way: `GEMINI_API_KEY` / `GROQ_API_KEY` on the school server, or Settings in phone-only
+mode. A key saved in Settings overrides the server's.
 
 ## Data on this phone: backup, import and two tabs
 
@@ -322,15 +302,13 @@ mode. A key saved in Settings overrides the server's. The engines and their orde
 
 ## What is real and what is not
 
-- **Noise meter** - real. It shows the live mic level while recording and, after, how far the voice rose above the
-  background in that recording (`src/voice/signal.ts`). A phone mic cannot give calibrated decibels, so this is a
-  signal-to-noise ratio, not a sound level. The *Noisy class* demo uses a simulated recording and says so.
+- **Noise gate** - the *Noisy class* demo uses a simulated recording level and says so (`src/agent/noise.ts`).
+  The browser mic gives no audio level, so only its confidence and garbled transcripts are checked.
 - **Sync** - real when a school server is configured (see above). In phone-only mode nothing is uploaded and the
   badge says "This phone only".
-- **Reading check** - uses every voice engine (Sarvam, Groq, browser) in long-form mode: pauses up to 5 s and
-  readings up to 2.5 minutes. The demo reading is shown but never saved. On a school server, reading checks travel
+- **Reading check** - uses the browser mic in continuous mode, so pauses do not cut the child off. The demo
+  reading is shown but never saved. On a school server, reading checks travel
   with the class register and are merged by check, so two phones never overwrite each other's.
-- **Wispr Flow** - protocol unverified (see [Voice engines](#voice-engines)).
 - **"Try it offline (until reload)"** under *Demo and troubleshooting* is a test switch for the offline path. It is
   not saved.
 - **Phone-only logins** - PINs on the device keep colleagues out of each other's registers on a shared phone. They
@@ -374,6 +352,4 @@ docker compose up -d --build
 
 Then open http://localhost:8080.
 
-`nginx.conf` is installed as a template: when the container starts, the Sarvam proxy (`/sarvam-api/`) is pointed
-at the DNS servers the container itself uses, so it works with plain `docker run` as well as Compose, and it
-checks Sarvam's certificate before forwarding a recording.
+`nginx.conf` is installed as a template and serves the static build with the security headers.

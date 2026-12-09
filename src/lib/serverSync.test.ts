@@ -74,7 +74,7 @@ async function makePhone(name: string): Promise<Phone> {
   g.window.location = { protocol: 'https:' };
   const win = g.window;
   const [sync, storageMod, server, audit] = await Promise.all([import('./serverSync'), import('../store/storage'), import('./schoolServer'), import('./audit')]);
-  server.setServerInfoForTests({ configured: true, reachable: true, needsSetup: false, setupAllowed: false, demo: true, ai: { gemini: false, groq: false, sarvam: false } });
+  server.setServerInfoForTests({ configured: true, reachable: true, needsSetup: false, setupAllowed: false, demo: true, ai: { gemini: false, groq: false } });
   return { name, win, storage, sync, storageMod, server, audit };
 }
 

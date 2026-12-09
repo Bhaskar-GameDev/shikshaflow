@@ -38,10 +38,7 @@ function productionHeaders(): Record<string, string> {
 
 export default defineConfig(({ mode }) => ({
   plugins: mode === 'single' ? [react(), viteSingleFile()] : [react(), schoolServer(mode), serviceWorkerPlugin()],
-  // Dev and preview servers forward /sarvam-api to Sarvam, so the browser never makes a cross-site
-  // call that Sarvam might block (CORS). The key still travels in the request header only.
-  server: { proxy: { '/sarvam-api': { target: 'https://api.sarvam.ai', changeOrigin: true, rewrite: (p) => p.replace(/^\/sarvam-api/, '') } } },
-  preview: { headers: productionHeaders(), proxy: { '/sarvam-api': { target: 'https://api.sarvam.ai', changeOrigin: true, rewrite: (p) => p.replace(/^\/sarvam-api/, '') } } },
+  preview: { headers: productionHeaders() },
   // The assessment evidence under docs/ holds one-off audit scripts, not part of the test suite.
   test: { exclude: [...configDefaults.exclude, 'docs/**'] },
   build: {

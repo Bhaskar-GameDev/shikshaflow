@@ -17,7 +17,6 @@ export interface ServerEnv {
   SETUP_TOKEN?: string;
   GEMINI_API_KEY?: string;
   GROQ_API_KEY?: string;
-  SARVAM_API_KEY?: string;
   /** "1": create the demo staff room (demo PINs) when the database has no staff. Never for a real school. */
   SHIKSHAFLOW_DEMO_SEED?: string;
 }
@@ -38,8 +37,8 @@ const DEMO_STAFF: { id: string; name: string; role: Role; classes: string[]; pin
 ];
 
 const MAX_JSON_BYTES = 4 * 1024 * 1024;
-// Vercel functions accept request bodies up to about 4.5 MB (about two minutes of 16 kHz WAV).
-const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
+// Vercel functions accept request bodies up to about 4.5 MB.
+const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const LABEL_RE = /^[A-Za-z0-9 _-]{1,20}$/;
 const NAME_RE = /^[\p{L}\p{M} .'’-]{2,40}$/u;
 const MODEL_RE = /^[a-z0-9][a-z0-9.\-]{1,60}$/;
@@ -176,7 +175,7 @@ export function createApp({ store, env, fetch: doFetch = fetch, now = Date.now }
       needsSetup,
       setupAllowed: !!env.SETUP_TOKEN,
       demo: env.SHIKSHAFLOW_DEMO_SEED === '1',
-      ai: { gemini: !!env.GEMINI_API_KEY, groq: !!env.GROQ_API_KEY, sarvam: !!env.SARVAM_API_KEY },
+      ai: { gemini: !!env.GEMINI_API_KEY, groq: !!env.GROQ_API_KEY },
     });
   }
 
@@ -359,14 +358,14 @@ export function createApp({ store, env, fetch: doFetch = fetch, now = Date.now }
     return json(200, verifyChain(await s.allAudit()));
   }
 
-  /** Forwards an AI or speech request with the server's key. The key never reaches the browser. */
-  async function proxy(req: Request, s: Store, user: StaffRow, target: 'gemini' | 'groq-chat' | 'groq-stt' | 'sarvam-stt', model = ''): Promise<Response> {
-    await limit(s, `ai-min:${user.id}`, 60_000, 30, 'Too many voice requests in a minute. Wait a moment.');
-    await limit(s, `ai-day:${user.id}`, 24 * 60 * 60_000, 1500, 'Today’s voice limit for this account is used up.');
+  /** Forwards an AI request with the server's key. The key never reaches the browser. */
+  async function proxy(req: Request, s: Store, user: StaffRow, target: 'gemini' | 'groq-chat', model = ''): Promise<Response> {
+    await limit(s, `ai-min:${user.id}`, 60_000, 30, 'Too many AI requests in a minute. Wait a moment.');
+    await limit(s, `ai-day:${user.id}`, 24 * 60 * 60_000, 1500, 'Today’s AI limit for this account is used up.');
     const len = Number(req.headers.get('content-length') ?? '0');
-    if (len > MAX_AUDIO_BYTES) throw new HttpError(413, 'The recording is too long.');
+    if (len > MAX_BODY_BYTES) throw new HttpError(413, 'The request is too large.');
     const body = await req.arrayBuffer();
-    if (body.byteLength > MAX_AUDIO_BYTES) throw new HttpError(413, 'The recording is too long.');
+    if (body.byteLength > MAX_BODY_BYTES) throw new HttpError(413, 'The request is too large.');
     const type = req.headers.get('content-type') ?? 'application/json';
     let url: string;
     const headers: Record<string, string> = { 'content-type': type };
@@ -375,14 +374,10 @@ export function createApp({ store, env, fetch: doFetch = fetch, now = Date.now }
       if (!MODEL_RE.test(model)) throw new HttpError(400, 'Unknown model.');
       url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
       headers['x-goog-api-key'] = env.GEMINI_API_KEY;
-    } else if (target === 'groq-chat' || target === 'groq-stt') {
-      if (!env.GROQ_API_KEY) throw new HttpError(503, 'Groq is not set up on the school server.');
-      url = target === 'groq-chat' ? 'https://api.groq.com/openai/v1/chat/completions' : 'https://api.groq.com/openai/v1/audio/transcriptions';
-      headers.authorization = `Bearer ${env.GROQ_API_KEY}`;
     } else {
-      if (!env.SARVAM_API_KEY) throw new HttpError(503, 'Sarvam is not set up on the school server.');
-      url = 'https://api.sarvam.ai/speech-to-text';
-      headers['api-subscription-key'] = env.SARVAM_API_KEY;
+      if (!env.GROQ_API_KEY) throw new HttpError(503, 'Groq is not set up on the school server.');
+      url = 'https://api.groq.com/openai/v1/chat/completions';
+      headers.authorization = `Bearer ${env.GROQ_API_KEY}`;
     }
     let upstream: Response;
     try {
@@ -427,8 +422,6 @@ export function createApp({ store, env, fetch: doFetch = fetch, now = Date.now }
     if (a === 'proxy' && m === 'POST') {
       if (b === 'gemini' && c) return proxy(req, s, user, 'gemini', c);
       if (b === 'groq' && c === 'chat') return proxy(req, s, user, 'groq-chat');
-      if (b === 'groq' && c === 'stt') return proxy(req, s, user, 'groq-stt');
-      if (b === 'sarvam' && c === 'stt') return proxy(req, s, user, 'sarvam-stt');
     }
     throw new HttpError(404, 'Not found.');
   }
