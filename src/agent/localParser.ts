@@ -27,7 +27,7 @@ import {
  * Zero-key local parser. Deterministic TypeScript, no network, no API key:
  * this is what makes ShikshaFlow usable in a school with no connectivity.
  *
- * Speech-to-text (Wispr Flow, the browser mic) rarely emits punctuation, so the
+ * Speech-to-text (a dictation app, the browser mic) rarely emits punctuation, so the
  * parser is a keyword-driven state machine over tokens rather than a
  * comma-splitter. "ravi kumar aur sita absent hain 10 present mdm 9" parses the
  * same with or without commas.

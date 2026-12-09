@@ -10,7 +10,7 @@ import type { Store } from './types.js';
  *   DATABASE_URL            Postgres connection string (Neon, Supabase, Vercel Postgres...)
  *   SESSION_SECRET          at least 32 random characters; signs sessions and peppers PINs
  *   SETUP_TOKEN             one-time code for creating the first headteacher account
- *   GEMINI_API_KEY, GROQ_API_KEY, SARVAM_API_KEY   AI / speech keys (server-side only)
+ *   GEMINI_API_KEY, GROQ_API_KEY   AI keys (server-side only)
  *   SHIKSHAFLOW_DEMO_SEED=1 demo staff room with demo PINs (demo deployments only)
  *   SHIKSHAFLOW_DEV_MEMORY=1  in-memory database for local development (data lost on restart)
  */
@@ -29,7 +29,6 @@ export function serverFromEnv(env: NodeJS.ProcessEnv = process.env): Handler {
     SETUP_TOKEN: env.SETUP_TOKEN,
     GEMINI_API_KEY: env.GEMINI_API_KEY,
     GROQ_API_KEY: env.GROQ_API_KEY,
-    SARVAM_API_KEY: env.SARVAM_API_KEY,
     SHIKSHAFLOW_DEMO_SEED: env.SHIKSHAFLOW_DEMO_SEED,
   };
   cached = createApp({ store: storeFromEnv(env), env: serverEnv });

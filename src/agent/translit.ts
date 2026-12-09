@@ -1,8 +1,7 @@
 /**
  * Devanagari and Telugu script -> the romanised Hindi / Telugu the on-device parser reads (SF-26).
  *
- * Cloud speech engines (Groq Whisper with language=hi/te, sometimes Sarvam) answer in native
- * script, and teachers type in it too. The on-device parser only knows Roman letters, so
+ * The browser mic set to Hindi or Telugu answers in native script, and teachers type in it too. The on-device parser only knows Roman letters, so
  * "रवि नहीं आया" used to be "not understood". This is a spelling conversion, not a translation:
  * "रवि नहीं आया" -> "ravi nahin aaya", "రవి రాలేదు" -> "ravi raaledu". Names come out close enough
  * for the roster's fuzzy/phonetic matching ("सीता" -> "sita").

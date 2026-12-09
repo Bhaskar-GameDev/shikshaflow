@@ -228,11 +228,9 @@ export function loadSettings(): Settings {
     micLang: pick('micLang'),
     smsLang: smsLang === 'hi' || smsLang === 'te' || smsLang === 'en' || smsLang === 'auto' ? smsLang : 'auto',
     // "Simulate offline" is a demo switch for this sitting only. Saved, it left the app quietly
-    // offline (no AI, no cloud speech) after the next reload with nothing to say why.
+    // offline (no AI) after the next reload with nothing to say why.
     online: true,
     autoRun: pick('autoRun'),
-    wisprKey: pick('wisprKey'),
-    sarvamKey: pick('sarvamKey'),
     geminiKey: pick('geminiKey'),
   };
 }

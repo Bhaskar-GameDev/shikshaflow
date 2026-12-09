@@ -27,8 +27,6 @@ const SMS_LANGS: { value: SmsLangSetting; label: string }[] = [
 ];
 
 export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = true }: SettingsModalProps) {
-  const [wisprKey, setWisprKey] = useState(settings.wisprKey);
-  const [sarvamKey, setSarvamKey] = useState(settings.sarvamKey);
   const [geminiKey, setGeminiKey] = useState(settings.geminiKey);
   const [groqKey, setGroqKey] = useState(settings.groqKey);
   const [groqModel, setGroqModel] = useState(settings.groqModel);
@@ -38,8 +36,6 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
 
   useEffect(() => {
     if (!open) return undefined;
-    setWisprKey(settings.wisprKey);
-    setSarvamKey(settings.sarvamKey);
     setGeminiKey(settings.geminiKey);
     setGroqKey(settings.groqKey);
     setGroqModel(settings.groqModel);
@@ -67,7 +63,7 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
-          onSave({ wisprKey: wisprKey.trim(), sarvamKey: sarvamKey.trim(), geminiKey: geminiKey.trim(), groqKey: groqKey.trim(), groqModel: groqModel.trim() || DEFAULT_GROQ_MODEL, micLang, smsLang });
+          onSave({ geminiKey: geminiKey.trim(), groqKey: groqKey.trim(), groqModel: groqModel.trim() || DEFAULT_GROQ_MODEL, micLang, smsLang });
           onClose();
         }}
       >
@@ -83,27 +79,6 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
 
         <div className="space-y-5 p-4">
           {canEditKeys && (<>
-          <div>
-            <label htmlFor="sarvam-key" className="flex items-center gap-2 text-sm font-bold text-slate-800">
-              <KeyRound size={16} aria-hidden />
-              Sarvam AI speech key <span className="font-normal text-slate-500">(recommended)</span>
-            </label>
-            <input
-              id="sarvam-key"
-              type={reveal ? 'text' : 'password'}
-              value={sarvamKey}
-              onChange={(e) => setSarvamKey(e.target.value)}
-              placeholder={server?.ai.sarvam ? 'Using the school server’s key' : 'From dashboard.sarvam.ai → API keys'}
-              autoComplete="off"
-              spellCheck={false}
-              className="mt-1 h-12 w-full rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"
-            />
-            <p className="mt-1 text-xs text-slate-500">
-              The mic sends audio to Sarvam AI, which writes Hindi, Telugu and Hinglish in Roman script. If Sarvam fails, the same
-              recording goes to Groq Whisper (when a Groq key is set). Stored only in this browser.
-            </p>
-          </div>
-
           <div>
             <label htmlFor="gemini-key" className="flex items-center gap-2 text-sm font-bold text-slate-800">
               <KeyRound size={16} aria-hidden />
@@ -125,30 +100,6 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
             </p>
           </div>
 
-          <div>
-            <label htmlFor="wispr-key" className="flex items-center gap-2 text-sm font-bold text-slate-800">
-              <KeyRound size={16} aria-hidden />
-              Wispr Flow API key <span className="font-normal text-slate-500">(experimental)</span>
-            </label>
-            <input
-              id="wispr-key"
-              type={reveal ? 'text' : 'password'}
-              value={wisprKey}
-              onChange={(e) => setWisprKey(e.target.value)}
-              placeholder="From platform.wisprflow.ai → API Keys"
-              autoComplete="off"
-              spellCheck={false}
-              className="mt-1 h-12 w-full rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"
-            />
-            <p className="mt-1 text-xs text-slate-500">
-              {wisprKey.trim()
-                ? 'The mic records and sends audio to the Wispr Flow API (WebSocket, REST fallback).'
-                : 'Empty = mock mode: the mic uses the browser\'s speech recognition until a Wispr key is added.'}{' '}
-              Stored only in this browser. Experimental: the message format has not yet been checked against Wispr&rsquo;s
-              current API documentation; if it fails, the mic switches to the next voice option automatically.
-            </p>
-          </div>
-
           <div
             className={`flex items-start gap-3 rounded-lg border-2 p-3 ${
               usingAi ? 'border-indigo-300 bg-ink-soft/50' : 'border-confirm bg-confirm-soft/60'
@@ -160,7 +111,7 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
               <p className="text-slate-700">
                 {usingAi
                   ? `Commands are understood by ${usingGemini ? 'Gemini' : 'Groq'}. If it is unreachable or answers off-schema, the on-device parser takes over automatically.`
-                  : 'Typed commands are understood on this phone, with no key and no internet. If an online speech service is set above, audio you speak is still sent to that service.'}
+                  : 'Commands are understood on this phone, with no key and no internet.'}
               </p>
             </div>
           </div>
@@ -227,8 +178,8 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
               ))}
             </select>
             <p className="mt-1 text-xs text-slate-500">
-              Only for the built-in mic button. With Wispr Flow, set Wispr to type in English / Roman script - the local parser reads
-              Roman script; Hindi or Telugu script needs Groq mode.
+              Only for the built-in mic button, which uses this browser&rsquo;s speech recognition. The on-device parser reads
+              Roman script best; English (India) works for Hinglish / Tenglish.
             </p>
           </div>
 

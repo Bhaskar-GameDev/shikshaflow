@@ -2,7 +2,7 @@
 # Then open http://localhost:8080
 #
 # No keys and no .env file are needed. This image is a static build (nginx), so it runs in
-# phone-only mode: data stays on each phone, demo logins. Voice and AI keys, if wanted, are
+# phone-only mode: data stays on each phone, demo logins. AI keys, if wanted, are
 # typed into Settings on the phone. For a school server with accounts and sync, see
 # docs/DEPLOYMENT.md (Vercel + Postgres).
 services:
