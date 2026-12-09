@@ -28,6 +28,7 @@ describe('Gemini command parser', () => {
     expect((init.headers as Record<string, string>)['x-goog-api-key']).toBe('AIza_test');
     const body = JSON.parse(init.body as string);
     expect(body.generationConfig.responseMimeType).toBe('application/json');
+    expect(body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'low' });
     expect(body.systemInstruction.parts[0].text).toContain('MDM_Log');
   });
 
@@ -59,6 +60,38 @@ describe('Gemini busy handling', () => {
     await parseWithGemini(args);
     const urls = (fetchMock.mock.calls as unknown as [string][]).map((c) => c[0]);
     expect(urls[2]).toBe(GEMINI.url(GEMINI.fallbackModels[0]));
+  });
+
+  it('hands over to the next model when one gives no answer in time', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn((url: string, init: RequestInit) =>
+        url === GEMINI.url(GEMINI.defaultModel)
+          ? new Promise<Response>((_, reject) => init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))
+          : Promise.resolve(geminiReply(intentJson)),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      let info: { model: string; ms: number } | null = null;
+      const pending = parseWithGemini({ ...args, onAnswered: (i) => (info = i) });
+      await vi.advanceTimersByTimeAsync(GEMINI.timeoutMs + 10);
+      expect((await pending).mdmCount).toBe(30);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(info).toEqual({ model: GEMINI.fallbackModels[0], ms: expect.any(Number) });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('asks again without the thinking setting when a model refuses it', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'Thinking level is not supported for this model.' } }), { status: 400 }))
+      .mockResolvedValueOnce(geminiReply(intentJson));
+    vi.stubGlobal('fetch', fetchMock);
+    expect((await parseWithGemini({ ...args, model: 'old-flash' })).mdmCount).toBe(30);
+    const bodies = (fetchMock.mock.calls as unknown as [string, RequestInit][]).map((c) => JSON.parse(c[1].body as string));
+    expect(bodies[0].generationConfig.thinkingConfig).toBeDefined();
+    expect(bodies[1].generationConfig.thinkingConfig).toBeUndefined();
   });
 
   it('does not retry a rejected key', async () => {
