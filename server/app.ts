@@ -296,7 +296,7 @@ export function createApp({ store, env, fetch: doFetch = fetch, now = Date.now }
     const workbook: Record<string, unknown> = { ...sent, classLabel: label, reading: cleanReading(sent.reading) };
     const fileName = String(workbook.fileName).slice(0, 120);
     const res = await s.putClass(label, { workbook, history: cleanHistory(body?.history), fileName }, baseRev, user.name);
-    if (!res.ok) {
+    if (res.ok === false) {
       return json(409, { error: `Class ${label} was changed on another device. Your copy was not saved over it.`, current: res.current });
     }
     await log(s, user, baseRev === 0 ? 'class_create' : 'sync_save', baseRev === 0 ? `Class ${label} saved to the school server` : `Class ${label} saved (version ${res.rev})`, label);
