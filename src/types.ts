@@ -108,7 +108,6 @@ export interface SyncRecord {
 export type SmsLangSetting = 'auto' | Lang;
 
 export interface Settings {
-  groqKey: string;
   groqModel: string;
   muted: boolean;
   micLang: string;
@@ -116,42 +115,35 @@ export interface Settings {
   online: boolean;
   /** Run the agent as soon as a dictation app (Wispr Flow) finishes typing into the command box. */
   autoRun: boolean;
-  /** Sarvam AI speech-to-text key. Empty -> the school server's key, if it has one, else the phone's own speech. */
-  sarvamKey: string;
-  /** Google Gemini key for understanding commands. Empty -> the school server's key, if it has one. */
-  geminiKey: string;
 }
 
 export const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
 
 /**
- * Which key an AI / speech call uses. A key typed into Settings (single-device, self-hosted use)
- * wins; otherwise, when the school server holds a key for that service, SERVER_KEY routes the call
- * through the server's proxy. Keys are never built into the app any more: `VITE_*` keys ended up
- * in the public JavaScript bundle for anyone to copy (SF-13).
+ * Which key an AI / speech call uses: when the school server holds a key for that service,
+ * SERVER_KEY routes the call through the server's proxy; otherwise the service is off. Keys live
+ * only on the server: keys typed into the browser sat in localStorage per device, and the old
+ * `VITE_*` keys ended up in the public JavaScript bundle for anyone to copy (SF-13).
  */
-export function effectiveGroqKey(settings: Pick<Settings, 'groqKey'>): string {
-  return settings.groqKey.trim() || (serverInfo()?.ai.groq ? SERVER_KEY : '');
+export function effectiveGroqKey(): string {
+  return serverInfo()?.ai.groq ? SERVER_KEY : '';
 }
 
-export function effectiveGeminiKey(settings: Pick<Settings, 'geminiKey'>): string {
-  return settings.geminiKey.trim() || (serverInfo()?.ai.gemini ? SERVER_KEY : '');
+export function effectiveGeminiKey(): string {
+  return serverInfo()?.ai.gemini ? SERVER_KEY : '';
 }
 
-export function effectiveSarvamKey(settings: Pick<Settings, 'sarvamKey'>): string {
-  return settings.sarvamKey.trim() || (serverInfo()?.ai.sarvam ? SERVER_KEY : '');
+export function effectiveSarvamKey(): string {
+  return serverInfo()?.ai.sarvam ? SERVER_KEY : '';
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  groqKey: '',
   groqModel: DEFAULT_GROQ_MODEL,
   muted: false,
   micLang: 'en-IN',
   smsLang: 'auto',
   online: true,
   autoRun: true,
-  sarvamKey: '',
-  geminiKey: '',
 };
 
 export const SMS_TAB = 'SMS Queue';

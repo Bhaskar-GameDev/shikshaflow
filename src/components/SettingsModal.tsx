@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useModalFocus } from '../hooks/useModalFocus';
-import { Cpu, Eye, EyeOff, KeyRound, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Cpu, Sparkles, X } from 'lucide-react';
 import { serverInfo } from '../lib/schoolServer';
-import { DEFAULT_GROQ_MODEL, LANG_LABEL, type Settings, type SmsLangSetting } from '../types';
+import { LANG_LABEL, type Settings, type SmsLangSetting } from '../types';
 
 interface SettingsModalProps {
   open: boolean;
-  /** API keys are headteacher-only. */
-  canEditKeys?: boolean;
   settings: Settings;
   onSave: (patch: Partial<Settings>) => void;
   onClose: () => void;
@@ -26,32 +24,22 @@ const SMS_LANGS: { value: SmsLangSetting; label: string }[] = [
   { value: 'en', label: LANG_LABEL.en },
 ];
 
-export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = true }: SettingsModalProps) {
-  const [sarvamKey, setSarvamKey] = useState(settings.sarvamKey);
-  const [geminiKey, setGeminiKey] = useState(settings.geminiKey);
-  const [groqKey, setGroqKey] = useState(settings.groqKey);
-  const [groqModel, setGroqModel] = useState(settings.groqModel);
+export function SettingsModal({ open, settings, onSave, onClose }: SettingsModalProps) {
   const [micLang, setMicLang] = useState(settings.micLang);
   const [smsLang, setSmsLang] = useState<SmsLangSetting>(settings.smsLang);
-  const [reveal, setReveal] = useState(false);
 
   useEffect(() => {
     if (!open) return undefined;
-    setSarvamKey(settings.sarvamKey);
-    setGeminiKey(settings.geminiKey);
-    setGroqKey(settings.groqKey);
-    setGroqModel(settings.groqModel);
     setMicLang(settings.micLang);
     setSmsLang(settings.smsLang);
-    setReveal(false);
     return undefined;
   }, [open, settings]);
   const dialogRef = useModalFocus<HTMLFormElement>(open, onClose);
 
   if (!open) return null;
   const server = serverInfo();
-  const usingGemini = geminiKey.trim() !== '' || !!server?.ai.gemini;
-  const usingGroq = !usingGemini && (groqKey.trim() !== '' || !!server?.ai.groq);
+  const usingGemini = !!server?.ai.gemini;
+  const usingGroq = !usingGemini && !!server?.ai.groq;
   const usingAi = usingGemini || usingGroq;
 
   return (
@@ -65,7 +53,7 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
-          onSave({ sarvamKey: sarvamKey.trim(), geminiKey: geminiKey.trim(), groqKey: groqKey.trim(), groqModel: groqModel.trim() || DEFAULT_GROQ_MODEL, micLang, smsLang });
+          onSave({ micLang, smsLang });
           onClose();
         }}
       >
@@ -80,50 +68,6 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
         </header>
 
         <div className="space-y-5 p-4">
-          {canEditKeys && (<>
-          <div>
-            <label htmlFor="sarvam-key" className="flex items-center gap-2 text-sm font-bold text-slate-800">
-              <KeyRound size={16} aria-hidden />
-              Sarvam AI speech key <span className="font-normal text-slate-500">(recommended)</span>
-            </label>
-            <input
-              id="sarvam-key"
-              type={reveal ? 'text' : 'password'}
-              value={sarvamKey}
-              onChange={(e) => setSarvamKey(e.target.value)}
-              placeholder={server?.ai.sarvam ? 'Using the school server’s key' : 'From dashboard.sarvam.ai → API keys'}
-              autoComplete="off"
-              spellCheck={false}
-              className="mt-1 h-12 w-full rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"
-            />
-            <p className="mt-1 text-xs text-slate-500">
-              The mic sends audio to Sarvam AI, which writes Hindi, Telugu and Hinglish in Roman script and listens for the
-              class&rsquo;s student names. Without a key, or if Sarvam fails, the mic uses this browser&rsquo;s speech recognition.
-              Stored only in this browser.
-            </p>
-          </div>
-
-          <div>
-            <label htmlFor="gemini-key" className="flex items-center gap-2 text-sm font-bold text-slate-800">
-              <KeyRound size={16} aria-hidden />
-              Google Gemini key <span className="font-normal text-slate-500">(AI brain)</span>
-            </label>
-            <input
-              id="gemini-key"
-              type={reveal ? 'text' : 'password'}
-              value={geminiKey}
-              onChange={(e) => setGeminiKey(e.target.value)}
-              placeholder={server?.ai.gemini ? 'Using the school server’s key' : 'From aistudio.google.com → Get API key'}
-              autoComplete="off"
-              spellCheck={false}
-              className="mt-1 h-12 w-full rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"
-            />
-            <p className="mt-1 text-xs text-slate-500">
-              Gemini turns what the teacher said into register changes. Only the words spoken and tab/column names are sent; phone
-              numbers and marks are not. Stored only in this browser.
-            </p>
-          </div>
-
           <div
             className={`flex items-start gap-3 rounded-lg border-2 p-3 ${
               usingAi ? 'border-indigo-300 bg-ink-soft/50' : 'border-confirm bg-confirm-soft/60'
@@ -131,59 +75,14 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
           >
             {usingAi ? <Sparkles size={20} className="mt-0.5 shrink-0 text-ink" aria-hidden /> : <Cpu size={20} className="mt-0.5 shrink-0 text-confirm-dark" aria-hidden />}
             <div className="text-sm">
-              <p className="font-bold text-slate-900">{usingGemini ? 'AI brain: Google Gemini' : usingGroq ? 'AI brain: Groq' : 'On-device mode (no key needed)'}</p>
+              <p className="font-bold text-slate-900">{usingGemini ? 'AI brain: Google Gemini' : usingGroq ? 'AI brain: Groq' : 'On-device mode'}</p>
               <p className="text-slate-700">
                 {usingAi
-                  ? `Commands are understood by ${usingGemini ? 'Gemini' : 'Groq'}. If it is unreachable or answers off-schema, the on-device parser takes over automatically.`
-                  : 'Typed commands are understood on this phone, with no key and no internet. If an online speech service is set above, audio you speak is still sent to that service.'}
+                  ? `Commands are understood by ${usingGemini ? 'Gemini' : 'Groq'} through the school server. If it is unreachable or answers off-schema, the on-device parser takes over automatically.`
+                  : 'Typed commands are understood on this phone, with no internet needed. AI and speech keys are managed on the school server, not on this device.'}
               </p>
             </div>
           </div>
-
-          <div>
-            <label htmlFor="groq-key" className="flex items-center gap-2 text-sm font-bold text-slate-800">
-              <KeyRound size={16} aria-hidden />
-              Groq API key <span className="font-normal text-slate-500">(optional)</span>
-            </label>
-            <div className="mt-1 flex gap-2">
-              <input
-                id="groq-key"
-                type={reveal ? 'text' : 'password'}
-                value={groqKey}
-                onChange={(e) => setGroqKey(e.target.value)}
-                placeholder={server?.ai.groq ? "Using the school server’s key" : "gsk_…"}
-                autoComplete="off"
-                spellCheck={false}
-                className="h-12 min-w-0 flex-1 rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"
-              />
-              <button type="button" className="btn-ghost" onClick={() => setReveal((r) => !r)} aria-pressed={reveal}>
-                {reveal ? <EyeOff size={18} aria-hidden /> : <Eye size={18} aria-hidden />}
-                <span className="sr-only">{reveal ? 'Hide key' : 'Show key'}</span>
-              </button>
-            </div>
-            <p className="mt-1 flex items-start gap-1.5 text-xs text-slate-500">
-              <ShieldCheck size={14} className="mt-0.5 shrink-0" aria-hidden />
-              Stored only in this browser's localStorage and sent only to api.groq.com. What is sent: the words
-              you spoke or typed (including any names, marks or phone numbers you said), the tab/column names, and,
-              for a follow-up, the change waiting to be confirmed. Leave blank to keep commands on this phone.
-            </p>
-          </div>
-
-          <div>
-            <label htmlFor="groq-model" className="text-sm font-bold text-slate-800">
-              Groq model
-            </label>
-            <input
-              id="groq-model"
-              type="text"
-              value={groqModel}
-              onChange={(e) => setGroqModel(e.target.value)}
-              placeholder={DEFAULT_GROQ_MODEL}
-              spellCheck={false}
-              className="mt-1 h-12 w-full rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"
-            />
-          </div>
-          </>)}
 
           <div>
             <label htmlFor="mic-lang" className="text-sm font-bold text-slate-800">

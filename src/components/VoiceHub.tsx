@@ -144,7 +144,7 @@ export function VoiceHub({
   const rosterNames = workbook.sheets[0]?.rows.map((r) => String(r.Student_Name ?? '').trim()) ?? [];
   const keyterms = useMemo(() => [...rosterNames, ...KEYTERMS], [rosterNames.join('|')]);
   const voice = useVoice({
-    sarvamKey: effectiveSarvamKey(settings),
+    sarvamKey: effectiveSarvamKey(),
     online: store.online,
     micLang: settings.micLang,
     keyterms,
