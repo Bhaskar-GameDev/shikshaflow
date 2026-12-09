@@ -64,7 +64,7 @@ export function ReadingCheck({ store, preset, onOpenProfile }: { store: ShikshaS
   // Long-form mode so a slow reader is not cut off after a pause or 25 seconds. No keyterms: hinting
   // the passage's words would make the child's reading sound more accurate than it was.
   const voice = useVoice({
-    sarvamKey: effectiveSarvamKey(store.settings),
+    sarvamKey: effectiveSarvamKey(),
     online: store.online,
     micLang: 'en-IN',
     longForm: true,

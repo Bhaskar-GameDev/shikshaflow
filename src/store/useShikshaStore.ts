@@ -616,24 +616,10 @@ export function useShikshaStore() {
   const voiceLang = useRef<Lang>('en');
 
   // ── Settings ──
-  const updateSettings = useCallback((input: Partial<Settings>) => {
-    let patch = input;
+  const updateSettings = useCallback((patch: Partial<Settings>) => {
     if (patch.muted) stopSpeaking();
-    let keyChanges = (['sarvamKey', 'geminiKey', 'groqKey'] as const).filter((k) => k in patch && patch[k] !== settingsRef.current[k]);
-    // API keys are school-wide and billed to the school: only the headteacher may change them.
-    // Other settings (mute, language, ...) stay personal and are kept.
-    if (keyChanges.length > 0 && !may('school')) {
-      patch = { ...patch };
-      for (const k of keyChanges) delete patch[k];
-      keyChanges = [];
-    }
-    if (keyChanges.length > 0) {
-      logEvent('settings', 'Changed API keys', {
-        details: keyChanges.map((k) => ({ text: `${k === 'sarvamKey' ? 'Sarvam' : k === 'geminiKey' ? 'Gemini' : 'Groq'} key ${patch[k] ? 'set' : 'removed'}` })),
-      });
-    }
     setSettings((s) => ({ ...s, ...patch }));
-  }, [may]);
+  }, []);
 
   // ── Human-in-the-loop commit ──
   const discardStaged = useCallback(
@@ -865,8 +851,8 @@ export function useShikshaStore() {
         staged,
         signal: opts.signal,
         confidence: opts.confidence ?? null,
-        groqKey: effectiveGroqKey(settings),
-        geminiKey: effectiveGeminiKey(settings),
+        groqKey: effectiveGroqKey(),
+        geminiKey: effectiveGeminiKey(),
         groqModel: settings.groqModel || DEFAULT_GROQ_MODEL,
         online,
         smsLang: settings.smsLang,
@@ -913,7 +899,7 @@ export function useShikshaStore() {
         if (!staged) setPipelineTrace(result.trace);
         setLastTrace(result.trace);
         // Say why the AI brain did not handle it: without it, only the built-in phrases are understood.
-        const aiKey = effectiveGeminiKey(settings) || effectiveGroqKey(settings);
+        const aiKey = effectiveGeminiKey() || effectiveGroqKey();
         const providerFailed = result.source === 'local' && !!result.notice && !!aiKey;
         const why =
           result.source !== 'local'
@@ -970,8 +956,8 @@ export function useShikshaStore() {
         workbook: wb,
         signal: opts.signal,
         confidence: opts.confidence ?? null,
-        groqKey: effectiveGroqKey(settings),
-        geminiKey: effectiveGeminiKey(settings),
+        groqKey: effectiveGroqKey(),
+        geminiKey: effectiveGeminiKey(),
         groqModel: settings.groqModel || DEFAULT_GROQ_MODEL,
         online,
       });
@@ -1223,7 +1209,7 @@ export function useShikshaStore() {
     setReading({ label: '', checks: [] });
     setSmsQueue([]);
     setSyncLog([]);
-    setSettings((s) => ({ ...DEFAULT_SETTINGS, groqKey: s.groqKey, groqModel: s.groqModel, muted: s.muted, micLang: s.micLang }));
+    setSettings((s) => ({ ...DEFAULT_SETTINGS, groqModel: s.groqModel, muted: s.muted, micLang: s.micLang }));
     showToast('Register cleared. Set up your class using the wizard.', 'info');
     logEvent('register_cleared', 'Cleared all classes and records on this device');
   }, [replaceWorkbook, showToast]);

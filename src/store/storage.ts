@@ -222,7 +222,6 @@ export function loadSettings(): Settings {
     typeof v[key] === typeof DEFAULT_SETTINGS[key] ? (v[key] as Settings[K]) : DEFAULT_SETTINGS[key];
   const smsLang = v.smsLang;
   return {
-    groqKey: pick('groqKey'),
     groqModel: pick('groqModel') || DEFAULT_SETTINGS.groqModel,
     muted: pick('muted'),
     micLang: pick('micLang'),
@@ -231,7 +230,5 @@ export function loadSettings(): Settings {
     // offline (no AI, no cloud speech) after the next reload with nothing to say why.
     online: true,
     autoRun: pick('autoRun'),
-    sarvamKey: pick('sarvamKey'),
-    geminiKey: pick('geminiKey'),
   };
 }

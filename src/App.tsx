@@ -247,7 +247,7 @@ export default function App() {
         onReadingCheck={(student) => setReadingRequest({ student, level: 2, nonce: Date.now() })}
       />}
 
-      {settingsOpen && <SettingsModal open settings={store.settings} onSave={store.updateSettings} onClose={closeSettings} canEditKeys={isHead} />}
+      {settingsOpen && <SettingsModal open settings={store.settings} onSave={store.updateSettings} onClose={closeSettings} />}
 
       {activityOpen && <ActivityLog
         open
