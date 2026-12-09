@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { encodeWav, resample, toBase64 } from './wav';
-import { extractText } from './wisprFlow';
+import { encodeWav, resample, splitSamples } from './wav';
 
-describe('Wispr audio format', () => {
+describe('Speech-to-text audio format', () => {
   it('encodes 16 kHz 16-bit mono PCM WAV', () => {
     const wav = encodeWav(new Float32Array([0, 1, -1]));
     const v = new DataView(wav.buffer);
@@ -38,13 +37,18 @@ describe('Wispr audio format', () => {
     expect(level(up)).toBeGreaterThan(0.68);
   });
 
-  it('base64-encodes', () => {
-    expect(toBase64(new Uint8Array([72, 105]))).toBe('SGk=');
+  it('leaves a recording within the limit whole', () => {
+    const x = new Float32Array(16000 * 10);
+    expect(splitSamples(x, 30)).toEqual([x]);
   });
 
-  it('reads the transcript from the known response shapes', () => {
-    expect(extractText({ text: ' Ravi absent ' })).toBe('Ravi absent');
-    expect(extractText({ status: 'text', body: { text: 'MDM 40' } })).toBe('MDM 40');
-    expect(extractText({ type: 'info', message: 'connected' })).toBeNull();
+  it('cuts a long recording into pieces within the limit, at a quiet moment, losing nothing', () => {
+    // 70 s of loud tone with one silent 100 ms gap at 29 s: the first cut lands in the gap.
+    const x = tone(300, 16000, 70);
+    x.fill(0, 29 * 16000, 29 * 16000 + 1600);
+    const parts = splitSamples(x, 30);
+    expect(parts.every((p) => p.length <= 30 * 16000)).toBe(true);
+    expect(parts.reduce((n, p) => n + p.length, 0)).toBe(x.length);
+    expect(Math.abs(parts[0].length - 29 * 16000)).toBeLessThanOrEqual(1600);
   });
 });

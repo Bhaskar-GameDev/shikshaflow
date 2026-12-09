@@ -360,7 +360,7 @@ export function createApp({ store, env, fetch: doFetch = fetch, now = Date.now }
   }
 
   /** Forwards an AI or speech request with the server's key. The key never reaches the browser. */
-  async function proxy(req: Request, s: Store, user: StaffRow, target: 'gemini' | 'groq-chat' | 'groq-stt' | 'sarvam-stt', model = ''): Promise<Response> {
+  async function proxy(req: Request, s: Store, user: StaffRow, target: 'gemini' | 'groq-chat' | 'sarvam-stt', model = ''): Promise<Response> {
     await limit(s, `ai-min:${user.id}`, 60_000, 30, 'Too many voice requests in a minute. Wait a moment.');
     await limit(s, `ai-day:${user.id}`, 24 * 60 * 60_000, 1500, 'Today’s voice limit for this account is used up.');
     const len = Number(req.headers.get('content-length') ?? '0');
@@ -375,9 +375,9 @@ export function createApp({ store, env, fetch: doFetch = fetch, now = Date.now }
       if (!MODEL_RE.test(model)) throw new HttpError(400, 'Unknown model.');
       url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
       headers['x-goog-api-key'] = env.GEMINI_API_KEY;
-    } else if (target === 'groq-chat' || target === 'groq-stt') {
+    } else if (target === 'groq-chat') {
       if (!env.GROQ_API_KEY) throw new HttpError(503, 'Groq is not set up on the school server.');
-      url = target === 'groq-chat' ? 'https://api.groq.com/openai/v1/chat/completions' : 'https://api.groq.com/openai/v1/audio/transcriptions';
+      url = 'https://api.groq.com/openai/v1/chat/completions';
       headers.authorization = `Bearer ${env.GROQ_API_KEY}`;
     } else {
       if (!env.SARVAM_API_KEY) throw new HttpError(503, 'Sarvam is not set up on the school server.');
@@ -427,7 +427,6 @@ export function createApp({ store, env, fetch: doFetch = fetch, now = Date.now }
     if (a === 'proxy' && m === 'POST') {
       if (b === 'gemini' && c) return proxy(req, s, user, 'gemini', c);
       if (b === 'groq' && c === 'chat') return proxy(req, s, user, 'groq-chat');
-      if (b === 'groq' && c === 'stt') return proxy(req, s, user, 'groq-stt');
       if (b === 'sarvam' && c === 'stt') return proxy(req, s, user, 'sarvam-stt');
     }
     throw new HttpError(404, 'Not found.');

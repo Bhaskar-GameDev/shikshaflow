@@ -27,7 +27,6 @@ const SMS_LANGS: { value: SmsLangSetting; label: string }[] = [
 ];
 
 export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = true }: SettingsModalProps) {
-  const [wisprKey, setWisprKey] = useState(settings.wisprKey);
   const [sarvamKey, setSarvamKey] = useState(settings.sarvamKey);
   const [geminiKey, setGeminiKey] = useState(settings.geminiKey);
   const [groqKey, setGroqKey] = useState(settings.groqKey);
@@ -38,7 +37,6 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
 
   useEffect(() => {
     if (!open) return undefined;
-    setWisprKey(settings.wisprKey);
     setSarvamKey(settings.sarvamKey);
     setGeminiKey(settings.geminiKey);
     setGroqKey(settings.groqKey);
@@ -67,7 +65,7 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
-          onSave({ wisprKey: wisprKey.trim(), sarvamKey: sarvamKey.trim(), geminiKey: geminiKey.trim(), groqKey: groqKey.trim(), groqModel: groqModel.trim() || DEFAULT_GROQ_MODEL, micLang, smsLang });
+          onSave({ sarvamKey: sarvamKey.trim(), geminiKey: geminiKey.trim(), groqKey: groqKey.trim(), groqModel: groqModel.trim() || DEFAULT_GROQ_MODEL, micLang, smsLang });
           onClose();
         }}
       >
@@ -99,8 +97,9 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
               className="mt-1 h-12 w-full rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"
             />
             <p className="mt-1 text-xs text-slate-500">
-              The mic sends audio to Sarvam AI, which writes Hindi, Telugu and Hinglish in Roman script. If Sarvam fails, the same
-              recording goes to Groq Whisper (when a Groq key is set). Stored only in this browser.
+              The mic sends audio to Sarvam AI, which writes Hindi, Telugu and Hinglish in Roman script and listens for the
+              class&rsquo;s student names. Without a key, or if Sarvam fails, the mic uses this browser&rsquo;s speech recognition.
+              Stored only in this browser.
             </p>
           </div>
 
@@ -122,30 +121,6 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
             <p className="mt-1 text-xs text-slate-500">
               Gemini turns what the teacher said into register changes. Only the words spoken and tab/column names are sent; phone
               numbers and marks are not. Stored only in this browser.
-            </p>
-          </div>
-
-          <div>
-            <label htmlFor="wispr-key" className="flex items-center gap-2 text-sm font-bold text-slate-800">
-              <KeyRound size={16} aria-hidden />
-              Wispr Flow API key <span className="font-normal text-slate-500">(experimental)</span>
-            </label>
-            <input
-              id="wispr-key"
-              type={reveal ? 'text' : 'password'}
-              value={wisprKey}
-              onChange={(e) => setWisprKey(e.target.value)}
-              placeholder="From platform.wisprflow.ai → API Keys"
-              autoComplete="off"
-              spellCheck={false}
-              className="mt-1 h-12 w-full rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"
-            />
-            <p className="mt-1 text-xs text-slate-500">
-              {wisprKey.trim()
-                ? 'The mic records and sends audio to the Wispr Flow API (WebSocket, REST fallback).'
-                : 'Empty = mock mode: the mic uses the browser\'s speech recognition until a Wispr key is added.'}{' '}
-              Stored only in this browser. Experimental: the message format has not yet been checked against Wispr&rsquo;s
-              current API documentation; if it fails, the mic switches to the next voice option automatically.
             </p>
           </div>
 
@@ -227,8 +202,8 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
               ))}
             </select>
             <p className="mt-1 text-xs text-slate-500">
-              Only for the built-in mic button. With Wispr Flow, set Wispr to type in English / Roman script - the local parser reads
-              Roman script; Hindi or Telugu script needs Groq mode.
+              Only for the built-in mic button. Sarvam always writes Roman script, which the on-device parser reads. Without
+              Sarvam, English (India) works best for Hinglish / Tenglish.
             </p>
           </div>
 

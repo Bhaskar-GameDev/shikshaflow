@@ -299,14 +299,14 @@ export async function api<T = Record<string, unknown>>(path: string, init: { met
  * provider as before.
  */
 export function aiRoute(
-  provider: 'gemini' | 'groq-chat' | 'groq-stt' | 'sarvam-stt',
+  provider: 'gemini' | 'groq-chat' | 'sarvam-stt',
   key: string,
   direct: { url: string; headers: Record<string, string> },
   model = '',
 ): { url: string; headers: Record<string, string> } {
   if (key !== SERVER_KEY) return direct;
   const path =
-    provider === 'gemini' ? `gemini/${encodeURIComponent(model)}` : provider === 'groq-chat' ? 'groq/chat' : provider === 'groq-stt' ? 'groq/stt' : 'sarvam/stt';
+    provider === 'gemini' ? `gemini/${encodeURIComponent(model)}` : provider === 'groq-chat' ? 'groq/chat' : 'sarvam/stt';
   const t = sessionToken();
   return { url: `/api/proxy/${path}`, headers: t ? { authorization: `Bearer ${t}` } : {} };
 }

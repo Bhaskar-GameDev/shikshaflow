@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SARVAM, sarvamLanguage, transcribeWithSarvam } from './sarvamTranscribe';
+import { SARVAM, cleanKeyterms, sarvamLanguage, transcribeWithSarvam } from './sarvamTranscribe';
 
 const audio = new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/wav' });
 
@@ -23,6 +23,21 @@ describe('Sarvam speech-to-text client', () => {
     expect(form.get('mode')).toBe('translit');
     expect(form.get('language_code')).toBe('hi-IN');
     expect(form.get('file')).toBeInstanceOf(Blob);
+    expect(form.get('keyterms')).toBeNull();
+  });
+
+  it('uses saaras:v4 and sends the student names as keyterms', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ transcript: 'Sita Devi absent' }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await transcribeWithSarvam({ audio, apiKey: 'k', micLang: 'en-IN', keyterms: ['Sita Devi', 'Ravi Teja'] });
+    const form = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as FormData;
+    expect(form.get('model')).toBe('saaras:v4');
+    expect(JSON.parse(String(form.get('keyterms')))).toEqual(['Sita Devi', 'Ravi Teja']);
+  });
+
+  it('keeps keyterms within Sarvam limits: distinct, trimmed, at most 50 of up to 64 characters', () => {
+    expect(cleanKeyterms([' Sita  Devi ', 'sita devi', '', 'x'.repeat(65), 'Ravi'])).toEqual(['Sita Devi', 'Ravi']);
+    expect(cleanKeyterms(Array.from({ length: 60 }, (_, i) => `Name ${i}`))).toHaveLength(50);
   });
 
   it('explains a rejected key', async () => {

@@ -1,6 +1,5 @@
 /**
- * Audio helpers for the Wispr Flow API, which takes base64-encoded
- * 16 kHz, 16-bit, mono PCM in a WAV container.
+ * Audio helpers for speech-to-text: recordings become 16 kHz, 16-bit, mono PCM in a WAV container.
  */
 
 export const TARGET_RATE = 16000;
@@ -91,18 +90,32 @@ export function encodeWav(samples: Float32Array, rate = TARGET_RATE): Uint8Array
   return new Uint8Array(buf);
 }
 
-export function toBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const step = 0x8000;
-  for (let i = 0; i < bytes.length; i += step) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+/**
+ * Cuts 16 kHz samples into pieces of at most `maxSeconds`, for services that cap one request's
+ * length (Sarvam: 30 s). Each cut is made at the quietest 50 ms in the last two seconds before the
+ * limit, so a word is not split in half where it can be avoided.
+ */
+export function splitSamples(samples: Float32Array, maxSeconds: number, rate = TARGET_RATE): Float32Array[] {
+  const max = Math.floor(maxSeconds * rate);
+  if (samples.length <= max) return [samples];
+  const frame = Math.round(rate * 0.05);
+  const out: Float32Array[] = [];
+  let start = 0;
+  while (samples.length - start > max) {
+    let cut = start + max;
+    let quietest = Infinity;
+    for (let f = start + max - frame; f >= Math.max(start + 1, start + max - 2 * rate); f -= frame) {
+      const level = rms(samples.subarray(f, f + frame));
+      if (level < quietest) {
+        quietest = level;
+        cut = f;
+      }
+    }
+    out.push(samples.subarray(start, cut));
+    start = cut;
   }
-  return btoa(binary);
-}
-
-/** Recorded chunks at the device rate -> base64 16 kHz mono WAV, ready for Wispr Flow. */
-export function toWisprWavBase64(chunks: Float32Array[], deviceRate: number): string {
-  return toBase64(encodeWav(resample(concatChunks(chunks), deviceRate)));
+  out.push(samples.subarray(start));
+  return out;
 }
 
 /** Root-mean-square level of a chunk, 0..1. */

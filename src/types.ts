@@ -116,9 +116,7 @@ export interface Settings {
   online: boolean;
   /** Run the agent as soon as a dictation app (Wispr Flow) finishes typing into the command box. */
   autoRun: boolean;
-  /** Wispr Flow API key. Empty -> the phone's own speech recognition. */
-  wisprKey: string;
-  /** Sarvam AI speech-to-text key. Empty -> the school server's key, if it has one. */
+  /** Sarvam AI speech-to-text key. Empty -> the school server's key, if it has one, else the phone's own speech. */
   sarvamKey: string;
   /** Google Gemini key for understanding commands. Empty -> the school server's key, if it has one. */
   geminiKey: string;
@@ -152,7 +150,6 @@ export const DEFAULT_SETTINGS: Settings = {
   smsLang: 'auto',
   online: true,
   autoRun: true,
-  wisprKey: '',
   sarvamKey: '',
   geminiKey: '',
 };

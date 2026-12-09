@@ -1,5 +1,5 @@
 import type { SignalLevel } from '../voice/signal';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BarChart3, BookOpen, CalendarDays, Check, ChevronRight, ClipboardList, Info, Keyboard, LoaderCircle, MessageSquareText, Mic, NotebookPen, Pencil, Play, Square, Table2, TriangleAlert, Undo2, UserCheck, UsersRound, Utensils, Volume2, VolumeX, Wifi, WifiOff, X, Zap } from 'lucide-react';
 import { detectCommand, matchName, rosterKey } from '../agent';
 import { DEMO_NOISY_SIGNAL, DEMO_SCENARIOS, type DemoScenario } from '../data/demoScenarios';
@@ -8,7 +8,7 @@ import { shortTime, toISODate } from '../lib/dates';
 import { smsWaiting } from '../lib/smsQueue';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { useVoice, type HeardMeta } from '../voice/useVoice';
-import { effectiveGroqKey, effectiveSarvamKey } from '../types';
+import { effectiveSarvamKey } from '../types';
 import { AttendanceScreen } from './AttendanceScreen';
 import { ClassPlanCard } from './ClassPlanCard';
 import { DiffCard, TraceList } from './DiffCard';
@@ -16,6 +16,9 @@ import { ReadingCheck, type ReadingPreset } from './ReadingCheck';
 import { RiskCard } from './RiskCard';
 import { NoiseMeter } from './NoiseMeter';
 import { SetupWizard } from './SetupWizard';
+
+/** Register words Sarvam should also listen for, after the student names. */
+const KEYTERMS = ['MDM', 'mid-day meal', 'absent', 'present', 'UT1', 'UT2'];
 
 /** The one example shown next to the speak button. */
 const EXAMPLE = 'Ravi aur Sita absent, MDM 38';
@@ -137,12 +140,14 @@ export function VoiceHub({
   const submitRef = useRef(submit);
   submitRef.current = submit;
 
+  // Sarvam listens for this class's student names first, then a few register words.
+  const rosterNames = workbook.sheets[0]?.rows.map((r) => String(r.Student_Name ?? '').trim()) ?? [];
+  const keyterms = useMemo(() => [...rosterNames, ...KEYTERMS], [rosterNames.join('|')]);
   const voice = useVoice({
-    wisprKey: settings.wisprKey,
     sarvamKey: effectiveSarvamKey(settings),
-    groqKey: effectiveGroqKey(settings),
     online: store.online,
     micLang: settings.micLang,
+    keyterms,
     onText: (text, meta) => submitRef.current(text, meta.confidence, meta),
   });
 
@@ -188,17 +193,9 @@ export function VoiceHub({
     const m = heard.meta;
     if (m === 'demo') return 'Demo script';
     if (m === 'typed') return 'Typed / dictated';
-    if (m.engine === 'wispr') {
-      const secs = m.latencyMs !== null ? ` · ${(m.latencyMs / 1000).toFixed(2)}s` : '';
-      return `Transcribed by Wispr Flow${secs}${m.path === 'rest' ? ' · REST' : ''}`;
-    }
     if (m.engine === 'sarvam') {
       const secs = m.latencyMs !== null ? ` · ${(m.latencyMs / 1000).toFixed(2)}s` : '';
       return `Transcribed by Sarvam AI${secs}`;
-    }
-    if (m.engine === 'groq') {
-      const secs = m.latencyMs !== null ? ` · ${(m.latencyMs / 1000).toFixed(2)}s` : '';
-      return `Transcribed by Groq Whisper${secs}${m.fallbackFrom ? ' · Sarvam failed, used backup' : ''}`;
     }
     return "Heard by this phone's speech";
   })();
@@ -634,15 +631,11 @@ export function VoiceHub({
           <div className="text-xs text-slate-600">
             <p>
               <span className="font-semibold">Speech-to-text:</span>{' '}
-              {voice.engine === 'wispr'
-                ? 'Wispr Flow (online)'
-                : voice.engine === 'sarvam'
-                  ? 'Sarvam AI (online)'
-                  : voice.engine === 'groq'
-                    ? 'Groq Whisper (online)'
-                    : voice.engine === 'browser'
-                      ? 'this browser’s speech recognition'
-                      : 'not available in this browser'}
+              {voice.engine === 'sarvam'
+                ? 'Sarvam AI (online)'
+                : voice.engine === 'browser'
+                  ? 'this browser’s speech recognition'
+                  : 'not available in this browser'}
             </p>
             {heardBadge && <p>Last update: {heardBadge}</p>}
             <p className="mt-1">With an online speech or AI service, the audio or the words you say are sent to that service. Phone numbers and marks in the register are not.</p>
