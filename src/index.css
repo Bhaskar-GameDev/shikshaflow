@@ -2,6 +2,15 @@
 @tailwind components;
 @tailwind utilities;
 
+/* The register's own hand: a variable font, weight 100-800 and width 75%-125%. */
+@font-face {
+  font-family: 'Anek Latin';
+  src: url('/fonts/anek-latin-var.woff2') format('woff2');
+  font-weight: 100 800;
+  font-stretch: 75% 125%;
+  font-display: swap;
+}
+
 @layer base {
   html,
   body,
@@ -9,7 +18,7 @@
     height: 100%;
   }
   body {
-    @apply bg-canvas text-slate-900 antialiased;
+    @apply bg-canvas text-ink-deep antialiased;
     font-family: theme('fontFamily.sans');
     -webkit-tap-highlight-color: transparent;
   }
@@ -21,8 +30,8 @@
     touch-action: manipulation;
   }
   :focus-visible {
-    outline: 3px solid #f59e0b;
-    outline-offset: 2px;
+    outline: 3px solid #f4b000;
+    outline-offset: 3px;
   }
   /* A dialog takes focus itself when it opens (useModalFocus); the ring belongs on its controls, not around the whole sheet. */
   [role='dialog']:focus-visible,
@@ -37,28 +46,33 @@
     @apply inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition-all duration-150 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100;
   }
   .btn-primary {
-    @apply btn bg-ink text-white shadow-sm hover:bg-ink-dark hover:shadow;
+    @apply btn bg-ink text-white hover:bg-ink-dark;
   }
   .btn-confirm {
-    @apply btn bg-confirm text-white shadow-sm hover:bg-confirm-dark hover:shadow;
+    @apply btn bg-confirm text-white hover:bg-confirm-dark;
   }
   .btn-danger-outline {
-    @apply btn border-2 border-danger/80 bg-white text-danger hover:bg-danger-soft;
+    @apply btn bg-white text-danger ring-2 ring-inset ring-danger hover:bg-danger-soft;
   }
   .btn-ghost {
-    @apply btn border border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50;
+    @apply btn bg-white text-ink ring-2 ring-inset ring-ink hover:bg-ink-soft;
   }
   .btn-amber {
-    @apply btn bg-warn text-white shadow-sm hover:bg-warn-dark;
+    @apply btn bg-warn text-ink-deep hover:brightness-95;
   }
   .card {
-    @apply rounded-2xl border border-slate-200/90 bg-white shadow-sm;
+    @apply rounded-2xl border border-rule bg-white;
   }
   .chip {
-    @apply inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition-all;
+    @apply inline-flex min-h-11 items-center gap-2 rounded-xl bg-white px-4 text-sm font-semibold ring-2 ring-inset ring-rule transition-all;
   }
   .label {
-    @apply text-xs font-bold uppercase tracking-wider text-slate-600;
+    @apply text-xs font-bold uppercase tracking-wider text-ink-mid;
+  }
+  /* Condensed display type, the register's headline voice. */
+  .headline {
+    font-stretch: 80%;
+    @apply font-bold leading-none;
   }
   /* Icon-only buttons (close, edit, delete): the picture stays small, the tap area is 44 x 44 px (SF-42). */
   .icon-btn {

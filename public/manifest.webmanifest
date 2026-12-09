@@ -4,7 +4,7 @@
   "description": "Voice-first school paperwork for teachers",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#1E3A8A",
-  "theme_color": "#1E3A8A",
+  "background_color": "#2A2EA6",
+  "theme_color": "#2A2EA6",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
 }
