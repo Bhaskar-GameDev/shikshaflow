@@ -1,10 +1,6 @@
 {
   "rewrites": [
     {
-      "source": "/api/sarvam-test",
-      "destination": "/api/sarvam-test"
-    },
-    {
       "source": "/api/:path*",
       "destination": "/api/router?path=:path*"
     },
