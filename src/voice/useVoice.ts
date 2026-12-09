@@ -1,8 +1,8 @@
 import { useCallback, useRef, useState } from 'react';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
-import { useRecorder } from './useRecorder';
+import { SPEECH_RMS, useRecorder } from './useRecorder';
 import { SARVAM, transcribeWithSarvam } from '../lib/sarvamTranscribe';
-import { concatChunks, encodeWav, resample, splitSamples } from './wav';
+import { concatChunks, encodeWav, resample, splitSamples, trimSilence } from './wav';
 import type { SignalLevel } from './signal';
 
 /**
@@ -97,8 +97,11 @@ export function useVoice(opts: {
     }
     setTranscribing(true);
     const audioMs = (rec.chunks.reduce((n, c) => n + c.length, 0) / rec.sampleRate) * 1000;
+    // Only the speech (plus 0.3 s each side) is sent: the silence before the teacher starts and the
+    // pause that ended the recording would add upload and transcription time for nothing.
+    const speech = trimSilence(resample(concatChunks(rec.chunks), rec.sampleRate), SPEECH_RMS);
     // Sarvam takes at most 30 s per request: a long reading is sent in pieces, in order.
-    const pieces = splitSamples(resample(concatChunks(rec.chunks), rec.sampleRate), SARVAM.maxSeconds - 1);
+    const pieces = splitSamples(speech, SARVAM.maxSeconds - 1);
     const run = async (): Promise<void> => {
       const sentAt = performance.now();
       const texts: string[] = [];

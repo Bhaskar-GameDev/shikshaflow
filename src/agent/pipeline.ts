@@ -139,15 +139,25 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
       if (left <= 0) return Promise.reject(new Error('skipped: the AI was taking too long'));
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('took too long')), left);
+        timer = setTimeout(() => reject(new Error(`took too long (no answer in ${Math.round(left / 1000)} s)`)), left);
       });
       return Promise.race([start(), late]).finally(() => clearTimeout(timer));
     };
     if (geminiKey) {
       try {
-        intent = await within(() => parseWithGemini({ transcript, schema, classLabel: input.workbook.classLabel, apiKey: geminiKey, context: input.context }));
+        let answered = '';
+        intent = await within(() =>
+          parseWithGemini({
+            transcript,
+            schema,
+            classLabel: input.workbook.classLabel,
+            apiKey: geminiKey,
+            context: input.context,
+            onAnswered: ({ model, ms }) => (answered = ` · ${model} in ${(ms / 1000).toFixed(1)} s`),
+          }),
+        );
         source = 'gemini';
-        trace.push({ id: 'provider-gemini', label: 'Gemini', detail: 'Answered with a valid result', status: 'ok' });
+        trace.push({ id: 'provider-gemini', label: 'Gemini', detail: `Answered with a valid result${answered}`, status: 'ok' });
       } catch (err) {
         const why = err instanceof Error ? err.message : 'failed';
         problems.push(`Gemini ${why}`);

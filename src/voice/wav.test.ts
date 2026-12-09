@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { encodeWav, resample, splitSamples } from './wav';
+import { encodeWav, resample, splitSamples, trimSilence } from './wav';
 
 describe('Speech-to-text audio format', () => {
   it('encodes 16 kHz 16-bit mono PCM WAV', () => {
@@ -50,5 +50,19 @@ describe('Speech-to-text audio format', () => {
     expect(parts.every((p) => p.length <= 30 * 16000)).toBe(true);
     expect(parts.reduce((n, p) => n + p.length, 0)).toBe(x.length);
     expect(Math.abs(parts[0].length - 29 * 16000)).toBeLessThanOrEqual(1600);
+  });
+
+  it('trims the silence around the speech, keeping 0.3 s each side', () => {
+    // 2 s quiet, 1 s speech, 1.5 s quiet (the pause that ended the recording).
+    const x = new Float32Array(16000 * 4.5);
+    x.set(tone(300, 16000, 1), 16000 * 2);
+    const t = trimSilence(x, 0.02);
+    expect(t.length / 16000).toBeCloseTo(1.6, 1);
+    expect(level(t.subarray(4800, 4800 + 16000 - 400))).toBeGreaterThan(0.68);
+  });
+
+  it('leaves a recording with no speech unchanged', () => {
+    const x = new Float32Array(16000);
+    expect(trimSilence(x, 0.02)).toBe(x);
   });
 });

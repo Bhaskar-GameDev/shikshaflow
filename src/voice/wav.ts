@@ -91,6 +91,26 @@ export function encodeWav(samples: Float32Array, rate = TARGET_RATE): Uint8Array
 }
 
 /**
+ * Drops the silence before the first and after the last speech, keeping `padMs` on each side, so
+ * less audio is uploaded and transcribed. 50 ms frames count as speech above `threshold` (RMS).
+ * A recording with no frame above the threshold is returned unchanged.
+ */
+export function trimSilence(samples: Float32Array, threshold: number, padMs = 300, rate = TARGET_RATE): Float32Array {
+  const frame = Math.max(1, Math.round(rate * 0.05));
+  let first = -1;
+  let last = -1;
+  for (let f = 0; f < samples.length; f += frame) {
+    if (rms(samples.subarray(f, f + frame)) > threshold) {
+      if (first < 0) first = f;
+      last = Math.min(samples.length, f + frame);
+    }
+  }
+  if (first < 0) return samples;
+  const pad = Math.round((rate * padMs) / 1000);
+  return samples.subarray(Math.max(0, first - pad), Math.min(samples.length, last + pad));
+}
+
+/**
  * Cuts 16 kHz samples into pieces of at most `maxSeconds`, for services that cap one request's
  * length (Sarvam: 30 s). Each cut is made at the quietest 50 ms in the last two seconds before the
  * limit, so a word is not split in half where it can be avoided.
