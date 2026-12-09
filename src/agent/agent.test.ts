@@ -332,6 +332,14 @@ describe('guardrails', () => {
   it('splits names spoken without a conjunction', () => {
     expect(stageFor('ravi kumar sita meena absent', wb).intent.absentees).toEqual(['ravi kumar', 'sita', 'meena']);
   });
+  it('asks which Ravi when a first name is said twice ("Ravi Ravi Teja"), instead of merging it', () => {
+    const staged = stageFor('Ravi Ravi Teja Sita absent', wb);
+    expect(staged.intent.absentees).toEqual(['ravi', 'ravi teja', 'sita']);
+    const plan = buildPlan(staged, wb, OPTS);
+    expect(plan.blockers).toBe(1);
+    expect(plan.ambiguities[0].candidates.map((c) => c.label)).toEqual(['Ravi Kumar (Roll 01)', 'Ravi Teja (Roll 02)']);
+    expect(stageFor('Ravi Teja Sita absent', wb).intent.absentees).toEqual(['ravi teja', 'sita']);
+  });
   it('messages every absentee on "absent students ke parents ko sms bhejo"', () => {
     const plan = buildPlan(stageFor('Kiran aur Divya absent, absent students ke parents ko SMS bhejo', wb), wb, OPTS);
     expect(plan.smsDrafts.map((d) => d.studentName)).toEqual(['Kiran Rao', 'Divya Sri']);

@@ -73,7 +73,7 @@ function suite(name: string, makeStore: () => Promise<Store>) {
     it('reports health without a session and never exposes keys', async () => {
       const r = await call(ctx, 'GET', 'health');
       expect(r.status).toBe(200);
-      expect(r.data).toMatchObject({ configured: true, reachable: true, needsSetup: false, ai: { gemini: true, groq: true } });
+      expect(r.data).toMatchObject({ configured: true, reachable: true, needsSetup: false, ai: { gemini: true, groq: true, sarvam: false } });
       expect(JSON.stringify(r.data)).not.toContain('gsk_server_side');
     });
 
@@ -229,7 +229,7 @@ function suite(name: string, makeStore: () => Promise<Store>) {
       expect(ctx.upstream[1].url).toContain('/models/gemini-2.5-flash:generateContent');
       expect(ctx.upstream[1].headers['x-goog-api-key']).toBe('gem_server_side');
       expect((await call(ctx, 'POST', 'proxy/gemini/..%2Fevil', {}, t)).status).toBe(400);
-      expect((await call(ctx, 'POST', 'proxy/sarvam/stt', {}, t)).status).toBe(404);
+      expect((await call(ctx, 'POST', 'proxy/sarvam/stt', {}, t)).status).toBe(503);
       expect((await call(ctx, 'POST', 'proxy/groq/stt', {}, t)).status).toBe(404);
       let last = 0;
       for (let i = 0; i < 30; i++) last = (await call(ctx, 'POST', 'proxy/groq/chat', {}, t)).status;

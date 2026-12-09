@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BookOpen, Mic, Play, RotateCcw, Square, UserRound } from 'lucide-react';
+import { BookOpen, LoaderCircle, Mic, Play, RotateCcw, Square, UserRound } from 'lucide-react';
 import { encouragement } from '../lib/phrases';
 import { PASSAGES, demoReadingOf, liveStatuses, passageWords, scoreReading, type ReadingCheck as Check, type WordStatus } from '../lib/reading';
 import { uid } from '../lib/dates';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { useVoice } from '../voice/useVoice';
+import { effectiveSarvamKey } from '../types';
 
 const WORD_TONE: Record<WordStatus | 'pending', string> = {
   correct: 'bg-confirm-soft text-confirm-dark',
@@ -60,8 +61,11 @@ export function ReadingCheck({ store, preset, onOpenProfile }: { store: ShikshaS
     store.say(encouragement(student, scored.accuracy, store.getTeacherLang() === 'en' ? 'hi' : store.getTeacherLang()));
   };
 
-  // Long-form mode so a slow reader is not cut off after a pause.
+  // Long-form mode so a slow reader is not cut off after a pause or 25 seconds. No keyterms: hinting
+  // the passage's words would make the child's reading sound more accurate than it was.
   const voice = useVoice({
+    sarvamKey: effectiveSarvamKey(store.settings),
+    online: store.online,
     micLang: 'en-IN',
     longForm: true,
     onText: (text, meta) => finish(text, meta.audioMs ?? 20000),
@@ -178,14 +182,14 @@ export function ReadingCheck({ store, preset, onOpenProfile }: { store: ShikshaS
           <button
             type="button"
             onClick={start}
-            disabled={voice.engine === 'none' || demoRunning || !student}
+            disabled={voice.engine === 'none' || voice.phase === 'transcribing' || demoRunning || !student}
             className={`relative flex h-24 w-24 items-center justify-center rounded-full text-white shadow-lg disabled:cursor-not-allowed disabled:opacity-60 ${
               voice.phase === 'listening' || demoRunning ? 'bg-danger' : 'bg-confirm hover:bg-confirm-dark'
             }`}
           >
             {(voice.phase === 'listening' || demoRunning) && <span className="absolute inset-0 animate-micRing rounded-full bg-danger" aria-hidden />}
             <span className="relative">
-              {voice.phase === 'listening' ? <Square size={32} aria-hidden /> : <Mic size={40} aria-hidden />}
+              {voice.phase === 'transcribing' ? <LoaderCircle size={36} className="animate-spin" aria-hidden /> : voice.phase === 'listening' ? <Square size={32} aria-hidden /> : <Mic size={40} aria-hidden />}
             </span>
             <span className="sr-only">{voice.phase === 'listening' ? 'Stop' : 'Start reading'}</span>
           </button>
@@ -194,7 +198,9 @@ export function ReadingCheck({ store, preset, onOpenProfile }: { store: ShikshaS
               ? `${student.split(' ')[0]} is reading… (demo)`
               : voice.phase === 'listening'
                 ? `${student.split(' ')[0]} is reading… tap the square when done (pauses are fine)`
-                : `Hand the phone to ${student.split(' ')[0] || 'the student'} and tap`}
+                : voice.phase === 'transcribing'
+                  ? 'Checking the reading…'
+                  : `Hand the phone to ${student.split(' ')[0] || 'the student'} and tap`}
           </p>
           {voice.error && <p className="text-xs font-medium text-red-800" role="alert">{voice.error}</p>}
           {!busy && !result && (

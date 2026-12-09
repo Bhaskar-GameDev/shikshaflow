@@ -27,6 +27,7 @@ const SMS_LANGS: { value: SmsLangSetting; label: string }[] = [
 ];
 
 export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = true }: SettingsModalProps) {
+  const [sarvamKey, setSarvamKey] = useState(settings.sarvamKey);
   const [geminiKey, setGeminiKey] = useState(settings.geminiKey);
   const [groqKey, setGroqKey] = useState(settings.groqKey);
   const [groqModel, setGroqModel] = useState(settings.groqModel);
@@ -36,6 +37,7 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
 
   useEffect(() => {
     if (!open) return undefined;
+    setSarvamKey(settings.sarvamKey);
     setGeminiKey(settings.geminiKey);
     setGroqKey(settings.groqKey);
     setGroqModel(settings.groqModel);
@@ -63,7 +65,7 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
-          onSave({ geminiKey: geminiKey.trim(), groqKey: groqKey.trim(), groqModel: groqModel.trim() || DEFAULT_GROQ_MODEL, micLang, smsLang });
+          onSave({ sarvamKey: sarvamKey.trim(), geminiKey: geminiKey.trim(), groqKey: groqKey.trim(), groqModel: groqModel.trim() || DEFAULT_GROQ_MODEL, micLang, smsLang });
           onClose();
         }}
       >
@@ -79,6 +81,28 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
 
         <div className="space-y-5 p-4">
           {canEditKeys && (<>
+          <div>
+            <label htmlFor="sarvam-key" className="flex items-center gap-2 text-sm font-bold text-slate-800">
+              <KeyRound size={16} aria-hidden />
+              Sarvam AI speech key <span className="font-normal text-slate-500">(recommended)</span>
+            </label>
+            <input
+              id="sarvam-key"
+              type={reveal ? 'text' : 'password'}
+              value={sarvamKey}
+              onChange={(e) => setSarvamKey(e.target.value)}
+              placeholder={server?.ai.sarvam ? 'Using the school server’s key' : 'From dashboard.sarvam.ai → API keys'}
+              autoComplete="off"
+              spellCheck={false}
+              className="mt-1 h-12 w-full rounded-lg border-2 border-slate-300 px-3 font-mono text-sm focus:border-ink"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              The mic sends audio to Sarvam AI, which writes Hindi, Telugu and Hinglish in Roman script and listens for the
+              class&rsquo;s student names. Without a key, or if Sarvam fails, the mic uses this browser&rsquo;s speech recognition.
+              Stored only in this browser.
+            </p>
+          </div>
+
           <div>
             <label htmlFor="gemini-key" className="flex items-center gap-2 text-sm font-bold text-slate-800">
               <KeyRound size={16} aria-hidden />
@@ -111,7 +135,7 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
               <p className="text-slate-700">
                 {usingAi
                   ? `Commands are understood by ${usingGemini ? 'Gemini' : 'Groq'}. If it is unreachable or answers off-schema, the on-device parser takes over automatically.`
-                  : 'Commands are understood on this phone, with no key and no internet.'}
+                  : 'Typed commands are understood on this phone, with no key and no internet. If an online speech service is set above, audio you speak is still sent to that service.'}
               </p>
             </div>
           </div>
@@ -178,8 +202,8 @@ export function SettingsModal({ open, settings, onSave, onClose, canEditKeys = t
               ))}
             </select>
             <p className="mt-1 text-xs text-slate-500">
-              Only for the built-in mic button, which uses this browser&rsquo;s speech recognition. The on-device parser reads
-              Roman script best; English (India) works for Hinglish / Tenglish.
+              Only for the built-in mic button. Sarvam always writes Roman script, which the on-device parser reads. Without
+              Sarvam, English (India) works best for Hinglish / Tenglish.
             </p>
           </div>
 
