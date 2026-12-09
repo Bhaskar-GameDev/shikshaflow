@@ -87,26 +87,22 @@ The header's **min saved** counter is a conservative estimate per save (`src/lib
 
 ## Voice engines
 
-The mic uses the first of these that is available: **Wispr Flow -> Sarvam AI -> Groq Whisper -> the browser's own
-speech recognition**. The cloud engines are used only when online and only when a key is set (Settings in phone-only
-mode, server environment variables on a school server). The badge under the mic names the engine in use, and the
-card shows e.g. "Transcribed by Sarvam AI · 0.6s". If a key is rejected (any 4xx) or the service cannot be reached,
-that engine is skipped from then on and the mic says so: a failed Sarvam recording is retried on Groq when there is
-a Groq key, otherwise the teacher is asked to tap the mic and say it again.
+The mic uses **Sarvam AI** when a Sarvam key is set and the phone is online (Settings in phone-only mode, the
+`SARVAM_API_KEY` server environment variable on a school server). Otherwise it uses **the browser's own speech
+recognition**. The badge under the mic names the engine in use, and the card shows e.g. "Transcribed by Sarvam AI ·
+0.6s". If the key is rejected (any 4xx) or Sarvam cannot be reached, the mic switches to the browser's recognition
+from then on and says so.
 
-- **Sarvam AI (recommended)**: `saaras:v3`, `mode: translit` (`src/lib/sarvamTranscribe.ts`). It writes Hindi,
-  Telugu and Hinglish in Roman script.
-- **Groq Whisper**: `whisper-large-v3-turbo`, 16 kHz WAV (`src/lib/groqTranscribe.ts`).
+- **Sarvam AI (recommended)**: `saaras:v4`, `mode: translit` (`src/lib/sarvamTranscribe.ts`). It writes Hindi,
+  Telugu and Hinglish in Roman script. Each request sends the class's student names (and a few register words such
+  as MDM) as `keyterms`, so names are heard as the names in the register. The reading check sends no keyterms, so
+  the passage is not hinted. Sarvam takes at most 30 s per request: longer readings are sent in pieces, cut at a
+  quiet moment (`src/voice/wav.ts`).
 - **Browser speech** (Chrome / Edge): needs internet on most phones. In a browser with no speech recognition
   (Firefox, some in-app browsers) the mic says so and the teacher types instead.
-- **Wispr Flow API (experimental, unverified)**: WebSocket first, REST if the socket fails
-  (`src/voice/wisprFlow.ts`). Wispr's API is invite-only and its docs could not be reached from the build
-  environment, so the message format has never been checked against the real service. Every endpoint and field is
-  in the `WISPR` block at the top of that file. Treat it as not working until someone with a developer account
-  confirms it.
 
 Recordings are resampled to 16 kHz with a low-pass filter first (`src/voice/wav.ts`). A recording keeps the
-engine and key it started with, even if Settings change while the teacher is speaking.
+key it started with, even if Settings change while the teacher is speaking.
 
 **Hindi and Telugu script.** If an engine returns देवनागरी or తెలుగు instead of Roman letters, the transcript is
 romanised on the phone before parsing (`src/agent/translit.ts`), so "रवि कुमार और सीता अब्सेंट हैं" is read the
@@ -289,9 +285,8 @@ class, the register date, a short summary of the pending preview and any open qu
 - If the AI fails mid-correction the preview is kept and a recovery message is shown. The card's
   "How this was handled" list shows which parser handled the turn (Gemini, Groq or on-device) and what failed.
 
-Voice keys work the same way: `SARVAM_API_KEY` / `GROQ_API_KEY` on the school server, or Settings in phone-only
-mode. A key saved in Settings overrides the server's. The engines and their order are under
-[Voice engines](#voice-engines).
+The Sarvam voice key works the same way: `SARVAM_API_KEY` on the school server, or Settings in phone-only mode. A
+key saved in Settings overrides the server's. See [Voice engines](#voice-engines).
 
 ## Data on this phone: backup, import and two tabs
 
@@ -327,10 +322,9 @@ mode. A key saved in Settings overrides the server's. The engines and their orde
   signal-to-noise ratio, not a sound level. The *Noisy class* demo uses a simulated recording and says so.
 - **Sync** - real when a school server is configured (see above). In phone-only mode nothing is uploaded and the
   badge says "This phone only".
-- **Reading check** - uses every voice engine (Sarvam, Groq, browser) in long-form mode: pauses up to 5 s and
+- **Reading check** - uses the same mic (Sarvam, else the browser) in long-form mode: pauses up to 5 s and
   readings up to 2.5 minutes. The demo reading is shown but never saved. On a school server, reading checks travel
   with the class register and are merged by check, so two phones never overwrite each other's.
-- **Wispr Flow** - protocol unverified (see [Voice engines](#voice-engines)).
 - **"Try it offline (until reload)"** under *Demo and troubleshooting* is a test switch for the offline path. It is
   not saved.
 - **Phone-only logins** - PINs on the device keep colleagues out of each other's registers on a shared phone. They

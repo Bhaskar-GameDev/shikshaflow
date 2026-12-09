@@ -231,7 +231,6 @@ export function loadSettings(): Settings {
     // offline (no AI, no cloud speech) after the next reload with nothing to say why.
     online: true,
     autoRun: pick('autoRun'),
-    wisprKey: pick('wisprKey'),
     sarvamKey: pick('sarvamKey'),
     geminiKey: pick('geminiKey'),
   };

@@ -619,7 +619,7 @@ export function useShikshaStore() {
   const updateSettings = useCallback((input: Partial<Settings>) => {
     let patch = input;
     if (patch.muted) stopSpeaking();
-    let keyChanges = (['wisprKey', 'sarvamKey', 'geminiKey', 'groqKey'] as const).filter((k) => k in patch && patch[k] !== settingsRef.current[k]);
+    let keyChanges = (['sarvamKey', 'geminiKey', 'groqKey'] as const).filter((k) => k in patch && patch[k] !== settingsRef.current[k]);
     // API keys are school-wide and billed to the school: only the headteacher may change them.
     // Other settings (mute, language, ...) stay personal and are kept.
     if (keyChanges.length > 0 && !may('school')) {
@@ -629,7 +629,7 @@ export function useShikshaStore() {
     }
     if (keyChanges.length > 0) {
       logEvent('settings', 'Changed API keys', {
-        details: keyChanges.map((k) => ({ text: `${k === 'wisprKey' ? 'Wispr Flow' : k === 'sarvamKey' ? 'Sarvam' : k === 'geminiKey' ? 'Gemini' : 'Groq'} key ${patch[k] ? 'set' : 'removed'}` })),
+        details: keyChanges.map((k) => ({ text: `${k === 'sarvamKey' ? 'Sarvam' : k === 'geminiKey' ? 'Gemini' : 'Groq'} key ${patch[k] ? 'set' : 'removed'}` })),
       });
     }
     setSettings((s) => ({ ...s, ...patch }));

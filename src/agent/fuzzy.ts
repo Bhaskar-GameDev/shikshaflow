@@ -163,7 +163,10 @@ export function segmentNames(tokens: string[], rosterNames: string[]): string[] 
   let i = 0;
   while (i < tokens.length) {
     let taken = 0;
-    for (let len = Math.min(3, tokens.length - i); len >= 1; len--) {
+    // "Ravi Ravi Teja": a word said twice in a row is a name of its own (another Ravi, or a
+    // stutter the teacher can skip), never swallowed into the next name.
+    const maxLen = tokens[i] === tokens[i + 1] ? 1 : Math.min(3, tokens.length - i);
+    for (let len = maxLen; len >= 1; len--) {
       const candidate = tokens.slice(i, i + len).join(' ');
       const threshold = len > 1 ? 0.8 : ACCEPT;
       // Inside a longer run, a single word only stands for a student on its own when it is a

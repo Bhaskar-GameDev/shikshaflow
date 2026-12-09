@@ -2,7 +2,7 @@ import { similarity } from '../agent/fuzzy';
 
 /**
  * Early-grade oral reading check: the child reads a short passage aloud, the speech is
- * transcribed (Wispr Flow / browser), and each passage word is scored against what was heard.
+ * transcribed (Sarvam / browser), and each passage word is scored against what was heard.
  */
 
 export interface Passage {

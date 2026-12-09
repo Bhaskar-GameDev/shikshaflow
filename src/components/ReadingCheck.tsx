@@ -5,7 +5,7 @@ import { PASSAGES, demoReadingOf, liveStatuses, passageWords, scoreReading, type
 import { uid } from '../lib/dates';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { useVoice } from '../voice/useVoice';
-import { effectiveGroqKey, effectiveSarvamKey } from '../types';
+import { effectiveSarvamKey } from '../types';
 
 const WORD_TONE: Record<WordStatus | 'pending', string> = {
   correct: 'bg-confirm-soft text-confirm-dark',
@@ -61,12 +61,10 @@ export function ReadingCheck({ store, preset, onOpenProfile }: { store: ShikshaS
     store.say(encouragement(student, scored.accuracy, store.getTeacherLang() === 'en' ? 'hi' : store.getTeacherLang()));
   };
 
-  // Every voice engine the command mic can use (it used to pass only the Wispr key), in long-form
-  // mode so a slow reader is not cut off after a pause or 25 seconds.
+  // Long-form mode so a slow reader is not cut off after a pause or 25 seconds. No keyterms: hinting
+  // the passage's words would make the child's reading sound more accurate than it was.
   const voice = useVoice({
-    wisprKey: store.settings.wisprKey,
     sarvamKey: effectiveSarvamKey(store.settings),
-    groqKey: effectiveGroqKey(store.settings),
     online: store.online,
     micLang: 'en-IN',
     longForm: true,

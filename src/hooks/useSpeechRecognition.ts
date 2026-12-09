@@ -46,10 +46,10 @@ function getConstructor(): SRConstructor | null {
 }
 
 const ERROR_TEXT: Record<string, string> = {
-  'not-allowed': 'Microphone permission was denied. Allow the mic, or type / dictate with Wispr Flow.',
-  'service-not-allowed': 'Speech recognition is blocked in this browser. Type or dictate with Wispr Flow.',
+  'not-allowed': 'Microphone permission was denied. Allow the mic, or type your update instead.',
+  'service-not-allowed': 'Speech recognition is blocked in this browser. Type your update instead.',
   'audio-capture': 'No microphone was found on this device.',
-  network: 'Browser speech recognition needs internet. Type or dictate with Wispr Flow - the agent itself works offline.',
+  network: 'Browser speech recognition needs internet. Type your update instead - the agent itself works offline.',
   'no-speech': 'No speech heard. Tap the mic and try again.',
 };
 

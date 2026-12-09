@@ -4,7 +4,10 @@ import { aiRoute } from './schoolServer';
  *
  * `mode: 'translit'` returns Roman script ("Ravi nahi aaya, MDM tees") even when the teacher
  * speaks Hindi or Telugu, which is exactly what the on-device parser reads - so Hindi / Telugu
- * mic settings keep working offline-parser-side, unlike Whisper's Devanagari / Telugu output.
+ * mic settings keep working with the on-device parser.
+ *
+ * `keyterms` (saaras:v4) are words to listen for: the class's student names, so "Sita Devi"
+ * is not heard as "Shweta Devi". Sarvam takes up to 50, each up to 64 characters.
  *
  * Every wire detail lives in SARVAM below; adjust there if Sarvam changes the API.
  */
@@ -16,9 +19,13 @@ export const SARVAM = {
    */
   url: typeof window !== 'undefined' && /^https?:$/.test(window.location.protocol) ? '/sarvam-api/speech-to-text' : 'https://api.sarvam.ai/speech-to-text',
   keyHeader: 'api-subscription-key',
-  model: ((import.meta.env as Record<string, string | undefined>).VITE_SARVAM_MODEL ?? '').trim() || 'saaras:v3',
+  model: ((import.meta.env as Record<string, string | undefined>).VITE_SARVAM_MODEL ?? '').trim() || 'saaras:v4',
   mode: 'translit',
   timeoutMs: 20000,
+  maxKeyterms: 50,
+  maxKeytermChars: 64,
+  /** The synchronous endpoint takes at most 30 seconds of audio per request. */
+  maxSeconds: 30,
 } as const;
 
 export interface SarvamResult {
@@ -35,12 +42,28 @@ export function sarvamLanguage(micLang: string): string {
   return 'unknown';
 }
 
-export async function transcribeWithSarvam(args: { audio: Blob; apiKey: string; micLang: string }): Promise<SarvamResult> {
+/** Distinct, non-empty terms within Sarvam's limits, in the order given. */
+export function cleanKeyterms(terms: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of terms) {
+    const t = raw.replace(/\s+/g, ' ').trim();
+    if (!t || t.length > SARVAM.maxKeytermChars || seen.has(t.toLowerCase())) continue;
+    seen.add(t.toLowerCase());
+    out.push(t);
+    if (out.length === SARVAM.maxKeyterms) break;
+  }
+  return out;
+}
+
+export async function transcribeWithSarvam(args: { audio: Blob; apiKey: string; micLang: string; keyterms?: readonly string[] }): Promise<SarvamResult> {
   const form = new FormData();
   form.append('file', args.audio, 'speech.wav');
   form.append('model', SARVAM.model);
   form.append('mode', SARVAM.mode);
   form.append('language_code', sarvamLanguage(args.micLang));
+  const keyterms = cleanKeyterms(args.keyterms ?? []);
+  if (keyterms.length > 0) form.append('keyterms', JSON.stringify(keyterms));
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SARVAM.timeoutMs);
