@@ -3,9 +3,9 @@ import { rms } from './wav';
 import { measureSignal, type SignalLevel } from './signal';
 
 /** Above this RMS level a chunk counts as speech. */
-const SPEECH_RMS = 0.02;
-/** Stop this long after the teacher stops talking. */
-const SILENCE_STOP_MS = 1400;
+export const SPEECH_RMS = 0.02;
+/** Stop this long after the teacher stops talking (Sarvam's own end-of-speech default is 1 s). */
+const SILENCE_STOP_MS = 1000;
 /** Give up if nobody speaks within this time. */
 const NO_SPEECH_MS = 7000;
 const MAX_MS = 25000;
