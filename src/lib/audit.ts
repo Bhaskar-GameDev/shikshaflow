@@ -167,12 +167,24 @@ export function mergeEvents(a: AuditEvent[], b: AuditEvent[]): AuditEvent[] {
   return [...byId.values()].sort((x, y) => (x.at === y.at ? 0 : x.at < y.at ? 1 : -1)).slice(0, LIMIT);
 }
 
+/** The log text this tab last wrote (or merged in full). While storage still holds exactly this, nothing new is in it. */
+let lastSeenRaw: string | null = null;
+
 function persist(): void {
-  // Re-read first: another tab may have logged events since this tab last looked.
-  events = mergeEvents(events, load());
+  // Another tab may have logged events since this tab last looked. Re-parsing the whole stored log
+  // on every event froze each tap for tens of milliseconds on a slow phone once the log was full,
+  // so storage is only re-read when its text is not the text this tab last wrote.
+  let raw: string | null = null;
+  try {
+    raw = window.localStorage.getItem(AUDIT_KEY);
+  } catch {
+    /* storage unavailable - writeRaw below reports it */
+  }
+  if (raw !== null && raw !== lastSeenRaw) events = mergeEvents(events, load());
   // A full phone used to drop the oldest HALF of the log silently. Now the write simply fails,
   // the events stay in memory for this session, and the store warns that storage is full.
-  writeRaw(AUDIT_KEY, JSON.stringify(events));
+  const out = JSON.stringify(events);
+  if (writeRaw(AUDIT_KEY, out)) lastSeenRaw = out;
 }
 
 /** Another tab changed the log: take its events too. */
@@ -223,6 +235,7 @@ export function getEvents(): AuditEvent[] {
 export function resetAuditForTests(): void {
   events = [];
   actor = { name: 'Unknown', role: '' };
+  lastSeenRaw = null;
 }
 
 export function useAuditLog(): AuditEvent[] {
