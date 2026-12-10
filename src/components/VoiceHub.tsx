@@ -23,10 +23,19 @@ const KEYTERMS = ['MDM', 'mid-day meal', 'absent', 'present', 'UT1', 'UT2'];
 /** The one example shown next to the speak button. */
 const EXAMPLE = 'Ravi aur Sita absent, MDM 38';
 
+// Built once, and the answers kept: this is asked for on every re-render, toasts and sync ticks
+// included, and building a date formatter is the expensive part of it.
+const LONG_DATE = new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+const longDates = new Map<string, string>();
+
 /** "Mon 30 Nov 2026" */
 function longDate(iso: string): string {
+  const known = longDates.get(iso);
+  if (known !== undefined) return known;
   const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  const text = LONG_DATE.format(new Date(y, m - 1, d));
+  longDates.set(iso, text);
+  return text;
 }
 /** One input event that adds this many characters is a dictation app (Wispr Flow desktop) or a paste, not typing. */
 const DICTATION_BURST_CHARS = 8;
