@@ -285,7 +285,9 @@ export function exportWorkbookXlsx(workbook: Workbook, smsQueue: SmsItem[], opts
   }
   for (const sheet of [...workbook.sheets.map(inDateOrder), ...(smsQueue.length > 0 ? [smsSheet(smsQueue)] : []), ...extra]) {
     let name = sheet.name.replace(/[\\/?*[\]:]/g, '_').slice(0, 31) || 'Sheet';
-    while (used.has(name)) name = `${name.slice(0, 28)}_${used.size}`;
+    // Counting up, not by how many tabs are already named: trimming to Excel's 31 characters can
+    // land on the same name twice, and a fixed suffix then never gets past it.
+    for (let n = used.size; used.has(name); n++) name = `${name.slice(0, 28)}_${n}`;
     used.add(name);
     XLSX.utils.book_append_sheet(book, toWorksheet(sheet), name);
   }

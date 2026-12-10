@@ -1,9 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as XLSX from 'xlsx';
 import { inspectWorkbook } from '../agent/schema';
 import { normalizeDateCell } from './dates';
 import { asStored, historyPeople, historyToIds, withLeft } from './studentHistory';
-import { HISTORY_TAB, INFO_TAB, historySheet, inDateOrder, parseWorkbookFile } from './xlsxIO';
+import { HISTORY_TAB, INFO_TAB, exportWorkbookXlsx, historySheet, inDateOrder, parseWorkbookFile } from './xlsxIO';
+import type { SheetData, Workbook } from '../types';
+
+// Only the download is replaced; everything else in the library stays real.
+vi.mock('xlsx', async (original) => ({ ...(await original<typeof XLSX>()), writeFile: vi.fn() }));
 
 function xlsxFile(name: string, tabs: Record<string, unknown[][]>): File {
   const book = XLSX.utils.book_new();
@@ -138,5 +142,27 @@ describe('dated logs leave the app in date order (SF-38)', () => {
     expect(inDateOrder(students)).toBe(students);
     const history = { ...mdm(['2026-12-03', '2026-12-01']), name: HISTORY_TAB };
     expect(inDateOrder(history)).toBe(history);
+  });
+});
+
+describe('exporting tab names Excel cannot keep as they are', () => {
+  it('finishes when trimming long tab names collides with a name already used', () => {
+    // Excel allows 31 characters, so the last two tabs here arrive at the same name. The old code
+    // then retried with a suffix that never changed, and the export hung with the phone frozen.
+    const prefix = 'A'.repeat(28);
+    const sheet = (name: string): SheetData => ({ name, columns: ['Roll_No'], rows: [{ Roll_No: 1 }] });
+    const workbook: Workbook = {
+      fileName: 'register.xlsx',
+      classLabel: '6A',
+      isDemo: false,
+      sheets: [sheet(`${prefix}_2`), sheet(`${prefix}zzzQQQ`), sheet(`${prefix}zzzRRR`)],
+    };
+
+    exportWorkbookXlsx(workbook, []);
+
+    const book = vi.mocked(XLSX.writeFile).mock.calls[0][0];
+    expect(book.SheetNames).toHaveLength(3);
+    expect(new Set(book.SheetNames).size).toBe(3);
+    expect(book.SheetNames.every((n) => n.length <= 31)).toBe(true);
   });
 });
