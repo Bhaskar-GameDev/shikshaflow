@@ -103,7 +103,14 @@ export function duplicateNames(wb: Workbook): string[] {
     const n = String(r[att.cols.name] ?? '').trim();
     if (n) seen.set(n.toLowerCase(), (seen.get(n.toLowerCase()) ?? 0) + 1);
   }
-  return sheet.rows
-    .map((r) => String(r[att.cols.name!] ?? '').trim())
-    .filter((n, i, all) => n && (seen.get(n.toLowerCase()) ?? 0) > 1 && all.findIndex((m) => m.toLowerCase() === n.toLowerCase()) === i);
+  const listed = new Set<string>();
+  const out: string[] = [];
+  for (const r of sheet.rows) {
+    const n = String(r[att.cols.name] ?? '').trim();
+    const lower = n.toLowerCase();
+    if (!n || (seen.get(lower) ?? 0) <= 1 || listed.has(lower)) continue;
+    listed.add(lower);
+    out.push(n);
+  }
+  return out;
 }
