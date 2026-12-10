@@ -4,7 +4,7 @@
  * The browser app works on its own (everything on the phone). When a school server is configured
  * (DATABASE_URL + SESSION_SECRET), the server becomes the source of truth for staff accounts,
  * class registers, dated attendance and the activity log, and holds the AI / speech API keys so
- * they never reach the browser (RC-1 in docs/TECHNICAL_ASSESSMENT.md).
+ * they never reach the browser.
  */
 
 export type Role = 'teacher' | 'headteacher';
