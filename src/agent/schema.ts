@@ -128,12 +128,24 @@ export function monthInTabName(name: string): number | null {
 }
 
 /**
+ * Workbooks are never changed in place (every edit builds a new object), so one workbook object
+ * always has one schema. The month matters too: tab ranking prefers the current month's tab.
+ */
+const schemaCache = new WeakMap<Workbook, { month: number; schema: WorkbookSchema }>();
+
+/**
  * Which tab plays each role. A workbook kept month by month has several attendance tabs
  * ("Attendance_Nov", "Attendance_Dec", "Attendance"), and taking the first one in tab order sent
  * today's roll call into last month's sheet (SF-23). The tab for the current month wins, then a
  * tab with no month in its name, and a tab named for another month comes last.
+ *
+ * Called on every tap, commit and render, often several times, so the result is cached per
+ * workbook object (see schemaCache). Callers must treat the returned schema as read-only.
  */
 export function inspectWorkbook(workbook: Workbook, now: Date = new Date()): WorkbookSchema {
+  const month = now.getMonth();
+  const hit = schemaCache.get(workbook);
+  if (hit && hit.month === month) return hit.schema;
   const sheets = workbook.sheets.map(inspectSheet);
   const rank = (s: SheetSchema): number => {
     const month = monthInTabName(s.name);
@@ -144,13 +156,15 @@ export function inspectWorkbook(workbook: Workbook, now: Date = new Date()): Wor
     // Array.sort is stable, so equal ranks keep their tab order.
     return of.length > 1 ? [...of].sort((a, b) => rank(a) - rank(b))[0] : of[0];
   };
-  return {
+  const schema: WorkbookSchema = {
     sheets,
     attendance: first('attendance'),
     mdm: first('mdm'),
     marks: first('marks'),
     diary: first('diary'),
   };
+  schemaCache.set(workbook, { month, schema });
+  return schema;
 }
 
 /**
