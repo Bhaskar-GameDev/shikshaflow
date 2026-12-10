@@ -1,6 +1,6 @@
 import type { SignalLevel } from '../voice/signal';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, BarChart3, BookOpen, CalendarDays, Check, ChevronRight, ClipboardList, Info, Keyboard, LoaderCircle, MessageSquareText, Mic, NotebookPen, Pencil, Play, Square, Table2, TriangleAlert, Undo2, UserCheck, UsersRound, Utensils, Volume2, VolumeX, Wifi, WifiOff, X, Zap } from 'lucide-react';
+import { ArrowLeft, BarChart3, BookOpen, CalendarDays, Check, ChevronRight, ClipboardList, Cloud, Info, Keyboard, LoaderCircle, MessageSquareText, Mic, NotebookPen, Pencil, Play, Smartphone, Square, Table2, TriangleAlert, Undo2, UserCheck, UsersRound, Utensils, Volume2, VolumeX, Wifi, WifiOff, X, Zap } from 'lucide-react';
 import { detectCommand, matchName, rosterKey } from '../agent';
 import { DEMO_NOISY_SIGNAL, DEMO_SCENARIOS, type DemoScenario } from '../data/demoScenarios';
 import { attendanceState, hasMealsTab, mealsRecorded } from '../lib/attendanceDraft';
@@ -8,7 +8,7 @@ import { shortTime, toISODate } from '../lib/dates';
 import { smsWaiting } from '../lib/smsQueue';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { useVoice, type HeardMeta } from '../voice/useVoice';
-import { effectiveSarvamKey } from '../types';
+import { effectiveGeminiKey, effectiveGroqKey, effectiveSarvamKey } from '../types';
 import { AttendanceScreen } from './AttendanceScreen';
 import { ClassPlanCard } from './ClassPlanCard';
 import { DiffCard, TraceList } from './DiffCard';
@@ -153,7 +153,7 @@ export function VoiceHub({
   const rosterNames = workbook.sheets[0]?.rows.map((r) => String(r.Student_Name ?? '').trim()) ?? [];
   const keyterms = useMemo(() => [...rosterNames, ...KEYTERMS], [rosterNames.join('|')]);
   const voice = useVoice({
-    sarvamKey: effectiveSarvamKey(settings),
+    sarvamKey: effectiveSarvamKey(),
     online: store.online,
     micLang: settings.micLang,
     keyterms,
@@ -345,6 +345,8 @@ export function VoiceHub({
   ];
 
   const working = busy || voice.phase === 'transcribing';
+  /** Which brain answers right now: Gemini/Groq through the key routing, or this phone when offline/keyless. */
+  const aiBrain = store.online ? (effectiveGeminiKey() ? 'Gemini' : effectiveGroqKey() ? 'Groq' : null) : null;
   const openTyping = (): void => {
     setTyping(true);
     window.setTimeout(() => boxRef.current?.focus(), 0);
@@ -359,19 +361,21 @@ export function VoiceHub({
         </button>
       )}
 
-      {/* ── Which class, which day ─────────────────────────── */}
-      <section aria-label="Class and date" className={viewingPast ? 'rounded-xl border-2 border-warn bg-warn-soft p-3' : ''}>
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-2xl font-extrabold leading-tight text-slate-900">{viewingPast ? dateWords : 'Today'}</h2>
-            <p className="text-sm font-semibold text-slate-700">
-              {cls}
-              {viewingPast ? ' · earlier day' : ` · ${dateWords}`}
-            </p>
-          </div>
-          <label className="relative inline-flex min-h-12 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 focus-within:outline focus-within:outline-[3px] focus-within:outline-amber-500">
-            <CalendarDays size={16} aria-hidden />
-            <span>Change date</span>
+      {/* ── Which class, which day, which brain ────────────── */}
+      <section aria-label="Class and date">
+        <div className="flex items-center justify-between gap-2">
+          <label
+            className={`relative flex min-h-12 min-w-0 cursor-pointer items-center gap-2 rounded-xl py-1 pl-3 pr-2.5 ring-2 ring-inset focus-within:outline focus-within:outline-[3px] focus-within:outline-warn ${
+              viewingPast ? 'bg-warn-soft text-ink-deep ring-ink-deep' : 'bg-white text-ink ring-ink'
+            }`}
+          >
+            <div className="min-w-0">
+              <b className="block truncate text-lg font-bold leading-tight">{cls}</b>
+              <span className={`block truncate text-sm leading-tight ${viewingPast ? 'font-semibold text-warn-dark' : 'text-ink-mid'}`}>
+                {viewingPast ? `${dateWords} · earlier day` : `${dateWords}, today`}
+              </span>
+            </div>
+            <CalendarDays size={18} className="shrink-0" aria-hidden />
             <input
               id="day-picker"
               type="date"
@@ -389,59 +393,128 @@ export function VoiceHub({
               aria-label="Register date"
             />
           </label>
+          <span
+            className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[13px] font-semibold ${
+              aiBrain ? 'bg-ink-soft text-ink' : 'bg-ink-deep text-white'
+            }`}
+            title={aiBrain ? `Commands are understood by ${aiBrain} through the school server` : 'Commands are understood on this phone'}
+          >
+            {aiBrain ? <Cloud size={14} aria-hidden /> : <Smartphone size={14} aria-hidden />}
+            {aiBrain ? `AI brain: ${aiBrain}` : 'On this phone'}
+          </span>
         </div>
         {viewingPast && (
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <p className="min-w-0 flex-1 text-sm font-semibold text-amber-900">Anything you save now goes to {dateWords}, not today.</p>
-            <button type="button" onClick={() => store.selectAttendanceDate(todayIso)} className="btn-amber min-h-11 px-3">
-              Back to today
-            </button>
+          <div className="mt-2 overflow-hidden rounded-xl" role="status">
+            <div className="h-2.5" style={{ background: 'repeating-linear-gradient(-45deg,#F4B000 0 10px,#12143F 10px 20px)' }} aria-hidden />
+            <div className="flex flex-wrap items-center gap-2 bg-ink-deep px-4 py-2.5 text-white">
+              <div className="min-w-0 flex-1">
+                <b className="headline block text-lg text-warn">You are editing an earlier day</b>
+                <span className="text-sm">{dateWords}. Today’s register is untouched.</span>
+              </div>
+              <button type="button" onClick={() => store.selectAttendanceDate(todayIso)} className="btn-amber min-h-11 px-3">
+                Back to today
+              </button>
+            </div>
+            <div className="h-2.5" style={{ background: 'repeating-linear-gradient(-45deg,#F4B000 0 10px,#12143F 10px 20px)' }} aria-hidden />
           </div>
         )}
       </section>
 
+      {/* ── Today's register row: the tally ────────────────── */}
+      <section
+        aria-label="Today's tally"
+        className={`grid grid-cols-3 divide-x divide-rule overflow-hidden rounded-xl border-b-4 border-double border-ink-deep ${viewingPast ? 'bg-warn-soft' : 'bg-white'}`}
+      >
+        {(
+          [
+            ['Present', att.state === 'done' || att.state === 'partial' ? att.present : null],
+            ['Absent', att.state === 'done' || att.state === 'partial' ? att.absent : null],
+            ['Meals', meals],
+          ] as const
+        ).map(([label, value]) => (
+          <div key={label} className="px-3 pb-2.5 pt-2">
+            <span className={`block text-sm ${viewingPast ? 'text-warn-dark' : 'text-ink-mid'}`}>{label}</span>
+            {value === null ? (
+              <b className="block text-base font-semibold leading-8 text-ink-mid">Not yet</b>
+            ) : (
+              <b className="headline block text-3xl leading-8">{value}</b>
+            )}
+          </div>
+        ))}
+      </section>
+
       {/* ── Speak or type an update ────────────────────────── */}
-      <section className="card p-3" aria-label="Speak or type an update">
-        {voice.phase === 'listening' || demo !== null ? (
-          <button type="button" onClick={voice.toggle} disabled={demo !== null} className="btn min-h-14 w-full bg-danger text-base text-white" aria-pressed>
-            <Square size={20} aria-hidden />
-            {demo ? 'Playing a demo…' : 'Listening… Tap to finish'}
-          </button>
-        ) : (
-          <button type="button" onClick={voice.toggle} disabled={voice.engine === 'none' || working} className="btn-primary min-h-14 w-full text-base">
-            {working ? <LoaderCircle size={20} className="animate-spin" aria-hidden /> : <Mic size={20} aria-hidden />}
-            {working ? 'Working…' : 'Speak an update'}
-          </button>
-        )}
-        <div className="mt-2 flex items-center gap-2">
-        <p className="min-w-0 flex-1 text-sm text-slate-600" aria-live="polite">
-          {voice.phase === 'listening'
-            ? 'Speak now. It also stops by itself when you pause.'
-            : working
-              ? 'Understanding what you said…'
-              : staged
-                ? 'Check the review below. You can also say “confirm”, “cancel”, or a correction.'
+      <section className="card p-4" aria-label="Speak or type an update">
+        <div className="flex flex-col items-center gap-2.5">
+          {(() => {
+            const listening = voice.phase === 'listening' || demo !== null;
+            // The mic is the only large circle in the app: ink when ready, ringed while it
+            // listens, a turning pencil ring while it thinks, dark ink for on-device mode.
+            const face = listening
+              ? 'bg-ink text-white'
+              : working
+                ? 'bg-ink-soft text-ink'
                 : voice.engine === 'none'
-                  ? 'This browser cannot listen to speech. Type your update instead, or open ShikshaFlow in Chrome.'
-                  : `For example: “${EXAMPLE}”`}
-        </p>
+                  ? 'bg-rule text-ink-mid'
+                  : aiBrain
+                    ? 'bg-ink text-white hover:bg-ink-dark'
+                    : 'bg-ink-deep text-white';
+            return (
+              <button
+                type="button"
+                onClick={voice.toggle}
+                disabled={demo !== null || voice.engine === 'none' || working}
+                aria-pressed={listening}
+                aria-label={listening ? 'Tap when you finish' : 'Tap and speak'}
+                className={`relative grid h-28 w-28 shrink-0 place-items-center rounded-full transition-colors ${face}`}
+              >
+                {listening && (
+                  <>
+                    <span className="absolute -inset-2.5 animate-micRing rounded-full border-[3px] border-ink" aria-hidden />
+                    <span className="absolute -inset-2.5 animate-micRing rounded-full border-[3px] border-ink [animation-delay:.75s]" aria-hidden />
+                  </>
+                )}
+                {working && !listening && <span className="absolute -inset-2.5 animate-spinSlow rounded-full border-4 border-dashed border-ink" aria-hidden />}
+                {listening ? <Square size={34} aria-hidden /> : <Mic size={48} strokeWidth={1.8} aria-hidden />}
+              </button>
+            );
+          })()}
+          <span className="text-lg font-bold" aria-live="polite">
+            {demo ? 'Playing a demo…' : voice.phase === 'listening' ? 'Tap when you finish' : working ? 'Understanding…' : 'Tap and speak'}
+          </span>
+          <p className="-mt-1.5 text-center text-sm text-ink-mid">
+            {voice.phase === 'listening'
+              ? 'Speak now. It also stops by itself when you pause.'
+              : working
+                ? 'This can take up to 10 seconds.'
+                : staged
+                  ? 'Check the preview below. You can also say “confirm”, “cancel”, or a correction.'
+                  : voice.engine === 'none'
+                    ? 'This browser cannot listen to speech. Type your update instead, or open ShikshaFlow in Chrome.'
+                    : `For example: “${EXAMPLE}”`}
+          </p>
           {!typing && voice.phase !== 'listening' && !demo && (
-            <button type="button" onClick={openTyping} className="btn-ghost min-h-11 shrink-0 px-3">
-              <Keyboard size={16} aria-hidden />
-              Type instead
+            <button
+              type="button"
+              onClick={openTyping}
+              className="flex h-12 w-full items-center gap-2.5 rounded-xl bg-white px-3.5 text-left text-base text-ink-mid ring-2 ring-inset ring-rule"
+            >
+              <Keyboard size={20} aria-hidden />
+              Or type a command
             </button>
           )}
         </div>
-        {voice.interim && <p className="mt-1 text-sm italic text-slate-500">{voice.interim}</p>}
+        {voice.interim && <p className="mt-2 text-center text-xl font-semibold leading-tight">{voice.interim}</p>}
         {(demo?.shown || heard) && (
-          <div className="mt-2 flex items-start gap-2 rounded-lg bg-slate-100 px-3 py-2">
-            <p className="min-w-0 flex-1 text-sm text-slate-800">
-              <span className="font-semibold text-slate-600">You said: </span>“{demo?.shown ?? heard?.text}”
-            </p>
+          <div className="mt-2.5 flex flex-col items-end gap-1">
+            <div className="max-w-[90%] rounded-2xl rounded-br-[4px] bg-ink px-3.5 py-2.5 text-white">
+              <small className="block text-[13px] opacity-85">You said</small>
+              <p className="text-base font-semibold leading-snug">{demo?.shown ?? heard?.text}</p>
+            </div>
             {heard && !demo && (
               <button
                 type="button"
-                className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-sm font-bold text-ink hover:bg-white"
+                className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-sm font-bold text-ink hover:bg-ink-soft"
                 onClick={() => {
                   setTranscript(heard.text);
                   openTyping();
@@ -571,6 +644,7 @@ export function VoiceHub({
             staged={staged}
             plan={plan}
             dateLabel={`${cls} · ${dateLabel}`}
+            viewingPast={viewingPast}
             onFix={store.applyPlanFix}
             onSmsEdit={store.updateSmsEdit}
             onConfirm={store.confirmStaged}

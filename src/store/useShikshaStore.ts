@@ -21,7 +21,7 @@ import {
   type TraceStep,
 } from '../agent';
 import { applyRevision } from '../agent/followUp';
-import { answerRegisterQuery, type QueryAnswer } from '../agent/query';
+import { answerRegisterQuery, spokenChangeDay, type QueryAnswer } from '../agent/query';
 import { nextStaged, runTurn } from '../agent/turn';
 import { createDefaultWorkbook } from '../data/defaultWorkbook';
 import { DEMO_CLASSES, buildDemoHistory, buildDemoReading, buildDemoWorkbook } from '../data/demoClasses';
@@ -616,24 +616,10 @@ export function useShikshaStore() {
   const voiceLang = useRef<Lang>('en');
 
   // ── Settings ──
-  const updateSettings = useCallback((input: Partial<Settings>) => {
-    let patch = input;
+  const updateSettings = useCallback((patch: Partial<Settings>) => {
     if (patch.muted) stopSpeaking();
-    let keyChanges = (['sarvamKey', 'geminiKey', 'groqKey'] as const).filter((k) => k in patch && patch[k] !== settingsRef.current[k]);
-    // API keys are school-wide and billed to the school: only the headteacher may change them.
-    // Other settings (mute, language, ...) stay personal and are kept.
-    if (keyChanges.length > 0 && !may('school')) {
-      patch = { ...patch };
-      for (const k of keyChanges) delete patch[k];
-      keyChanges = [];
-    }
-    if (keyChanges.length > 0) {
-      logEvent('settings', 'Changed API keys', {
-        details: keyChanges.map((k) => ({ text: `${k === 'sarvamKey' ? 'Sarvam' : k === 'geminiKey' ? 'Gemini' : 'Groq'} key ${patch[k] ? 'set' : 'removed'}` })),
-      });
-    }
     setSettings((s) => ({ ...s, ...patch }));
-  }, [may]);
+  }, []);
 
   // ── Human-in-the-loop commit ──
   const discardStaged = useCallback(
@@ -855,25 +841,34 @@ export function useShikshaStore() {
         await stageMultiClass(segments, opts);
         return;
       }
+      // Today is the register's default day; a day named in the command wins ("kal Ravi absent
+      // tha" writes to yesterday). The screen follows, so the teacher sees which day the preview
+      // changes; a pending preview for the old day is cleared with it.
+      const saidDay = spokenChangeDay(transcript, new Date());
+      const moveTo = saidDay && saidDay !== attendanceDate ? saidDay : null;
+      const recorded = recordDay(dayHistory, workbook, attendanceDate);
+      const turnWorkbook = moveTo ? hydrateDay(workbook, recorded, moveTo) : workbook;
+      const turnStaged = moveTo ? null : staged;
+      if (moveTo) selectAttendanceDate(moveTo);
       // One turn: the transcript is read together with the pending preview (if any) for this
       // class and register date, so a follow-up revises it instead of starting from nothing.
       const result = await runTurn({
         transcript,
-        workbook,
-        date: attendanceDate,
-        history: historyByName(recordDay(dayHistory, workbook, attendanceDate), workbook),
-        staged,
+        workbook: turnWorkbook,
+        date: moveTo ?? attendanceDate,
+        history: historyByName(recorded, turnWorkbook),
+        staged: turnStaged,
         signal: opts.signal,
         confidence: opts.confidence ?? null,
-        groqKey: effectiveGroqKey(settings),
-        geminiKey: effectiveGeminiKey(settings),
+        groqKey: effectiveGroqKey(),
+        geminiKey: effectiveGeminiKey(),
         groqModel: settings.groqModel || DEFAULT_GROQ_MODEL,
         online,
         smsLang: settings.smsLang,
       });
 
       if (result.kind === 'noise') {
-        if (!staged) setPipelineTrace(result.trace);
+        if (!turnStaged) setPipelineTrace(result.trace);
         setBanner({ tone: 'amber', title: 'Audio rejected by the noise gate', text: NOISE_MESSAGE });
         say(phrase('noisy', voiceLang.current));
         return;
@@ -881,7 +876,7 @@ export function useShikshaStore() {
       if (result.kind === 'command') {
         if (result.command === 'confirm') confirmStaged();
         else if (result.command === 'undo') undoLast();
-        else if (staged) discardStaged();
+        else if (turnStaged) discardStaged();
         else showToast('Nothing to cancel.', 'info');
         return;
       }
@@ -894,7 +889,7 @@ export function useShikshaStore() {
       }
       if (result.kind === 'question') {
         setLastTrace(result.trace);
-        setStaged(nextStaged(staged, result));
+        setStaged(nextStaged(turnStaged, result));
         setBanner({
           tone: 'amber',
           title: 'One question before I change anything',
@@ -910,10 +905,10 @@ export function useShikshaStore() {
         return;
       }
       if (result.kind === 'empty') {
-        if (!staged) setPipelineTrace(result.trace);
+        if (!turnStaged) setPipelineTrace(result.trace);
         setLastTrace(result.trace);
         // Say why the AI brain did not handle it: without it, only the built-in phrases are understood.
-        const aiKey = effectiveGeminiKey(settings) || effectiveGroqKey(settings);
+        const aiKey = effectiveGeminiKey() || effectiveGroqKey();
         const providerFailed = result.source === 'local' && !!result.notice && !!aiKey;
         const why =
           result.source !== 'local'
@@ -928,14 +923,14 @@ export function useShikshaStore() {
         setBanner({
           tone: result.source === 'local' && (result.notice || !aiKey) ? 'amber' : 'info',
           title: providerFailed ? 'The AI brain is unavailable right now' : 'Samajh nahi aaya - could not find an update in that',
-          text: `${why}${staged ? ' Your preview is unchanged.' : ''} Try “Ravi Kumar absent, MDM 11” or “Maths marks: Sita 18”.`,
+          text: `${why}${turnStaged ? ' Your preview is unchanged.' : ''} Try “Ravi Kumar absent, MDM 11” or “Maths marks: Sita 18”.`,
         });
         say(phrase('notUnderstood', voiceLang.current));
         return;
       }
       if (result.kind === 'uptodate') {
         setPipelineTrace(result.trace);
-        setStaged(nextStaged(staged, result));
+        setStaged(nextStaged(turnStaged, result));
         setBanner({ tone: 'info', title: 'Already up to date', text: 'The sheet already matches what you said. Nothing to change.' });
         say(phrase('upToDate', voiceLang.current));
         return;
@@ -944,7 +939,7 @@ export function useShikshaStore() {
       setPipelineTrace(result.trace);
       setLastTrace(result.trace);
       setStagedAt(result.at);
-      setStaged(nextStaged(staged, result));
+      setStaged(nextStaged(turnStaged, result));
       // A fresh command must not carry another class's part of an older multi-class preview with it.
       if (result.mode === 'new') setExtraStages([]);
       const firstSheet = result.plan.mutations[0]?.sheet;
@@ -970,8 +965,8 @@ export function useShikshaStore() {
         workbook: wb,
         signal: opts.signal,
         confidence: opts.confidence ?? null,
-        groqKey: effectiveGroqKey(settings),
-        geminiKey: effectiveGeminiKey(settings),
+        groqKey: effectiveGroqKey(),
+        geminiKey: effectiveGeminiKey(),
         groqModel: settings.groqModel || DEFAULT_GROQ_MODEL,
         online,
       });
@@ -1223,7 +1218,7 @@ export function useShikshaStore() {
     setReading({ label: '', checks: [] });
     setSmsQueue([]);
     setSyncLog([]);
-    setSettings((s) => ({ ...DEFAULT_SETTINGS, groqKey: s.groqKey, groqModel: s.groqModel, muted: s.muted, micLang: s.micLang }));
+    setSettings((s) => ({ ...DEFAULT_SETTINGS, groqModel: s.groqModel, muted: s.muted, micLang: s.micLang }));
     showToast('Register cleared. Set up your class using the wizard.', 'info');
     logEvent('register_cleared', 'Cleared all classes and records on this device');
   }, [replaceWorkbook, showToast]);

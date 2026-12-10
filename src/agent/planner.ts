@@ -902,17 +902,54 @@ export function buildPlan(
   // ── 7b. General register edits from the AI brain (columns, tabs, any cell) ──
   const structural: StructuralChange[] = [];
   if (intent.edits && intent.edits.length > 0) {
-    const findSheet = (spoken: string): SheetData | undefined => {
+    // Teachers name tabs by what they are for ("marks register", "attendance sheet", "MDM log"),
+    // not by the header spelling. GENERIC words say "a tab", so they carry no meaning here.
+    const GENERIC_TAB_WORDS = new Set(['register', 'sheet', 'sheets', 'tab', 'log', 'book', 'record', 'records', 'page', 'file', 'the', 'ka', 'ki', 'ke', 'wala', 'wali', 'mein', 'me']);
+    const findSheetStrict = (spoken: string): SheetData | undefined => {
       const n = normHeader(spoken);
       return (
         workbook.sheets.find((x) => normHeader(x.name) === n) ??
         workbook.sheets.find((x) => n.length >= 3 && (normHeader(x.name).includes(n) || n.includes(normHeader(x.name))))
       );
     };
+    const findSheet = (spoken: string): SheetData | undefined => {
+      const direct = findSheetStrict(spoken);
+      if (direct) return direct;
+      // "Marks register" -> the Marks_PMR tab: generic words dropped, the rest matched against
+      // the tab's own words; if that still points nowhere, the words name what the tab is FOR,
+      // so the tab with that role is taken. Two tabs matching means the name is ambiguous.
+      const words = normHeader(spoken).split('_').filter((w) => w.length >= 3 && !GENERIC_TAB_WORDS.has(w));
+      if (words.length === 0) return undefined;
+      const byWords = workbook.sheets.filter((x) => words.every((w) => normHeader(x.name).includes(w)));
+      if (byWords.length === 1) return byWords[0];
+      if (byWords.length > 1) return undefined;
+      const has = (...ws: string[]): boolean => ws.some((w) => words.includes(w));
+      const role = has('attendance', 'hajri', 'haazri', 'hazri', 'hajiri', 'upasthiti')
+        ? 'attendance'
+        : has('mdm', 'meal', 'meals', 'khana', 'bhojan', 'bhojanam')
+          ? 'mdm'
+          : has('marks', 'mark', 'ank', 'score', 'scores', 'exam', 'exams', 'test', 'tests', 'result', 'results')
+            ? 'marks'
+            : has('diary', 'dainandini', 'lesson', 'lessons')
+              ? 'diary'
+              : null;
+      if (!role) return undefined;
+      const roleSheet = schema.sheets.find((s) => s.role === role);
+      return roleSheet ? workbook.sheets.find((x) => x.name === roleSheet.name) : undefined;
+    };
+    const GENERIC_COL_WORDS = new Set(['column', 'col', 'field', 'the', 'ka', 'ki', 'ke', 'wala', 'wali']);
     const findColumn = (sheet: SheetData, spoken: string, extra: string[] = []): string | undefined => {
       const n = normHeader(spoken);
       const cols = [...sheet.columns, ...extra];
-      return cols.find((c) => normHeader(c) === n) ?? cols.find((c) => n.length >= 3 && normHeader(c).includes(n));
+      const direct = cols.find((c) => normHeader(c) === n) ?? cols.find((c) => n.length >= 3 && normHeader(c).includes(n));
+      if (direct) return direct;
+      // "Fees column" -> the Fees column: generic words dropped, then matched again.
+      const stripped = n.split('_').filter((w) => !GENERIC_COL_WORDS.has(w)).join('_');
+      if (!stripped || stripped === n) return undefined;
+      return (
+        cols.find((c) => normHeader(c) === stripped) ??
+        cols.find((c) => stripped.length >= 3 && (normHeader(c).includes(stripped) || stripped.includes(normHeader(c))))
+      );
     };
     const cleanName = (spoken: string): string => spoken.trim().replace(/\s+/g, '_').replace(/[^A-Za-z0-9_\u0900-\u0D7F-]/g, '');
     // Columns the app itself depends on: removing or renaming them would break the register.
@@ -928,7 +965,8 @@ export function buildPlan(
       if (e.op === 'addSheet') {
         const name = cleanName(e.sheet);
         if (!name) return;
-        if (findSheet(name)) {
+        // Strict: "add a Homework register" must not be swallowed because a marks tab exists.
+        if (findSheetStrict(name)) {
           info(id, `Tab “${name}” already exists`, 'No new tab was added.');
           return;
         }

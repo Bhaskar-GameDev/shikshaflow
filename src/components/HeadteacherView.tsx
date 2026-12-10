@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useModalFocus } from '../hooks/useModalFocus';
-import { Check, ChevronRight, School, TriangleAlert, UserCheck, Utensils, Volume2, X } from 'lucide-react';
+import { Check, ChevronRight, School, TriangleAlert, Utensils, Volume2, X } from 'lucide-react';
 import { toDisplayDate, toISODate } from '../lib/dates';
 import { spokenSchool } from '../lib/phrases';
 import { schoolTotals, summarizeClass } from '../lib/school';
@@ -93,23 +93,29 @@ export function HeadteacherView({ store, open, onClose }: { store: ShikshaStore;
 
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
           <section className="card overflow-hidden" aria-label="Needs action today">
-            <h3 className="border-b border-slate-100 px-4 py-2 text-sm font-bold text-slate-800">Needs action today</h3>
+            <h3 className="flex items-baseline justify-between border-b border-rule bg-ink-soft/50 px-4 py-2 text-sm font-bold text-ink">
+              {actions.length === 0 ? 'Needs action today' : `${actions.length} thing${actions.length === 1 ? '' : 's'} need attention`}
+              {actions.length > 0 && <span className="text-xs font-semibold text-ink-mid">before 11:00</span>}
+            </h3>
             {actions.length === 0 ? (
               <p className="flex items-center gap-2 px-4 py-3 text-sm font-semibold text-confirm-dark">
                 <Check size={18} aria-hidden />
                 Every class has attendance and meals entered for today.
               </p>
             ) : (
-              <ul className="divide-y divide-slate-100">
+              <ul className="divide-y divide-rule">
                 {actions.map((a) => (
                   <li key={a.key}>
-                    <button type="button" onClick={() => openClass(a.label)} className="flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left hover:bg-slate-50">
-                      <span className="shrink-0 text-amber-800">{a.icon === 'att' ? <UserCheck size={18} aria-hidden /> : <Utensils size={18} aria-hidden />}</span>
-                      <span className="min-w-0 flex-1 text-sm">
-                        <span className="font-bold text-slate-900">Class {a.label}</span> · <span className="text-amber-900">{a.text}</span>
+                    <button type="button" onClick={() => openClass(a.label)} className="grid min-h-[60px] w-full grid-cols-[52px_1fr_auto] items-center gap-2.5 px-3.5 py-2 text-left hover:bg-ink-soft/40">
+                      <span className="headline text-[26px] text-ink-deep">{a.label}</span>
+                      <span className="min-w-0">
+                        <span className={`block text-base font-semibold leading-tight ${a.icon === 'att' ? 'text-danger' : 'text-warn-dark'}`}>{a.text}</span>
+                        <span className="block text-sm text-ink-mid">Class {a.label}</span>
                       </span>
-                      <span className="shrink-0 text-sm font-bold text-ink">Open</span>
-                      <ChevronRight size={16} className="shrink-0 text-slate-500" aria-hidden />
+                      <span className="inline-flex h-12 shrink-0 items-center gap-1.5 rounded-xl bg-ink px-3.5 text-[15px] font-bold text-white">
+                        Open
+                        <ChevronRight size={16} aria-hidden />
+                      </span>
                     </button>
                   </li>
                 ))}
@@ -117,60 +123,80 @@ export function HeadteacherView({ store, open, onClose }: { store: ShikshaStore;
             )}
           </section>
 
-          <p className="px-1 text-sm text-slate-600">
+          <p className="px-1 text-sm text-ink-mid">
             {totals.classes} class{totals.classes === 1 ? '' : 'es'} · {totals.students} students
             {rate !== null ? ` · ${totals.present} present (${rate}%)` : ''} · {totals.meals} meals recorded · {totals.needAttention} child{totals.needAttention === 1 ? '' : 'ren'} to follow up
           </p>
 
-          {summaries.map((c) => (
-            <section key={c.label} className={`card overflow-hidden ${c.label === store.activeClassLabel ? 'ring-2 ring-ink' : ''}`} aria-label={`Class ${c.label}`}>
-              <button
-                type="button"
-                onClick={() => openClass(c.label)}
-                className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-slate-50"
-              >
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-ink-soft text-base font-extrabold text-ink">{c.label}</span>
-                <span className="min-w-0 flex-1">
-                  {c.marked ? (
-                    <span className="block text-sm font-bold text-slate-800">
-                      {c.present} / {c.roster} present
-                      <span className="ml-2 font-semibold text-red-700">{c.absent} absent</span>
+          {summaries.map((c) => {
+            const pct = c.marked && c.roster > 0 ? Math.round((c.present / c.roster) * 100) : null;
+            return (
+              <section key={c.label} className={`card overflow-hidden ${c.label === store.activeClassLabel ? 'ring-2 ring-ink' : ''}`} aria-label={`Class ${c.label}`}>
+                <button
+                  type="button"
+                  onClick={() => openClass(c.label)}
+                  className="grid min-h-[66px] w-full grid-cols-[52px_1fr_auto] items-center gap-2.5 px-3.5 py-2 text-left hover:bg-ink-soft/40"
+                >
+                  <span className="headline text-[26px] text-ink-deep">{c.label}</span>
+                  <span className="min-w-0">
+                    {c.marked && pct !== null ? (
+                      <>
+                        <span className="block h-2 overflow-hidden rounded bg-ink-soft" aria-hidden>
+                          <span className={`block h-full rounded ${pct < 85 ? 'bg-warn-dark' : 'bg-ink'}`} style={{ width: `${pct}%` }} />
+                        </span>
+                        <span className="mt-1 block text-sm text-ink-mid">
+                          {c.present} of {c.roster} present, {pct}%
+                          {c.absent > 0 && <span className="font-semibold text-danger"> · {c.absent} absent</span>}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="block text-base font-semibold leading-tight text-danger">Roll call not done</span>
+                        <span className="block text-sm text-ink-mid">{c.roster} on roll</span>
+                      </>
+                    )}
+                    <span className="block text-xs text-ink-mid">
+                      {c.readingChecksThisWeek} reading checks this week
+                      {markedBy(c.label) && <span className="font-semibold text-confirm-dark"> · Updated by {markedBy(c.label)}</span>}
                     </span>
-                  ) : (
-                    <span className="block text-sm font-bold text-amber-800">Attendance not taken · {c.roster} students</span>
-                  )}
-                  <span className="mt-0.5 flex items-center gap-3 text-xs text-slate-600">
-                    <span className="inline-flex items-center gap-1">
-                      <Utensils size={12} aria-hidden />
-                      {c.meals === null ? 'Meals not entered' : `${c.meals} meal${c.meals === 1 ? '' : 's'} recorded`}
-                    </span>
-                    <span>{c.readingChecksThisWeek} reading checks this week</span>
                   </span>
-                  {markedBy(c.label) && <span className="mt-0.5 block text-xs font-semibold text-confirm-dark">Updated by {markedBy(c.label)}</span>}
-                </span>
-                <ChevronRight size={18} className="shrink-0 text-slate-500" aria-hidden />
-              </button>
-              {(c.absentNames.length > 0 || c.risks.length > 0) && (
-                <div className="space-y-1 border-t border-slate-100 px-4 py-2 text-xs">
-                  {c.absentNames.length > 0 && (
-                    <p className="text-slate-700">
-                      <span className="font-bold text-red-800">Absent:</span> {c.absentNames.join(', ')}
-                    </p>
-                  )}
-                  {c.risks.slice(0, 3).map((r) => (
-                    <p key={r.name} className="flex items-start gap-1.5 text-amber-900">
-                      <TriangleAlert size={12} className="mt-0.5 shrink-0" aria-hidden />
-                      <span>
-                        <strong>{r.name}</strong> · {r.reasons.join(' · ')}
+                  <span className="flex shrink-0 items-center gap-1">
+                    {c.meals !== null ? (
+                      <span className="inline-flex items-center gap-1 text-sm font-semibold text-confirm-dark">
+                        <Check size={18} aria-hidden />
+                        Meals {c.meals}
                       </span>
-                    </p>
-                  ))}
-                  {c.risks.length > 3 && <p className="text-slate-500">+{c.risks.length - 3} more to follow up</p>}
-                </div>
-              )}
-            </section>
-          ))}
-          {summaries.length === 0 && <p className="rounded-xl bg-white p-4 text-center text-sm text-slate-600">No classes yet.</p>}
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-sm font-semibold text-warn-dark">
+                        <Utensils size={16} aria-hidden />
+                        No meals
+                      </span>
+                    )}
+                    <ChevronRight size={18} className="text-ink-mid" aria-hidden />
+                  </span>
+                </button>
+                {(c.absentNames.length > 0 || c.risks.length > 0) && (
+                  <div className="space-y-1 border-t border-rule px-3.5 py-2 text-xs">
+                    {c.absentNames.length > 0 && (
+                      <p className="text-ink-mid">
+                        <span className="font-bold text-danger">Absent:</span> {c.absentNames.join(', ')}
+                      </p>
+                    )}
+                    {c.risks.slice(0, 3).map((r) => (
+                      <p key={r.name} className="flex items-start gap-1.5 text-warn-dark">
+                        <TriangleAlert size={12} className="mt-0.5 shrink-0" aria-hidden />
+                        <span>
+                          <strong>{r.name}</strong> · {r.reasons.join(' · ')}
+                        </span>
+                      </p>
+                    ))}
+                    {c.risks.length > 3 && <p className="text-ink-mid">+{c.risks.length - 3} more to follow up</p>}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+          {summaries.length === 0 && <p className="rounded-xl bg-white p-4 text-center text-sm text-ink-mid ring-2 ring-inset ring-rule">No classes yet.</p>}
         </div>
       </div>
     </div>

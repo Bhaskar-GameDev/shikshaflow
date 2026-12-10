@@ -19,8 +19,45 @@ interface DiffCardProps {
   trace?: TraceStep[];
   /** "Class 6A · Today, Mon 30 Nov 2026": where these changes will be saved. */
   dateLabel?: string;
+  /** Earlier-day mode: the whole card turns amber so the teacher can't miss it. */
+  viewingPast?: boolean;
   /** Puts what was said back in the typing box so it can be corrected. */
   onEditTranscript?: () => void;
+}
+
+/** One preview line: name on the left, struck-through old value → new-value pill on the right. */
+function Row({ label, oldV, newV, danger }: { label: React.ReactNode; oldV: string | null; newV: string; danger?: boolean }) {
+  return (
+    <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-base font-semibold text-ink-deep">
+      <span className="min-w-0">{label}</span>
+      <span className="flex shrink-0 items-center gap-1.5 text-[15px]">
+        {oldV !== null && (
+          <>
+            <span className="font-medium text-ink-mid line-through">{oldV}</span>
+            <ArrowRight size={14} className="shrink-0 text-ink-mid" aria-label="becomes" />
+          </>
+        )}
+        <span className={`rounded-md px-2 py-0.5 font-bold ${danger ? 'bg-danger-soft text-danger' : 'bg-ink-soft text-ink-deep'}`}>{newV}</span>
+      </span>
+    </div>
+  );
+}
+
+/** One ruled group inside the preview card: a quiet label line, then the rows. */
+function Group({ title, aside, children }: { title: string; aside?: string; children: React.ReactNode }) {
+  return (
+    <section aria-label={title} className="border-t border-rule px-3.5 py-2.5">
+      <h4 className="flex items-baseline justify-between gap-2 text-sm font-semibold text-ink-mid">
+        {title}
+        {aside && <span className="shrink-0">{aside}</span>}
+      </h4>
+      <div className="mt-0.5">{children}</div>
+    </section>
+  );
+}
+
+function showOld(v: CellValue): string {
+  return v === null || v === '' ? 'Empty' : String(v);
 }
 
 /**
@@ -35,50 +72,48 @@ function PlainSummary({ plan }: { plan: Plan }) {
   const bySheet = new Map<string, Mutation[]>();
   for (const m of others) bySheet.set(m.sheet, [...(bySheet.get(m.sheet) ?? []), m]);
   const fresh = plan.warnings.find((w) => w.id === 'fresh-day');
+  const absentRows = attSheet ? plan.mutations.filter((m) => m.sheet === attSheet && /^(absent|a)$/i.test(String(m.newValue ?? ''))) : [];
   if (!stats.attendance && !mealCell && others.length === 0) return null;
   return (
-    <div className="space-y-3">
+    <>
       {stats.attendance && (
-        <section aria-label="Attendance" className="rounded-lg border border-slate-200 p-3">
-          <h4 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
-            <UserCheck size={16} aria-hidden /> Attendance
-          </h4>
-          <p className="mt-1 text-sm text-slate-800">
-            <span className="inline-flex items-center gap-1 font-semibold text-danger-dark">
-              <UserX size={14} aria-hidden /> Absent ({stats.absent}):
-            </span>{' '}
-            {stats.absentNames.length > 0 ? stats.absentNames.join(', ') : stats.absent > 0 ? 'waiting for your answer below' : 'nobody'}
+        <Group title="Attendance" aside={`${stats.absent} absent`}>
+          {absentRows.slice(0, 8).map((m) => (
+            <Row key={m.id} label={m.rowLabel} oldV={showOld(m.oldValue)} newV={String(m.newValue)} danger />
+          ))}
+          {absentRows.length > 8 && <p className="pb-0.5 text-sm text-ink-mid">and {absentRows.length - 8} more - see all changes below.</p>}
+          {absentRows.length === 0 && stats.absent > 0 && <p className="pb-0.5 text-sm text-ink-mid">Absent ({stats.absent}): waiting for your answer below.</p>}
+          <p className="pb-0.5 text-sm text-ink-mid">
+            {fresh
+              ? `The other ${stats.present} are marked present. Only the students you named are absent.`
+              : `Present: ${stats.present} of ${stats.roster}.`}
           </p>
-          <p className="mt-0.5 text-sm text-slate-800">
-            <span className="font-semibold text-confirm-dark">Present:</span> {stats.present} of {stats.roster}
-          </p>
-          {fresh && <p className="mt-0.5 text-sm text-slate-600">Everyone else will be marked present. Only the students you named are absent.</p>}
-        </section>
+        </Group>
       )}
       {mealCell && (
-        <section aria-label="Mid-day meals" className="rounded-lg border border-slate-200 p-3">
-          <h4 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
-            <Utensils size={16} aria-hidden /> Mid-day meals
-          </h4>
-          <p className="mt-1 text-sm text-slate-800">
-            Meals served: <span className="text-slate-500">{mealCell.oldValue === null || mealCell.oldValue === '' ? 'not entered' : String(mealCell.oldValue)}</span> → <strong>{String(mealCell.newValue)}</strong>
-          </p>
-        </section>
+        <Group title="Mid-day meals">
+          <Row label="Meals served" oldV={showOld(mealCell.oldValue)} newV={String(mealCell.newValue)} />
+        </Group>
       )}
       {[...bySheet.entries()].map(([sheet, list]) => (
-        <section key={sheet} aria-label={sheet} className="rounded-lg border border-slate-200 p-3">
-          <h4 className="text-sm font-bold text-slate-900">{sheet.replace(/_/g, ' ')}</h4>
-          <ul className="mt-1 space-y-0.5 text-sm text-slate-800">
-            {list.slice(0, 6).map((m) => (
-              <li key={m.id}>
-                {m.rowLabel} · {m.column.replace(/_/g, ' ')}: <span className="text-slate-500">{show(m.oldValue)}</span> → <strong className={m.flag === 'range' ? 'text-warn-dark' : ''}>{show(m.newValue)}</strong>
-              </li>
-            ))}
-            {list.length > 6 && <li className="text-slate-500">and {list.length - 6} more - see all changes below</li>}
-          </ul>
-        </section>
+        <Group key={sheet} title={sheet.replace(/_/g, ' ')}>
+          {list.slice(0, 6).map((m) => (
+            <Row
+              key={m.id}
+              label={
+                <>
+                  {m.rowLabel} <span className="font-medium text-ink-mid">· {m.column.replace(/_/g, ' ')}</span>
+                </>
+              }
+              oldV={showOld(m.oldValue)}
+              newV={show(m.newValue)}
+              danger={m.flag === 'range'}
+            />
+          ))}
+          {list.length > 6 && <p className="pb-0.5 text-sm text-ink-mid">and {list.length - 6} more - see all changes below.</p>}
+        </Group>
       ))}
-    </div>
+    </>
   );
 }
 
@@ -109,14 +144,14 @@ function show(v: CellValue): string {
 
 export function AmbiguityBlock({ item, onFix }: { item: Ambiguity; onFix: (fix: PlanFix) => void }) {
   return (
-    <div className="rounded-lg border-2 border-warn bg-warn-soft p-3" role="group" aria-label={`Choose which ${item.spoken}`}>
-      <p className="flex items-start gap-2 text-sm font-bold text-amber-900">
+    <div className="rounded-xl bg-warn-soft p-3 ring-2 ring-inset ring-warn" role="group" aria-label={`Choose which ${item.spoken}`}>
+      <p className="flex items-start gap-2 text-sm font-bold text-warn-dark">
         <CircleHelp size={18} className="mt-0.5 shrink-0" aria-hidden />
         {item.reason === 'multiple'
           ? `Which “${item.spoken}”? ${item.candidates.length} students match.`
           : `No exact match for “${item.spoken}”. Did you mean:`}
       </p>
-      <p className="mt-1 pl-6 text-xs text-amber-900/80">Needed for: {item.contexts.join(' · ')}</p>
+      <p className="mt-1 pl-6 text-xs text-warn-dark/80">Needed for: {item.contexts.join(' · ')}</p>
       <div className="mt-2 flex flex-wrap gap-2">
         {item.candidates.map((c) => (
           <button
@@ -165,7 +200,7 @@ function CustomMark({ entryIndex, max, onFix }: { entryIndex: number; max: numbe
         value={value}
         onChange={(e) => setValue(e.target.value)}
         placeholder={`0-${max}`}
-        className="h-12 w-24 rounded-lg border border-amber-400 bg-white px-3 text-sm font-semibold"
+        className="h-12 w-24 rounded-lg border-2 border-warn bg-white px-3 text-sm font-semibold"
       />
       <button type="submit" disabled={!valid} className="btn-ghost">
         Set mark
@@ -177,13 +212,13 @@ function CustomMark({ entryIndex, max, onFix }: { entryIndex: number; max: numbe
 export function WarningBlock({ warning, onFix }: { warning: PlanWarning; onFix: (fix: PlanFix) => void }) {
   const styles =
     warning.tone === 'amber'
-      ? 'border-warn bg-warn-soft text-amber-900'
+      ? 'bg-warn-soft text-warn-dark ring-2 ring-inset ring-warn'
       : warning.tone === 'red'
-        ? 'border-danger bg-danger-soft text-red-900'
-        : 'border-slate-200 bg-slate-50 text-slate-700';
+        ? 'bg-danger-soft text-danger ring-2 ring-inset ring-danger'
+        : 'bg-canvas text-ink-mid ring-1 ring-inset ring-rule';
   const Icon = warning.tone === 'info' ? Info : TriangleAlert;
   return (
-    <div className={`rounded-lg border p-3 ${styles} ${warning.tone === 'amber' ? 'border-2' : ''}`} role={warning.tone === 'info' ? undefined : 'alert'}>
+    <div className={`rounded-xl p-3 ${styles}`} role={warning.tone === 'info' ? undefined : 'alert'}>
       <p className="flex items-start gap-2 text-sm font-bold">
         <Icon size={18} className="mt-0.5 shrink-0" aria-hidden />
         {warning.title}
@@ -192,7 +227,12 @@ export function WarningBlock({ warning, onFix }: { warning: PlanWarning; onFix: 
       {(warning.fixes.length > 0 || warning.customMark) && (
         <div className="mt-2 flex flex-wrap items-center gap-2 pl-6">
           {warning.fixes.map((f, i) => (
-            <button key={f.label} type="button" className={i === 0 ? 'btn-amber' : 'btn-ghost'} onClick={() => onFix(f.fix)}>
+            <button
+              key={f.label}
+              type="button"
+              className={i === 0 ? (warning.tone === 'red' ? 'btn-danger-outline' : 'btn-amber') : 'btn-ghost'}
+              onClick={() => onFix(f.fix)}
+            >
               {f.label}
             </button>
           ))}
@@ -234,7 +274,7 @@ function DiffLine({ m }: { m: Mutation }) {
 function SmsDraftBlock({ draft, onEdit }: { draft: SmsDraft; onEdit: (edit: SmsEdit) => void }) {
   const langs: Lang[] = ['hi', 'te', 'en'];
   return (
-    <div className="rounded-lg border border-slate-200 p-3">
+    <div className="rounded-xl border border-rule p-3">
       <div className="flex items-start justify-between gap-2">
         <p className="text-sm font-bold text-slate-800">
           To parent of {draft.studentName}
@@ -326,7 +366,7 @@ export function StatTiles({ plan }: { plan: Plan }) {
  * `[Tab] Row -> Column: Old -> New`, plus anything the teacher must resolve.
  * The sheet is not touched until Confirm & Update Sheet is pressed.
  */
-export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard, extraBlockers = 0, extraChanges = false, onAnswerQuestion, trace = [], dateLabel, onEditTranscript }: DiffCardProps) {
+export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard, extraBlockers = 0, extraChanges = false, onAnswerQuestion, trace = [], dateLabel, viewingPast = false, onEditTranscript }: DiffCardProps) {
   const groups = new Map<string, Mutation[]>();
   for (const m of plan.mutations) groups.set(m.sheet, [...(groups.get(m.sheet) ?? []), m]);
   const cells = plan.mutations.length;
@@ -340,36 +380,42 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
   const infos = plan.warnings.filter((w) => w.tone === 'info' && !(w.id === 'fresh-day' && plan.stats.attendance));
 
   return (
-    <section className="card animate-slideUp overflow-hidden border-2 border-ink" aria-label="Pending diff confirmation">
-      <header className="bg-ink px-4 py-2.5 text-white">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-base font-bold">Review changes</h3>
-          <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs font-semibold">Not saved yet</span>
-        </div>
-        {dateLabel && <p className="text-sm text-white/90">{dateLabel}</p>}
+    <section
+      className={`animate-slideUp overflow-hidden rounded-2xl border-[2.5px] border-dashed bg-white ${viewingPast ? 'border-warn-dark' : 'border-ink'}`}
+      aria-label="Pending diff confirmation"
+    >
+      {/* Dashed border and this strip read as pencil: nothing is in ink yet. */}
+      <header className={`flex items-center gap-2 px-3.5 py-2.5 ${viewingPast ? 'bg-warn text-ink-deep' : 'bg-ink-soft text-ink'}`}>
+        <Pencil size={18} className="shrink-0" aria-hidden />
+        <h3 className="text-base font-bold leading-tight">Not saved yet</h3>
+        <span className="ml-auto shrink-0 text-sm font-semibold">
+          {blocked ? `${totalBlockers} to check` : `${cells} cell${cells === 1 ? '' : 's'}`}
+        </span>
       </header>
 
-      <div className="space-y-3 p-4">
-        <div className="flex items-start gap-2">
-          <p className="min-w-0 flex-1 text-sm text-slate-700">
-            <span className="font-semibold text-slate-600">You said: </span>“{staged.transcript}”
-          </p>
-          {onEditTranscript && (
-            <button type="button" onClick={onEditTranscript} className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-sm font-bold text-ink hover:bg-ink-soft">
-              <Pencil size={14} aria-hidden />
-              Edit
-            </button>
-          )}
-        </div>
-        <PlainSummary plan={plan} />
+      <div className="flex items-start gap-2 px-3.5 py-2.5">
+        <p className="min-w-0 flex-1 text-sm text-ink-mid">
+          <span className="font-semibold">You said: </span>“{staged.transcript}”
+          {dateLabel && <span className="mt-0.5 block text-xs">Saving to {dateLabel}</span>}
+        </p>
+        {onEditTranscript && (
+          <button type="button" onClick={onEditTranscript} className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-sm font-bold text-ink hover:bg-ink-soft">
+            <Pencil size={14} aria-hidden />
+            Edit
+          </button>
+        )}
+      </div>
 
+      <PlainSummary plan={plan} />
+
+      <div className="space-y-3 border-t border-rule px-3.5 py-3">
         {question && (
-          <div className="rounded-lg border-2 border-warn bg-warn-soft p-3" role="group" aria-label="Question">
-            <p className="flex items-start gap-2 text-sm font-bold text-amber-900">
+          <div className="rounded-xl bg-warn-soft p-3 ring-2 ring-inset ring-warn" role="group" aria-label="Question">
+            <p className="flex items-start gap-2 text-sm font-bold text-warn-dark">
               <CircleHelp size={18} className="mt-0.5 shrink-0" aria-hidden />
               {question.prompt}
             </p>
-            <p className="mt-1 pl-6 text-xs text-amber-900/80">Nothing below has changed yet. Tap one, or just say it.</p>
+            <p className="mt-1 pl-6 text-xs text-warn-dark/80">Nothing below has changed yet. Tap one, or just say it.</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {(question.options ?? []).map((o) => (
                 <button key={o.id} type="button" className="chip border-ink bg-white text-ink hover:bg-ink-soft" onClick={() => onAnswerQuestion?.(o.id)}>
@@ -435,7 +481,7 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
         )}
 
         {cells > 0 && (
-          <details className="group rounded-lg border border-slate-200 bg-white" open={cells <= 4}>
+          <details className="group rounded-xl border border-rule bg-white" open={cells <= 4}>
             <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm font-semibold text-slate-700">
               All changes in the register ({cells})
               <ChevronDown size={16} className="transition-transform group-open:rotate-180" aria-hidden />
@@ -476,7 +522,7 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
           <WarningBlock key={w.id} warning={w} onFix={onFix} />
         ))}
 
-        <details className="rounded-lg border border-slate-200 bg-white">
+        <details className="rounded-xl border border-rule bg-white">
           <summary className="flex min-h-11 cursor-pointer list-none items-center px-3 py-2 text-xs font-semibold text-slate-600">Details for troubleshooting</summary>
           <div className="space-y-2 px-3 pb-2">
             <p className="flex items-start gap-1.5 text-xs text-slate-600">
@@ -500,7 +546,7 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
         )}
       </div>
 
-      <footer className="border-t border-slate-200 bg-slate-50 p-4">
+      <footer className={`border-t border-rule p-3.5 ${viewingPast ? 'bg-warn-soft' : 'bg-canvas'}`}>
         {blocked && (
           <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-warn-dark" role="status">
             <TriangleAlert size={16} aria-hidden />
@@ -512,18 +558,18 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
             type="button"
             onClick={onConfirm}
             disabled={blocked || nothing}
-            className="btn-primary min-h-14 flex-1 text-base"
+            className={`${viewingPast ? 'btn-amber' : 'btn-primary'} min-h-14 flex-1 text-base`}
           >
             <Check size={20} aria-hidden />
-            Save changes
+            {viewingPast ? 'Save to this earlier day' : 'Save to register'}
           </button>
           <button type="button" onClick={onDiscard} className="btn-ghost min-h-14">
             <X size={18} aria-hidden />
-            Cancel
+            Don’t save
           </button>
         </div>
         {!blocked && !nothing && (
-          <p className="mt-2 text-center text-xs text-slate-500">
+          <p className="mt-2 text-center text-xs text-ink-mid">
             You can also say <span className="font-semibold">“confirm”</span> or <span className="font-semibold">“cancel”</span>.
           </p>
         )}
