@@ -417,6 +417,9 @@ export async function uploadAudit(): Promise<void> {
   }
 }
 
+/** Per class, the stored register text last confirmed to parse, so a pull re-parses only what changed. */
+const heldRawSeen = new Map<string, string>();
+
 /** Downloads classes changed on the server; removes classes that were deleted or unassigned. */
 export async function pull(role: 'teacher' | 'headteacher'): Promise<void> {
   if (!state.active || !sessionToken()) return;
@@ -427,15 +430,28 @@ export async function pull(role: 'teacher' | 'headteacher'): Promise<void> {
     const revs = loadRevs();
     const changed: string[] = [];
     const localLabels = new Set(loadClassList().map((c) => c.label));
-    // Whether this phone still holds the class at all. Reading the text without parsing it keeps an
-    // unchanged class off the JSON.parse path: every pull used to parse every register in full.
+    // Whether this phone still holds a readable copy of the class. A register that will not parse
+    // counts as not held, so a damaged one is fetched again rather than kept. The text is parsed
+    // only when it is not the text we last checked for that class, which keeps an unchanged class
+    // off the JSON.parse path: every pull used to parse every register in full.
     const heldHere = (label: string): boolean => {
+      let raw: string | null = null;
       try {
-        const raw = window.localStorage.getItem(classWorkbookKey(label));
-        return raw !== null && raw !== '' && raw !== 'null';
+        raw = window.localStorage.getItem(classWorkbookKey(label));
       } catch {
         return false;
       }
+      if (raw === null || raw === '' || raw === 'null') {
+        heldRawSeen.delete(label);
+        return false;
+      }
+      if (heldRawSeen.get(label) === raw) return true;
+      if (readJson(classWorkbookKey(label)) === null) {
+        heldRawSeen.delete(label);
+        return false;
+      }
+      heldRawSeen.set(label, raw);
+      return true;
     };
     for (const meta of classes) {
       if (pendingLabels.has(meta.label)) continue;
