@@ -212,21 +212,35 @@ export function createPostgresStore(url: string, opts: { max?: number } = {}): S
         const last = await tx<{ seq: string; hash: string }[]>`select seq, hash from sf_audit order by seq desc limit 1`;
         let seq = last[0] ? Number(last[0].seq) : 0;
         let prev = last[0]?.hash ?? GENESIS;
-        let n = 0;
-        for (const e of events) {
-          if (existing.has(e.id)) continue;
+        // Each row's hash is worked out here, from the row before it, so the chain is fixed before
+        // anything is written: the rows go in together instead of one round trip each. A phone
+        // sending 200 events used to hold this lock - the one every other write waits on - for as
+        // long as 200 round trips take.
+        const rows = events.flatMap((e) => {
+          if (existing.has(e.id)) return [];
           existing.add(e.id);
           seq++;
-          const base = { ...e, seq, actor: actor.name, role: actor.role, source, prevHash: prev };
-          const hash = rowHash(base);
-          await tx`
-            insert into sf_audit (seq, id, at, action, summary, class_label, details, claimed_actor, actor, role, source, prev_hash, hash)
-            values (${seq}, ${e.id}, ${e.at}, ${e.action}, ${e.summary}, ${e.classLabel}, ${JSON.stringify(e.details)},
-              ${e.claimedActor ?? null}, ${actor.name}, ${actor.role}, ${source}, ${prev}, ${hash})`;
+          const hash = rowHash({ ...e, seq, actor: actor.name, role: actor.role, source, prevHash: prev });
+          const row = {
+            seq,
+            id: e.id,
+            at: e.at,
+            action: e.action,
+            summary: e.summary,
+            class_label: e.classLabel,
+            details: JSON.stringify(e.details),
+            claimed_actor: e.claimedActor ?? null,
+            actor: actor.name,
+            role: actor.role,
+            source,
+            prev_hash: prev,
+            hash,
+          };
           prev = hash;
-          n++;
-        }
-        return n;
+          return [row];
+        });
+        if (rows.length > 0) await tx`insert into sf_audit ${tx(rows)}`;
+        return rows.length;
       });
     },
     async listAudit(limit) {

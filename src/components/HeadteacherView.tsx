@@ -29,12 +29,18 @@ export function HeadteacherView({ store, open, onClose }: { store: ShikshaStore;
   }, [open, store.classList, store.activeClassLabel, store.workbook, store.attendanceHistory, store.readingChecks, today]);
   const totals = schoolTotals(summaries);
   /** Latest commit today per class, for "Marked by Lakshmi Ma'am · 09:12". */
-  const markedBy = (label: string): string | null => {
-    const r = store.syncLog.find(
-      (x) => x.kind === 'commit' && x.at.startsWith(today) && (x.classLabel ?? '').split(', ').includes(label),
-    );
-    return r ? `${r.by ? `${r.by} · ` : ''}${r.at.slice(11, 16)}` : null;
-  };
+  const markedByClass = useMemo(() => {
+    const latest = new Map<string, string>();
+    for (const x of store.syncLog) {
+      if (x.kind !== 'commit' || !x.at.startsWith(today)) continue;
+      // The log is newest first, so the first entry naming a class is the one to show.
+      for (const label of (x.classLabel ?? '').split(', ')) {
+        if (label && !latest.has(label)) latest.set(label, `${x.by ? `${x.by} · ` : ''}${x.at.slice(11, 16)}`);
+      }
+    }
+    return latest;
+  }, [store.syncLog, today]);
+  const markedBy = (label: string): string | null => markedByClass.get(label) ?? null;
 
   const dialogRef = useModalFocus<HTMLDivElement>(open, onClose);
   if (!open) return null;

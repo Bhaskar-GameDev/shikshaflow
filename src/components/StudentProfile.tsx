@@ -1,39 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useModalFocus } from '../hooks/useModalFocus';
 import { ArrowLeft, BookOpen, MessageCircle, Phone, Search, TriangleAlert, X } from 'lucide-react';
-import { toISODate } from '../lib/dates';
-import { ATTENDANCE_FLOOR, attendanceFor, computeRisks, marksFor, pctText } from '../lib/insights';
+import { ATTENDANCE_FLOOR, attendanceFor, marksFor, pctText } from '../lib/insights';
 import { ACTION_LABEL, useAuditLog } from '../lib/audit';
+import { contactLinks, useClassInsights } from '../hooks/useClassInsights';
 import type { ShikshaStore } from '../store/useShikshaStore';
-
-/** Parent phone -> wa.me / tel links. */
-export function contactLinks(phone: string, text: string): { tel: string; whatsapp: string } | null {
-  const digits = phone.replace(/\D/g, '');
-  if (digits.length < 10) return null;
-  const intl = digits.length === 10 ? `91${digits}` : digits;
-  return { tel: `tel:+${intl}`, whatsapp: `https://wa.me/${intl}?text=${encodeURIComponent(text)}` };
-}
-
-export function useClassInsights(store: ShikshaStore) {
-  const { workbook, attendanceHistory, readingChecks } = store;
-  return useMemo(() => {
-    const att = workbook.sheets.find((s) => s.name === 'Attendance');
-    const marks = workbook.sheets.find((s) => s.name === 'Marks_PMR');
-    const students = (att?.rows ?? [])
-      .map((r) => ({ name: String(r.Student_Name ?? '').trim(), roll: String(r.Roll_No ?? ''), phone: String(r.Parent_Phone ?? '') }))
-      .filter((s) => s.name);
-    const today = toISODate(new Date());
-    const risks = computeRisks(
-      students.map((s) => s.name),
-      attendanceHistory,
-      today,
-      marks?.rows ?? [],
-      marks?.columns ?? [],
-      readingChecks,
-    );
-    return { students, risks, today, marksRows: marks?.rows ?? [], marksColumns: marks?.columns ?? [] };
-  }, [workbook, attendanceHistory, readingChecks]);
-}
 
 const DAY_TONE = { Present: 'bg-confirm', Absent: 'bg-danger', '': 'bg-slate-200' } as const;
 

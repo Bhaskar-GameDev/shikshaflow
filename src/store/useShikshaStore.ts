@@ -1480,7 +1480,7 @@ export function useShikshaStore() {
       // Undo records point at row indices and appended-row counts; a structural edit makes them unsafe to replay.
       setUndoStack([]);
       showToast(`Added new row to ${sheetName}.`, 'info');
-      logEvent('row_add', `Added a row to ${sheetName}`, { classLabel: workbook.classLabel });
+      logEvent('row_add', `Added a row to ${sheetName}`, { classLabel: workbookRef.current.classLabel });
     },
     [showToast],
   );
@@ -1610,6 +1610,8 @@ export function useShikshaStore() {
 
   const markAllPresent = useCallback(() => {
     if (!may('class', workbookRef.current.classLabel)) return;
+    // The register as it stands now: the activity log records what each student was before this.
+    const before = workbookRef.current;
     const now = toTimestamp(new Date());
     setWorkbook((wb) => ({
       ...wb,
@@ -1621,9 +1623,9 @@ export function useShikshaStore() {
     }));
     showToast('All students marked Present.', 'ok');
     {
-      const att = workbook.sheets.find((x) => x.name === 'Attendance');
+      const att = before.sheets.find((x) => x.name === 'Attendance');
       logEvent('mark_all_present', 'Marked every student Present', {
-        classLabel: workbook.classLabel,
+        classLabel: before.classLabel,
         details: (att?.rows ?? [])
           .filter((r) => String(r.Status ?? '') !== 'Present' && String(r.Student_Name ?? '').trim())
           .map((r) => ({ text: `${String(r.Student_Name)}: ${String(r.Status ?? '') || '(empty)'} → Present`, student: String(r.Student_Name), attendance: true })),
@@ -1814,7 +1816,7 @@ export function useShikshaStore() {
   const deleteSheet = useCallback(
     (sheetName: string) => {
       if (!may('class', workbookRef.current.classLabel)) return;
-      if (workbook.sheets.length <= 1) {
+      if (workbookRef.current.sheets.length <= 1) {
         showToast('Cannot delete the last remaining tab.', 'warn');
         return;
       }
@@ -1826,9 +1828,9 @@ export function useShikshaStore() {
       // Undo records point at row indices and appended-row counts; a structural edit makes them unsafe to replay.
       setUndoStack([]);
       showToast(`Deleted tab "${sheetName}".`, 'info');
-      logEvent('sheet_change', `Deleted tab "${sheetName}".`, { classLabel: workbook.classLabel });
+      logEvent('sheet_change', `Deleted tab "${sheetName}".`, { classLabel: workbookRef.current.classLabel });
     },
-    [workbook.sheets.length, activeTab, showToast],
+    [activeTab, showToast],
   );
 
   const addColumnToSheet = useCallback(
@@ -1924,7 +1926,7 @@ export function useShikshaStore() {
       // Undo records point at row indices and appended-row counts; a structural edit makes them unsafe to replay.
       setUndoStack([]);
       showToast(`Removed column "${col}" from ${sheetName}.`, 'info');
-      logEvent('sheet_change', `Removed column "${col}" from ${sheetName}.`, { classLabel: workbook.classLabel });
+      logEvent('sheet_change', `Removed column "${col}" from ${sheetName}.`, { classLabel: workbookRef.current.classLabel });
     },
     [showToast],
   );
@@ -1954,7 +1956,7 @@ export function useShikshaStore() {
       // Undo records point at row indices and appended-row counts; a structural edit makes them unsafe to replay.
       setUndoStack([]);
       showToast('Subjects and max marks updated.', 'ok');
-      logEvent('sheet_change', 'Subjects and max marks updated.', { classLabel: workbook.classLabel });
+      logEvent('sheet_change', 'Subjects and max marks updated.', { classLabel: workbookRef.current.classLabel });
     },
     [showToast],
   );
@@ -1972,7 +1974,7 @@ export function useShikshaStore() {
       setSmsQueue((q) => [next, ...q]);
       showToast(`Message draft ready for ${item.studentName}'s parent. Send it from your phone.`, 'ok');
       logEvent('sms_queued', `Queued an SMS for the parent of ${item.studentName}`, {
-        classLabel: workbook.classLabel,
+        classLabel: workbookRef.current.classLabel,
         details: [{ text: item.text, student: item.studentName }],
       });
     },

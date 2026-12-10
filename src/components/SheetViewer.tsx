@@ -1,5 +1,5 @@
 import { STUDENT_ID_COL } from '../lib/students';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, CalendarDays, CheckCheck, Download, Eye, MessageSquareText, Pencil, Plus, Search, Table2, Trash2, Utensils, X } from 'lucide-react';
 import { ROLE_LABEL, coreColumns, inspectWorkbook, type Mutation } from '../agent';
 import { sanitizePhoneInput, validateCellEdit } from '../lib/validation';
@@ -43,7 +43,13 @@ interface GridProps {
   onValidationError: (msg: string) => void;
 }
 
-function SheetGrid({
+/**
+ * memo: the grid is the heaviest part of the screen (hundreds of cells), and the app re-renders on
+ * every toast, sync tick and voice-state change. With stable props (see SheetViewer's useCallback
+ * handlers) those unrelated updates no longer re-draw it; a register, preview or highlight change
+ * still does, because those props are rebuilt then.
+ */
+const SheetGrid = memo(function SheetGrid({
   sheet,
   staged,
   highlight,
@@ -351,7 +357,7 @@ function SheetGrid({
       )}
     </div>
   );
-}
+});
 
 /** Right column: the live multi-tab workbook, with staged edits previewed in place and commits pulsed in emerald. */
 export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; onRequestReset: (() => void) | null }) {
@@ -361,7 +367,11 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
   const active = tabNames.includes(store.activeTab) ? store.activeTab : tabNames[0];
   const stored = workbook.sheets.find((s) => s.name === active);
   // The permanent Student_ID is bookkeeping, not something a teacher edits: keep it off the grid.
-  const sheet = stored && stored.columns.includes(STUDENT_ID_COL) ? { ...stored, columns: stored.columns.filter((c) => c !== STUDENT_ID_COL) } : stored;
+  // useMemo keeps the grid's `sheet` prop identity stable across unrelated re-renders (memo above).
+  const sheet = useMemo(
+    () => (stored && stored.columns.includes(STUDENT_ID_COL) ? { ...stored, columns: stored.columns.filter((c) => c !== STUDENT_ID_COL) } : stored),
+    [stored],
+  );
   const stagedHere = useMemo(() => (plan ? plan.mutations.filter((m) => m.sheet === active) : []), [plan, active]);
   const role = schema.sheets.find((s) => s.name === active)?.role ?? 'unknown';
 
@@ -371,18 +381,30 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
   const [bulkPresent, setBulkPresent] = useState<string | null>(null);
   /** Row and column deletes cannot be undone, and on a phone their buttons are always in reach: ask when data would go (SF-28). */
   const [pendingDelete, setPendingDelete] = useState<(DeleteQuestion & { confirmLabel: string; run: () => void }) | null>(null);
-  const requestDeleteRow = (sheetName: string, row: number): void => {
-    const q = deleteRowWarning(sheetName, workbook.sheets.find((s) => s.name === sheetName)?.rows[row], row);
-    if (q) setPendingDelete({ ...q, confirmLabel: 'Delete row', run: () => store.deleteSheetRow(sheetName, row) });
-    else store.deleteSheetRow(sheetName, row);
-  };
-  const requestRemoveColumn = (sheetName: string, col: string): void => {
-    const target = workbook.sheets.find((s) => s.name === sheetName);
-    // A core column (name, status, date…) is refused by the store with its own message: no question first.
-    const q = target && !coreColumns(target).includes(col) ? removeColumnWarning(target, col) : null;
-    if (q) setPendingDelete({ ...q, confirmLabel: 'Remove column', run: () => store.removeColumnFromSheet(sheetName, col) });
-    else store.removeColumnFromSheet(sheetName, col);
-  };
+  // Stable handlers (useCallback) so the memoized grid below only re-draws when its data changes.
+  const { updateCell, toggleAttendanceStatus, deleteSheetRow, addColumnToSheet, renameColumnInSheet, removeColumnFromSheet, showToast } = store;
+  const requestDeleteRow = useCallback(
+    (row: number): void => {
+      const q = deleteRowWarning(active, workbook.sheets.find((s) => s.name === active)?.rows[row], row);
+      if (q) setPendingDelete({ ...q, confirmLabel: 'Delete row', run: () => deleteSheetRow(active, row) });
+      else deleteSheetRow(active, row);
+    },
+    [active, workbook.sheets, deleteSheetRow],
+  );
+  const requestRemoveColumn = useCallback(
+    (col: string): void => {
+      const target = workbook.sheets.find((s) => s.name === active);
+      // A core column (name, status, date…) is refused by the store with its own message: no question first.
+      const q = target && !coreColumns(target).includes(col) ? removeColumnWarning(target, col) : null;
+      if (q) setPendingDelete({ ...q, confirmLabel: 'Remove column', run: () => removeColumnFromSheet(active, col) });
+      else removeColumnFromSheet(active, col);
+    },
+    [active, workbook.sheets, removeColumnFromSheet],
+  );
+  const onUpdateCell = useCallback((row: number, col: string, val: string) => updateCell(active, row, col, val), [updateCell, active]);
+  const onAddColumn = useCallback((name: string) => addColumnToSheet(active, name), [addColumnToSheet, active]);
+  const onRenameColumn = useCallback((oldCol: string, newCol: string) => renameColumnInSheet(active, oldCol, newCol), [renameColumnInSheet, active]);
+  const onValidationError = useCallback((msg: string) => showToast(msg, 'warn'), [showToast]);
   const requestMarkAllPresent = (): void => {
     const rows = workbook.sheets.find((s) => s.name === 'Attendance')?.rows ?? [];
     const day = attendanceDate === toISODate(new Date()) ? 'today' : attendanceDate.split('-').reverse().join('-');
@@ -605,13 +627,13 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
             highlight={highlight}
             visibleIndices={visibleIndices}
             newestFirst={newestFirst}
-            onUpdateCell={(row, col, val) => store.updateCell(sheet.name, row, col, val)}
-            onToggleAttendance={(row, status) => store.toggleAttendanceStatus(row, status)}
-            onDeleteRow={(row) => requestDeleteRow(sheet.name, row)}
-            onAddColumn={(name) => store.addColumnToSheet(sheet.name, name)}
-            onRenameColumn={(oldCol, newCol) => store.renameColumnInSheet(sheet.name, oldCol, newCol)}
-            onRemoveColumn={(col) => requestRemoveColumn(sheet.name, col)}
-            onValidationError={(msg) => store.showToast(msg, 'warn')}
+            onUpdateCell={onUpdateCell}
+            onToggleAttendance={toggleAttendanceStatus}
+            onDeleteRow={requestDeleteRow}
+            onAddColumn={onAddColumn}
+            onRenameColumn={onRenameColumn}
+            onRemoveColumn={requestRemoveColumn}
+            onValidationError={onValidationError}
           />
         </div>
       ) : active === REPORTS_TAB ? (

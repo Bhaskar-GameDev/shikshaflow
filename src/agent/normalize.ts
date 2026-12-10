@@ -204,18 +204,21 @@ export function extractClass(text: string): Extraction<string> {
   return { value: null, rest: text };
 }
 
+// Built once: both hold the number-word and ordinal lists, a couple of hundred alternatives each,
+// and every command goes through here at least twice.
+const PERIOD_AFTER_RE = new RegExp(`\\bperiod\\s*(?:number|no\\.?)?\\s*(\\d{1,2}|${NUMBER_WORD_PATTERN})\\b`, 'i');
+const PERIOD_BEFORE_RE = new RegExp(`\\b(?:(\\d)(?:st|nd|rd|th)?|(${ORDINAL_PATTERN}))\\s+period\\b`, 'i');
+
 /** Pulls "Period 3" / "3rd period" / "teesra period" out of the text (any case). */
 export function extractPeriod(text: string): Extraction<number> {
-  const after = new RegExp(`\\bperiod\\s*(?:number|no\\.?)?\\s*(\\d{1,2}|${NUMBER_WORD_PATTERN})\\b`, 'i');
-  const before = new RegExp(`\\b(?:(\\d)(?:st|nd|rd|th)?|(${ORDINAL_PATTERN}))\\s+period\\b`, 'i');
-  const a = after.exec(text);
+  const a = PERIOD_AFTER_RE.exec(text);
   if (a) {
     const n = wordToNumber(a[1]);
     if (n !== null && n >= 1 && n <= 12) {
       return { value: n, rest: `${text.slice(0, a.index)} , ${text.slice(a.index + a[0].length)}` };
     }
   }
-  const b = before.exec(text);
+  const b = PERIOD_BEFORE_RE.exec(text);
   if (b) {
     const n = b[1] !== undefined ? Number(b[1]) : ORDINALS[b[2].toLowerCase()];
     return { value: n, rest: `${text.slice(0, b.index)} , ${text.slice(b.index + b[0].length)}` };

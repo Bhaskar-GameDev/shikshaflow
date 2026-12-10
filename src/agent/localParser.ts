@@ -426,6 +426,17 @@ function tidy(text: string): string {
   return t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
 }
 
+// "35 students present" / "present 35", either way round. Built once: every part of them is a
+// constant, and the number pattern alone is a couple of hundred alternatives long.
+const DIARY_NUM = `(\\d{1,3}|${NUMBER_WORD_PATTERN})`;
+const DIARY_PRESENT = '(?:present|upasthit|haazir|hazir|vacharu)';
+const DIARY_COUNT_NOUN = '(?:students?|bacche|bachche|pillalu|mandi|log)';
+const PRESENT_BEFORE_RE = new RegExp(
+  `\\b${DIARY_NUM}\\s*${DIARY_COUNT_NOUN}?\\s*${DIARY_PRESENT}\\b(?:\\s+(?:hain|the|thi|unnaru))?`,
+  'i',
+);
+const PRESENT_AFTER_RE = new RegExp(`\\b${DIARY_PRESENT}\\s*(?:count\\s*)?${DIARY_NUM}\\b`, 'i');
+
 /**
  * Daily-diary commands keep the teacher's own words, so this works on the
  * original (case-preserved) transcript instead of canonical tokens.
@@ -437,12 +448,7 @@ function parseDiary(original: string): DiaryIntent {
   text = period.rest.replace(/\b(?:in|during|for|mein|me|lo)\s+,/gi, ' ,').replace(/,\s+(?:mein|me|lo|ka|ke|ki)\b/gi, ', ');
 
   let presentCount: number | null = null;
-  const num = `(\\d{1,3}|${NUMBER_WORD_PATTERN})`;
-  const presentWords = '(?:present|upasthit|haazir|hazir|vacharu)';
-  const countNoun = '(?:students?|bacche|bachche|pillalu|mandi|log)';
-  const before = new RegExp(`\\b${num}\\s*${countNoun}?\\s*${presentWords}\\b(?:\\s+(?:hain|the|thi|unnaru))?`, 'i');
-  const after = new RegExp(`\\b${presentWords}\\s*(?:count\\s*)?${num}\\b`, 'i');
-  const m = before.exec(text) ?? after.exec(text);
+  const m = PRESENT_BEFORE_RE.exec(text) ?? PRESENT_AFTER_RE.exec(text);
   if (m) {
     presentCount = wordToNumber(m[1]);
     text = `${text.slice(0, m.index)} , ${text.slice(m.index + m[0].length)}`;
