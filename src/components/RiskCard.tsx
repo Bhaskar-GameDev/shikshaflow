@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { MessageCircle, Phone, TriangleAlert, UserRound } from 'lucide-react';
 import type { ShikshaStore } from '../store/useShikshaStore';
-import { contactLinks, useClassInsights } from './StudentProfile';
+import { contactLinks, useClassInsights } from '../hooks/useClassInsights';
 import { parentMessage } from '../lib/insights';
 
 /** "Needs attention": the students the teacher should follow up on today, most urgent first. */
