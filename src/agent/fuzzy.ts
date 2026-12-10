@@ -28,9 +28,17 @@ export function normName(s: string): string {
     .trim();
 }
 
+/**
+ * Keys already worked out. Matching one command against a 60-name roster asks for the same handful
+ * of names hundreds of times over, and the answer for a given spelling never changes.
+ */
+const phoneticKeys = new Map<string, string>();
+
 /** Collapses the spelling variations that speech-to-text produces for Indian names. */
 export function phoneticKey(s: string): string {
-  return normName(s)
+  const known = phoneticKeys.get(s);
+  if (known !== undefined) return known;
+  const key = normName(s)
     .replace(/x/g, 'ks')
     .replace(/ph/g, 'f')
     .replace(/([bdgjkt])h/g, '$1')
@@ -42,6 +50,11 @@ export function phoneticKey(s: string): string {
     .replace(/aa/g, 'a')
     .replace(/y\b/g, 'i')
     .replace(/([a-z])\1+/g, '$1');
+  // A classroom's worth of names and one spoken sentence; the cap is only so a long session on one
+  // phone cannot grow this without bound.
+  if (phoneticKeys.size >= 4096) phoneticKeys.clear();
+  phoneticKeys.set(s, key);
+  return key;
 }
 
 function ratio(a: string, b: string): number {
