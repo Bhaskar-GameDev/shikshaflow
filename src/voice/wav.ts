@@ -34,6 +34,32 @@ export function resample(input: Float32Array, fromRate: number, toRate = TARGET_
     // Cut-off just under the new Nyquist limit, in cycles per input sample.
     const fc = (0.5 / ratio) * 0.92;
     const half = Math.ceil(8 * ratio);
+    const tap = (t: number): number => {
+      const x = 2 * Math.PI * fc * t;
+      const sinc = t === 0 ? 1 : Math.sin(x) / x;
+      return sinc * (0.54 + 0.46 * Math.cos((Math.PI * t) / half));
+    };
+    if (Number.isInteger(ratio)) {
+      // 48 kHz (ratio 3) and 32 kHz (ratio 2), what most phones record at: every output sample
+      // sits exactly on an input sample, so every one of them uses the same weights. Working them
+      // out once instead of per tap saves ~20 million sine calls on a 25-second recording.
+      const weights = new Float64Array(2 * half + 1);
+      for (let t = -half; t <= half; t++) weights[t + half] = tap(t);
+      for (let i = 0; i < length; i++) {
+        const center = i * ratio;
+        const from = Math.max(0, center - half);
+        const to = Math.min(input.length - 1, center + half);
+        let sum = 0;
+        let weight = 0;
+        for (let k = from; k <= to; k++) {
+          const w = weights[k - center + half];
+          sum += input[k] * w;
+          weight += w;
+        }
+        out[i] = weight !== 0 ? sum / weight : 0;
+      }
+      return out;
+    }
     for (let i = 0; i < length; i++) {
       const center = i * ratio;
       const from = Math.max(0, Math.ceil(center - half));
@@ -41,10 +67,7 @@ export function resample(input: Float32Array, fromRate: number, toRate = TARGET_
       let sum = 0;
       let weight = 0;
       for (let k = from; k <= to; k++) {
-        const t = k - center;
-        const x = 2 * Math.PI * fc * t;
-        const sinc = t === 0 ? 1 : Math.sin(x) / x;
-        const w = sinc * (0.54 + 0.46 * Math.cos((Math.PI * t) / half));
+        const w = tap(k - center);
         sum += input[k] * w;
         weight += w;
       }
