@@ -4,7 +4,7 @@ import { BarChart3, CalendarDays, CheckCheck, Download, Eye, MessageSquareText, 
 import { ROLE_LABEL, coreColumns, inspectWorkbook, type Mutation } from '../agent';
 import { sanitizePhoneInput, validateCellEdit } from '../lib/validation';
 import { deleteRowWarning, markAllPresentImpact, removeColumnWarning, type DeleteQuestion } from '../lib/confirmText';
-import { toISODate } from '../lib/dates';
+import { normalizeDateCell, toISODate } from '../lib/dates';
 import { smsWaiting } from '../lib/smsQueue';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { REPORTS_TAB, SMS_TAB, cellKey, type CellValue, type SheetData } from '../types';
@@ -32,6 +32,8 @@ interface GridProps {
   staged: Mutation[];
   highlight: ShikshaStore['highlight'];
   visibleIndices: number[];
+  /** Date-kept tab shown latest-day-first: new (ghost) rows then belong on top too. */
+  newestFirst: boolean;
   onUpdateCell: (rowIndex: number, column: string, value: string) => void;
   onToggleAttendance: (rowIndex: number, status: 'Present' | 'Absent') => void;
   onDeleteRow: (rowIndex: number) => void;
@@ -52,6 +54,7 @@ const SheetGrid = memo(function SheetGrid({
   staged,
   highlight,
   visibleIndices,
+  newestFirst,
   onUpdateCell,
   onToggleAttendance,
   onDeleteRow,
@@ -341,8 +344,9 @@ const SheetGrid = memo(function SheetGrid({
           </tr>
         </thead>
         <tbody>
+          {newestFirst && ghostRows.map((i) => renderRow(i, true))}
           {visibleIndices.map((i) => renderRow(i, false))}
-          {ghostRows.map((i) => renderRow(i, true))}
+          {!newestFirst && ghostRows.map((i) => renderRow(i, true))}
         </tbody>
       </table>
       {sheet.rows.length === 0 && ghostRows.length === 0 && (
@@ -417,8 +421,10 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
     setPendingDelete(null);
   }, [active]);
 
-  const visibleIndices = useMemo(() => {
-    if (!sheet) return [];
+  const dateCol = schema.sheets.find((s) => s.name === active)?.cols.date;
+  /** Row order for display; newestFirst is true when a date-kept tab was sorted latest-day-on-top. */
+  const { visibleIndices, newestFirst } = useMemo(() => {
+    if (!sheet) return { visibleIndices: [] as number[], newestFirst: false };
     const q = searchQuery.trim().toLowerCase();
     const out: number[] = [];
     sheet.rows.forEach((row, idx) => {
@@ -434,8 +440,25 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
       }
       out.push(idx);
     });
-    return out;
-  }, [sheet, searchQuery, statusFilter]);
+    // A tab kept day by day (MDM log, diary) reads newest entry first, so today is at the top.
+    // A roster tab (Attendance) has one date for every row and keeps its register order.
+    if (dateCol) {
+      const keys = new Map<number, string | null>();
+      for (const i of out) keys.set(i, normalizeDateCell(sheet.rows[i][dateCol] ?? null));
+      if (new Set([...keys.values()].filter(Boolean)).size > 1) {
+        out.sort((a, b) => {
+          const ka = keys.get(a) ?? null;
+          const kb = keys.get(b) ?? null;
+          if (ka === kb) return a - b; // the same day keeps its written order
+          if (ka === null) return 1; // rows without a readable date sink to the bottom
+          if (kb === null) return -1;
+          return ka > kb ? -1 : 1;
+        });
+        return { visibleIndices: out, newestFirst: true };
+      }
+    }
+    return { visibleIndices: out, newestFirst: false };
+  }, [sheet, searchQuery, statusFilter, dateCol]);
 
   const stagedCount = (name: string): number => {
     if (!plan) return 0;
@@ -603,6 +626,7 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
             staged={stagedHere}
             highlight={highlight}
             visibleIndices={visibleIndices}
+            newestFirst={newestFirst}
             onUpdateCell={onUpdateCell}
             onToggleAttendance={toggleAttendanceStatus}
             onDeleteRow={requestDeleteRow}

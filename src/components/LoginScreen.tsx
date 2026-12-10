@@ -97,40 +97,40 @@ export function LoginScreen({ auth }: { auth: Auth }) {
   const left = lockedUntil - now;
 
   return (
-    <div className="flex h-full flex-col items-center overflow-y-auto bg-gradient-to-b from-ink to-[#1e40af] px-4 py-8 text-white">
+    <div className="flex h-full flex-col items-center overflow-y-auto bg-canvas px-4 py-8 text-ink-deep">
       <div className="flex items-center gap-3">
-        <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/15 ring-1 ring-white/25" aria-hidden>
+        <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-ink text-white" aria-hidden>
           <Mic size={24} />
         </span>
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight">ShikshaFlow</h1>
-          <p className="text-sm text-white/80">Speak it. Check it. Done.</p>
+          <h1 className="headline text-3xl text-ink-deep">ShikshaFlow</h1>
+          <p className="text-sm text-ink-mid">Speak it. Check it. Done.</p>
         </div>
       </div>
-      <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-white/90">
+      <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-ink-soft px-3 py-1 text-xs font-semibold text-ink">
         {auth.mode === 'server' ? <Cloud size={13} aria-hidden /> : <Smartphone size={13} aria-hidden />}
         {auth.mode === 'server' ? 'School server: accounts and registers are shared' : 'This phone only: no school server'}
       </p>
       {auth.mode === 'local' && (
-        <p className="mt-2 max-w-sm text-center text-xs text-white/75">
+        <p className="mt-2 max-w-sm text-center text-xs text-ink-mid">
           Registers and PINs are kept on this phone. A PIN keeps colleagues out of each other&rsquo;s classes; it does not protect the data from someone who has the phone.
           {serverNotSetUp() && ' This site has a school server that is not switched on yet: once it is, registers are shared between phones and kept safe on the server (docs/DEPLOYMENT.md).'}
         </p>
       )}
       {auth.expired && (
-        <p className="mt-3 max-w-sm rounded-lg bg-amber-100 px-3 py-2 text-center text-sm font-semibold text-amber-900" role="status">
+        <p className="mt-3 max-w-sm rounded-xl bg-warn-soft px-3 py-2 text-center text-sm font-semibold text-warn-dark ring-2 ring-inset ring-warn" role="status">
           Your session ended (time limit, PIN change or account change). Please log in again. Unsaved changes stay on this phone.
         </p>
       )}
 
       {!auth.ready ? (
-        <LoaderCircle size={32} className="mt-16 animate-spin" aria-label="Loading" />
+        <LoaderCircle size={32} className="mt-16 animate-spin text-ink" aria-label="Loading" />
       ) : auth.needsSetup ? (
         <SetupSchool auth={auth} />
       ) : !picked ? (
         <section className="mt-8 w-full max-w-sm" aria-label="Choose your profile">
-          <p className="text-center text-base font-semibold">Who is using the phone?</p>
-          <p className="mb-3 text-center text-sm text-white/80">फ़ोन कौन इस्तेमाल कर रहा है? · Tap your name</p>
+          <p className="headline text-center text-xl text-ink-deep">Who is using the phone?</p>
+          <p className="mb-3 text-center text-sm text-ink-mid">फ़ोन कौन इस्तेमाल कर रहा है? · Tap your name</p>
           <ul className="space-y-2">
             {auth.users.map((u) => (
               <li key={u.id}>
@@ -141,82 +141,106 @@ export function LoginScreen({ auth }: { auth: Auth }) {
                     setPin('');
                     setError(null);
                   }}
-                  className="flex w-full items-center gap-3 rounded-2xl bg-white px-4 py-3 text-left text-slate-800 shadow-md transition-transform hover:scale-[1.01]"
+                  className="flex min-h-16 w-full items-center gap-3 rounded-[14px] bg-white px-3 py-2 text-left ring-2 ring-inset ring-rule transition-all hover:bg-ink-soft hover:ring-ink"
                 >
-                  <span
-                    className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-base font-extrabold ${
-                      u.role === 'headteacher' ? 'bg-warn-soft text-amber-900' : 'bg-ink-soft text-ink'
-                    }`}
-                  >
-                    {initials(u.name) || <UserRound size={20} aria-hidden />}
+                  <span className="headline flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-ink-soft text-lg text-ink" aria-hidden>
+                    {initials(u.name) || <UserRound size={20} />}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-base font-bold">{u.name}</span>
-                    <span className="flex items-center gap-1 text-xs text-slate-600">
-                      {u.role === 'headteacher' && <School size={12} aria-hidden />}
+                    <span className="block truncate text-lg font-semibold leading-tight">{u.name}</span>
+                    <span className="flex items-center gap-1 text-sm text-ink-mid">
+                      {u.role === 'headteacher' && <School size={13} aria-hidden />}
                       {ROLE_LABEL[u.role]}
                       {u.role === 'teacher' && u.classes.length > 0 && ` · Class ${u.classes.join(', ')}`}
                       {u.role === 'headteacher' && ' · all classes'}
                     </span>
                   </span>
+                  {u.role === 'headteacher' && (
+                    <span className="ml-auto shrink-0 rounded-md bg-confirm-soft px-2 py-0.5 text-[13px] font-bold text-confirm-dark">Headmaster</span>
+                  )}
                 </button>
               </li>
             ))}
           </ul>
           {auth.users.length === 0 && (
-            <p className="rounded-xl bg-white/10 p-3 text-center text-sm">Cannot reach the school server to list staff. Check the internet and reload.</p>
+            <p className="rounded-xl bg-white p-3 text-center text-sm text-ink-mid ring-2 ring-inset ring-rule">
+              Cannot reach the school server to list staff. Check the internet and reload.
+            </p>
           )}
           {showDemo && (
-            <p className="mt-6 text-center text-xs text-white/70">
+            <p className="mt-6 text-center text-xs text-ink-mid">
               Demo PINs: Lakshmi Ma'am 1111 · Ramesh Sir 2222 · Rao Sir 9999 (unless changed)
             </p>
           )}
         </section>
       ) : (
         <section className="mt-8 flex w-full max-w-xs flex-col items-center" aria-label={`Enter PIN for ${picked.name}`}>
-          <button type="button" onClick={back} className="mb-2 inline-flex min-h-11 items-center gap-1 self-start pr-3 text-sm font-semibold text-white/85 hover:text-white">
+          <button type="button" onClick={back} className="mb-2 inline-flex min-h-11 items-center gap-1 self-start pr-3 text-sm font-semibold text-ink hover:text-ink-dark">
             <ArrowLeft size={16} aria-hidden />
             Back
           </button>
-          <p className="text-lg font-bold">{picked.name}</p>
-          <p className="mb-4 flex items-center gap-1.5 text-sm text-white/80">
+          <p className="headline text-2xl text-ink-deep">{picked.name}</p>
+          <p className="mb-5 flex items-center gap-1.5 text-sm text-ink-mid">
             <KeyRound size={14} aria-hidden />
-            {pinLength ? `Enter your ${pinLength}-digit PIN` : 'Enter your PIN, then tap OK'}
+            {pinLength ? `Type your ${pinLength}-digit PIN` : 'Type your PIN, then tap OK'}
           </p>
           <div
-            className={`mb-2 flex gap-3 ${error ? 'animate-[shake_0.3s]' : ''}`}
+            className={`mb-2 flex gap-[18px] ${error ? 'animate-[shake_0.3s]' : ''}`}
             aria-live="polite"
             aria-label={pinLength ? `${pin.length} of ${pinLength} digits entered` : `${pin.length} digit${pin.length === 1 ? '' : 's'} entered`}
           >
             {Array.from({ length: Math.max(pinLength ?? 4, pin.length) }, (_, i) => (
-              <span key={i} className={`h-4 w-4 rounded-full border-2 border-white ${i < pin.length ? 'bg-white' : ''}`} />
+              <span
+                key={i}
+                className={`h-5 w-5 rounded-full border-[2.5px] ${
+                  error && pin.length === 0 ? 'border-danger' : 'border-ink'
+                } ${i < pin.length ? 'bg-ink' : 'bg-transparent'}`}
+              />
             ))}
           </div>
-          <p className="mb-3 h-5 text-sm font-semibold text-amber-200" role="alert">
+          <p className="mb-3 h-5 text-sm font-semibold text-danger" role="alert">
             {locked ? (left > 60_000 ? `Locked · ${Math.ceil(left / 60_000)} min` : `Locked · ${Math.ceil(left / 1000)}s`) : error}
           </p>
-          <div className="grid w-full grid-cols-3 gap-3">
+          <div className="grid w-full grid-cols-3 gap-2.5">
             {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
-              <button key={d} type="button" onClick={() => press(d)} disabled={locked || checking} className="h-16 rounded-2xl bg-white/15 text-2xl font-bold hover:bg-white/25 disabled:opacity-40">
+              <button
+                key={d}
+                type="button"
+                onClick={() => press(d)}
+                disabled={locked || checking}
+                className="headline h-[68px] rounded-[14px] bg-white text-3xl font-semibold text-ink-deep ring-2 ring-inset ring-rule transition-colors active:bg-ink active:text-white active:ring-0 disabled:opacity-40"
+              >
                 {d}
               </button>
             ))}
             {pinLength ? (
               <span />
             ) : (
-              <button type="button" onClick={confirm} disabled={locked || checking || !isValidPin(pin)} className="h-16 rounded-2xl bg-white text-xl font-bold text-ink hover:bg-white/90 disabled:bg-white/15 disabled:text-white/50">
+              <button
+                type="button"
+                onClick={confirm}
+                disabled={locked || checking || !isValidPin(pin)}
+                className="h-[68px] rounded-[14px] bg-ink text-xl font-bold text-white hover:bg-ink-dark disabled:bg-ink-soft disabled:text-ink-mid"
+              >
                 OK
               </button>
             )}
-            <button type="button" onClick={() => press('0')} disabled={locked || checking} className="h-16 rounded-2xl bg-white/15 text-2xl font-bold hover:bg-white/25 disabled:opacity-40">
+            <button
+              type="button"
+              onClick={() => press('0')}
+              disabled={locked || checking}
+              className="headline h-[68px] rounded-[14px] bg-white text-3xl font-semibold text-ink-deep ring-2 ring-inset ring-rule transition-colors active:bg-ink active:text-white active:ring-0 disabled:opacity-40"
+            >
               0
             </button>
-            <button type="button" onClick={() => setPin((p) => p.slice(0, -1))} className="flex h-16 items-center justify-center rounded-2xl hover:bg-white/15">
-              <Delete size={24} aria-hidden />
+            <button type="button" onClick={() => setPin((p) => p.slice(0, -1))} className="flex h-[68px] items-center justify-center rounded-[14px] text-ink hover:bg-ink-soft">
+              <Delete size={26} aria-hidden />
               <span className="sr-only">Delete digit</span>
             </button>
           </div>
-          {demoPin && <p className="mt-4 text-xs text-white/70">Demo PIN: {demoPin} (unless the headteacher changed it)</p>}
+          <p className="mt-auto pt-5 text-center text-xs text-ink-mid">
+            {demoPin ? `Demo PIN: ${demoPin} (unless the headteacher changed it)` : 'Forgot your PIN? The headmaster can reset it.'}
+          </p>
         </section>
       )}
     </div>
