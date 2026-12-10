@@ -375,19 +375,45 @@ export async function flush(): Promise<void> {
   }
 }
 
+/** The sent-ids text this tab last wrote or read, so the half-minute flush need not re-read it. */
+let sentRawSeen: string | null = null;
+let sentIdsSeen = new Set<string>();
+
+/** The ids the server already has. Re-parsed only when the stored text is not the one we last saw. */
+function loadSentIds(): Set<string> {
+  let raw: string | null = null;
+  try {
+    raw = window.localStorage.getItem(AUDIT_SENT_KEY);
+  } catch {
+    /* storage unavailable: treat as nothing sent */
+  }
+  if (raw === null) {
+    sentRawSeen = null;
+    sentIdsSeen = new Set();
+  } else if (raw !== sentRawSeen) {
+    const parsed: unknown = readJson(AUDIT_SENT_KEY);
+    sentRawSeen = raw;
+    sentIdsSeen = new Set(Array.isArray(parsed) ? (parsed as string[]) : []);
+  }
+  return sentIdsSeen;
+}
+
 /** Uploads activity-log events the server has not received yet. */
 export async function uploadAudit(): Promise<void> {
-  const sentRaw = readJson(AUDIT_SENT_KEY);
-  const sent = new Set(Array.isArray(sentRaw) ? (sentRaw as string[]) : []);
+  const sent = loadSentIds();
   const all = getEvents();
   const unsent = all.filter((e) => !sent.has(e.id)).reverse(); // oldest first
+  if (unsent.length === 0) return;
+  // Only ids still in the local log need remembering.
+  const live = new Set(all.map((e) => e.id));
   for (let i = 0; i < unsent.length; i += 200) {
     const batch = unsent.slice(i, i + 200);
     await api('audit', { method: 'POST', body: { events: batch } });
     for (const e of batch) sent.add(e.id);
-    // Only ids still in the local log need remembering.
-    const live = new Set(all.map((e) => e.id));
-    writeJson(AUDIT_SENT_KEY, [...sent].filter((id) => live.has(id)));
+    const out = [...sent].filter((id) => live.has(id));
+    writeJson(AUDIT_SENT_KEY, out);
+    sentRawSeen = JSON.stringify(out);
+    sentIdsSeen = sent;
   }
 }
 
@@ -401,9 +427,19 @@ export async function pull(role: 'teacher' | 'headteacher'): Promise<void> {
     const revs = loadRevs();
     const changed: string[] = [];
     const localLabels = new Set(loadClassList().map((c) => c.label));
+    // Whether this phone still holds the class at all. Reading the text without parsing it keeps an
+    // unchanged class off the JSON.parse path: every pull used to parse every register in full.
+    const heldHere = (label: string): boolean => {
+      try {
+        const raw = window.localStorage.getItem(classWorkbookKey(label));
+        return raw !== null && raw !== '' && raw !== 'null';
+      } catch {
+        return false;
+      }
+    };
     for (const meta of classes) {
       if (pendingLabels.has(meta.label)) continue;
-      if (revs[meta.label] === meta.rev && localLabels.has(meta.label) && readJson(classWorkbookKey(meta.label))) continue;
+      if (revs[meta.label] === meta.rev && localLabels.has(meta.label) && heldHere(meta.label)) continue;
       const { class: rec } = await api<{ class: ServerClass }>(`classes/${encodeURIComponent(meta.label)}`);
       // Reading checks taken on this phone that the school copy lacks are uploaded on top of it.
       if (applyServerClass(rec) > 0) enqueue({ kind: 'push', label: meta.label });
