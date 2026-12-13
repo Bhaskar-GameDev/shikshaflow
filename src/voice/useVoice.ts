@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { stopSpeaking } from '../lib/speech';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 import { SPEECH_RMS, useRecorder } from './useRecorder';
 import { SARVAM, transcribeWithSarvam } from '../lib/sarvamTranscribe';
@@ -13,7 +14,7 @@ import type { SignalLevel } from './signal';
  */
 
 export type VoiceEngine = 'sarvam' | 'browser' | 'none';
-export type VoicePhase = 'idle' | 'listening' | 'transcribing';
+export type VoicePhase = 'idle' | 'requesting' | 'listening' | 'transcribing';
 
 export interface HeardMeta {
   engine: Exclude<VoiceEngine, 'none'>;
@@ -36,12 +37,13 @@ export interface VoiceState {
   errorSource: 'mic' | 'speech' | null;
   lastMeta: HeardMeta | null;
   toggle: () => void;
+  cancel: () => void;
 }
 
 export function useVoice(opts: {
   /** Effective Sarvam key (Settings, or SERVER_KEY for the school server's); empty disables Sarvam. */
   sarvamKey?: string;
-  /** Sarvam needs the network; when offline the browser recognizer is used instead. */
+  /** The app uses its local command box when online speech is switched off. */
   online?: boolean;
   micLang: string;
   /** Words Sarvam should listen for, e.g. the class's student names. */
@@ -55,13 +57,15 @@ export function useVoice(opts: {
   const [speechError, setSpeechError] = useState<string | null>(null);
   const [lastMeta, setLastMeta] = useState<HeardMeta | null>(null);
   const startedAt = useRef(0);
+  const upload = useRef<AbortController | null>(null);
+  useEffect(() => () => upload.current?.abort(), []);
   /**
    * A Sarvam key that was rejected or could not reach Sarvam. It is skipped and the mic falls
    * back to the phone's own speech, instead of failing (and paying) on every tap. A new key is tried.
    */
   const [failedKey, setFailedKey] = useState<string | null>(null);
   // Any 4xx is the service refusing this key or this request shape.
-  const isHardFailure = (msg: string): boolean => /rejected|\b4\d\d\b|Could not reach|unreachable/i.test(msg);
+  const isHardFailure = (msg: string): boolean => /rejected|\b[45]\d\d\b|rate limit|timed out|Could not reach|unreachable/i.test(msg);
   /**
    * The key a recording was started with. The engine on offer can change while the teacher is
    * speaking (the phone goes offline, a key is edited); the recording is sent with the key it
@@ -96,6 +100,8 @@ export function useVoice(opts: {
       return;
     }
     setTranscribing(true);
+    const controller = new AbortController();
+    upload.current = controller;
     const audioMs = (rec.chunks.reduce((n, c) => n + c.length, 0) / rec.sampleRate) * 1000;
     // Only the speech (plus 0.3 s each side) is sent: the silence before the teacher starts and the
     // pause that ended the recording would add upload and transcription time for nothing.
@@ -106,24 +112,30 @@ export function useVoice(opts: {
       const sentAt = performance.now();
       const texts: string[] = [];
       for (const piece of pieces) {
+        if (controller.signal.aborted) return;
+        if (!cloudRef.current) throw new Error('The phone went offline. Please repeat the update or type it.');
         const wav = encodeWav(piece);
         const audio = new Blob([wav as Uint8Array<ArrayBuffer>], { type: 'audio/wav' });
-        const r = await transcribeWithSarvam({ audio, apiKey: began.key, micLang: opts.micLang, keyterms: keytermsRef.current });
+        const r = await transcribeWithSarvam({ audio, apiKey: began.key, micLang: opts.micLang, keyterms: keytermsRef.current, signal: controller.signal });
         if (r.text) texts.push(r.text);
       }
       const text = texts.join(' ').trim();
       if (!text) throw new Error('No speech heard. Tap the mic and try again.');
-      emit(text, { engine: 'sarvam', latencyMs: performance.now() - sentAt, confidence: null, audioMs, signal: rec.signal });
+      if (!controller.signal.aborted) emit(text, { engine: 'sarvam', latencyMs: performance.now() - sentAt, confidence: null, audioMs, signal: rec.signal });
     };
     run()
       .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
         const msg = err instanceof Error ? err.message : 'Sarvam failed';
         if (isHardFailure(msg)) {
           setFailedKey(began.key);
-          setSpeechError(`${msg} Switched to this phone's own speech recognition - tap the mic again.`);
+          setSpeechError(browser.supported ? `${msg} Tap the mic again to use this phone’s speech recognition.` : `${msg} Type your update or use keyboard dictation.`);
         } else setSpeechError(msg);
       })
-      .finally(() => setTranscribing(false));
+      .finally(() => {
+        if (upload.current === controller) upload.current = null;
+        if (!controller.signal.aborted) setTranscribing(false);
+      });
   }, opts.longForm);
 
   const browser = useSpeechRecognition(
@@ -135,7 +147,7 @@ export function useVoice(opts: {
   );
 
   // No audio leaves the phone while the app is offline.
-  const engine: VoiceEngine = sarvamKey !== '' && sarvamKey !== failedKey && cloud ? 'sarvam' : browser.supported ? 'browser' : 'none';
+  const engine: VoiceEngine = !cloud ? 'none' : sarvamKey !== '' && sarvamKey !== failedKey ? 'sarvam' : browser.supported ? 'browser' : 'none';
   const recorded = engine === 'sarvam';
 
   const toggle = useCallback(() => {
@@ -150,6 +162,7 @@ export function useVoice(opts: {
       return;
     }
     startedAt.current = performance.now();
+    stopSpeaking();
     if (engine === 'sarvam') {
       if (transcribing) return;
       session.current = { key: sarvamKey };
@@ -159,7 +172,16 @@ export function useVoice(opts: {
     }
   }, [engine, sarvamKey, recorder, transcribing, browser]);
 
-  const phase: VoicePhase = transcribing ? 'transcribing' : recorder.recording || browser.listening ? 'listening' : 'idle';
+  const phase: VoicePhase = transcribing ? 'transcribing' : recorder.requesting ? 'requesting' : recorder.recording || browser.listening ? 'listening' : 'idle';
+  const cancel = useCallback(() => {
+    setSpeechError(null);
+    recorder.cancel();
+    browser.cancel();
+    upload.current?.abort();
+    session.current = null;
+    setTranscribing(false);
+  }, [recorder.cancel, browser.cancel]);
+  useEffect(() => { if (!cloud) cancel(); }, [cloud, cancel]);
 
   return {
     engine,
@@ -173,5 +195,6 @@ export function useVoice(opts: {
     errorSource: (recorded ? recorder.error : browser.error) ? 'mic' : speechError ? 'speech' : null,
     lastMeta,
     toggle,
+    cancel,
   };
 }

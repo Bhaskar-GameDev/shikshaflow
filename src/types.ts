@@ -76,6 +76,9 @@ export interface RemovedRow {
 
 export interface UndoRecord {
   id: string;
+  classLabel?: string;
+  /** Content of the dated register immediately after a grouped save. */
+  registerStamp?: string;
   at: string;
   summary: string;
   cells: CellChange[];
@@ -103,6 +106,7 @@ export interface SyncRecord {
   /** Who confirmed it, and in which class (role-based audit trail). */
   by?: string;
   classLabel?: string;
+  pendingClasses?: string[];
 }
 
 export type SmsLangSetting = 'auto' | Lang;

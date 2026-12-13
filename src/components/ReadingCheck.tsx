@@ -6,6 +6,7 @@ import { uid } from '../lib/dates';
 import type { ShikshaStore } from '../store/useShikshaStore';
 import { useVoice } from '../voice/useVoice';
 import { effectiveSarvamKey } from '../types';
+import { rosterOf } from '../lib/studentHistory';
 
 const WORD_TONE: Record<WordStatus | 'pending', string> = {
   correct: 'bg-confirm-soft text-confirm-dark',
@@ -24,7 +25,7 @@ export interface ReadingPreset {
 /** Early-grade oral reading check: pick a child, they read aloud, words light up, fluency is saved to their profile. */
 export function ReadingCheck({ store, preset, onOpenProfile }: { store: ShikshaStore; preset: ReadingPreset | null; onOpenProfile: (name: string) => void }) {
   const names = useMemo(
-    () => (store.workbook.sheets[0]?.rows ?? []).map((r) => String(r.Student_Name ?? '').trim()).filter(Boolean),
+    () => rosterOf(store.workbook).map((s) => s.name),
     [store.workbook],
   );
   const [student, setStudent] = useState(preset?.student ?? names[0] ?? '');
@@ -43,7 +44,7 @@ export function ReadingCheck({ store, preset, onOpenProfile }: { store: ShikshaS
     }
   }, [preset]);
   useEffect(() => {
-    if (!names.includes(student)) setStudent(names[0] ?? '');
+    if (student && !names.includes(student)) setStudent('');
   }, [names, student]);
 
   const pool = PASSAGES.filter((p) => p.level === level);
@@ -119,6 +120,7 @@ export function ReadingCheck({ store, preset, onOpenProfile }: { store: ShikshaS
               disabled={busy}
               className="mt-1 h-11 w-full rounded-lg border-2 border-slate-300 bg-white px-2 text-base font-semibold focus:border-ink"
             >
+              <option value="">Choose a student</option>
               {names.map((n) => (
                 <option key={n} value={n}>
                   {n}
@@ -182,7 +184,7 @@ export function ReadingCheck({ store, preset, onOpenProfile }: { store: ShikshaS
           <button
             type="button"
             onClick={start}
-            disabled={voice.engine === 'none' || voice.phase === 'transcribing' || demoRunning || !student}
+            disabled={voice.engine === 'none' || voice.phase === 'transcribing' || voice.phase === 'requesting' || demoRunning || !student}
             className={`relative flex h-24 w-24 items-center justify-center rounded-full text-white shadow-lg disabled:cursor-not-allowed disabled:opacity-60 ${
               voice.phase === 'listening' || demoRunning ? 'bg-danger' : 'bg-confirm hover:bg-confirm-dark'
             }`}
@@ -204,7 +206,7 @@ export function ReadingCheck({ store, preset, onOpenProfile }: { store: ShikshaS
           </p>
           {voice.error && <p className="text-xs font-medium text-red-800" role="alert">{voice.error}</p>}
           {!busy && !result && (
-            <button type="button" onClick={() => void playDemo()} className="btn-ghost px-3 text-xs">
+            <button type="button" disabled={!student} onClick={() => void playDemo()} className="btn-ghost px-3 text-xs">
               <Play size={14} aria-hidden />
               Demo: student reads (not saved)
             </button>

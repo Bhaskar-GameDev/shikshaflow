@@ -3,7 +3,7 @@ import { inspectWorkbook } from '../agent/schema';
 import { emptyIntent, type Mutation, type Plan } from '../agent/types';
 import { cellKey, type CellValue, type SmsLangSetting, type Workbook } from '../types';
 import { normalizeDateCell, toTimestamp } from './dates';
-import { classifyStatus, type DayStatus } from './dayAttendance';
+import { atDate, classifyStatus, type DayStatus } from './dayAttendance';
 
 /**
  * Manual attendance as a draft.
@@ -17,7 +17,7 @@ export interface AttendanceDraft {
   classLabel: string;
   date: string;
   /** Row index in the attendance tab -> the student's name when tapped (guards against a shifted row) and the new mark. */
-  marks: Record<number, { name: string; status: 'Present' | 'Absent' }>;
+  marks: Record<number, { name: string; status: DayStatus }>;
 }
 
 export function emptyDraft(classLabel: string, date: string): AttendanceDraft {
@@ -85,7 +85,7 @@ export function draftRows(wb: Workbook, draft: AttendanceDraft | null): DraftRow
 }
 
 /** Sets one student's mark in the draft. Choosing the saved mark again removes the draft entry. */
-export function setDraftMark(wb: Workbook, draft: AttendanceDraft, rowIndex: number, status: 'Present' | 'Absent'): AttendanceDraft {
+export function setDraftMark(wb: Workbook, draft: AttendanceDraft, rowIndex: number, status: DayStatus): AttendanceDraft {
   const row = draftRows(wb, null).find((r) => r.rowIndex === rowIndex);
   if (!row) return draft;
   const marks = { ...draft.marks };
@@ -136,7 +136,8 @@ export function reviewDraft(wb: Workbook, draft: AttendanceDraft): DraftReview {
   };
 }
 
-function statusWord(wb: Workbook, cols: AttCols, status: 'Present' | 'Absent'): string {
+function statusWord(wb: Workbook, cols: AttCols, status: DayStatus): string {
+  if (status === '') return '';
   const sheet = wb.sheets.find((s) => s.name === cols.sheet);
   const values = (sheet?.rows ?? []).map((r) => String(r[cols.status] ?? '').trim()).filter(Boolean);
   return values.length > 0 && values.every((v) => /^[pa]$/i.test(v)) ? status[0] : status;
@@ -170,7 +171,7 @@ export function draftPlan(wb: Workbook, draft: AttendanceDraft, at: Date, meals:
   };
   for (const r of review.changes) {
     const label = r.roll ? `Roll ${r.roll} · ${r.name}` : r.name;
-    cell(r.rowIndex, label, cols.status, statusWord(wb, cols, r.status as 'Present' | 'Absent'), false);
+    cell(r.rowIndex, label, cols.status, statusWord(wb, cols, r.status), false);
     if (cols.updated) cell(r.rowIndex, label, cols.updated, stamp, true);
   }
   let warnings: Plan['warnings'] = [];
@@ -223,12 +224,12 @@ export function attendanceState(wb: Workbook): AttendanceState {
 
 /** Meal count recorded for a date: null means not entered; 0 is a recorded zero. */
 export function mealsRecorded(wb: Workbook, date: string): number | null {
-  const mdm = inspectWorkbook(wb).mdm;
+  const mdm = inspectWorkbook(wb, atDate(date)).mdm;
   const sheet = mdm ? wb.sheets.find((s) => s.name === mdm.name) : undefined;
   if (!mdm || !sheet || !mdm.cols.mdm || !mdm.cols.date) return null;
   const row = sheet.rows.find((r) => normalizeDateCell(r[mdm.cols.date!] ?? null) === date);
   const v = row?.[mdm.cols.mdm];
-  if (v === null || v === undefined || v === '') return null;
+  if (v == null || String(v).trim() === '') return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 }

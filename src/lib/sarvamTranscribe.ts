@@ -56,7 +56,7 @@ export function cleanKeyterms(terms: readonly string[]): string[] {
   return out;
 }
 
-export async function transcribeWithSarvam(args: { audio: Blob; apiKey: string; micLang: string; keyterms?: readonly string[] }): Promise<SarvamResult> {
+export async function transcribeWithSarvam(args: { audio: Blob; apiKey: string; micLang: string; keyterms?: readonly string[]; signal?: AbortSignal }): Promise<SarvamResult> {
   const form = new FormData();
   form.append('file', args.audio, 'speech.wav');
   form.append('model', SARVAM.model);
@@ -66,6 +66,9 @@ export async function transcribeWithSarvam(args: { audio: Blob; apiKey: string; 
   if (keyterms.length > 0) form.append('keyterms', JSON.stringify(keyterms));
 
   const controller = new AbortController();
+  const cancel = (): void => controller.abort();
+  if (args.signal?.aborted) cancel();
+  args.signal?.addEventListener('abort', cancel, { once: true });
   const timer = setTimeout(() => controller.abort(), SARVAM.timeoutMs);
   try {
     const route = aiRoute('sarvam-stt', args.apiKey, { url: SARVAM.url, headers: { [SARVAM.keyHeader]: args.apiKey } });
@@ -102,6 +105,7 @@ export async function transcribeWithSarvam(args: { audio: Blob; apiKey: string; 
     if (err instanceof TypeError) throw new Error('Could not reach Sarvam (network or browser block).');
     throw err instanceof Error ? err : new Error('Sarvam transcription failed.');
   } finally {
+    args.signal?.removeEventListener('abort', cancel);
     clearTimeout(timer);
   }
 }

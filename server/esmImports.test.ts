@@ -20,7 +20,7 @@ const deployed = ['api', 'server'].flatMap((d) => walk(join(ROOT, d))).filter((f
 
 describe('server files load as native ES modules', () => {
   it('finds the deployed files', () => {
-    expect(deployed.map((f) => f.slice(ROOT.length + 1))).toEqual(expect.arrayContaining(['api/router.ts', 'server/app.ts', 'server/config.ts']));
+    expect(deployed).toEqual(expect.arrayContaining(['api/router.ts', 'server/app.ts', 'server/config.ts'].map((file) => join(ROOT, file))));
   });
 
   it.each(deployed.map((f) => [f.slice(ROOT.length + 1), f]))('%s: every relative import that survives compiling ends in .js', (_name, file) => {

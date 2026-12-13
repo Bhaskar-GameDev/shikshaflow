@@ -145,6 +145,11 @@ export function AttendanceScreen({
                 </p>
               </div>
               <div className="flex shrink-0 gap-1.5" role="group" aria-label={`${r.name}${r.detail ? `, ${r.detail}` : ''}: ${STATUS_TEXT[r.status]}`}>
+                {r.status !== '' && (
+                  <button type="button" className="min-h-11 px-1 text-xs font-semibold text-slate-600 underline hover:text-ink" onClick={() => store.tapAttendance(r.rowIndex, '')} aria-label={`Clear mark for ${r.name}`}>
+                    Clear mark
+                  </button>
+                )}
                 <MarkButton label="Present" active={r.status === 'Present'} tone="present" onClick={() => store.tapAttendance(r.rowIndex, 'Present')} />
                 <MarkButton label="Absent" active={r.status === 'Absent'} tone="absent" onClick={() => store.tapAttendance(r.rowIndex, 'Absent')} />
               </div>
@@ -299,7 +304,7 @@ function ReviewDialog({ store, cls, dateLabel, onClose, onSaved }: { store: Shik
               <ul className="mt-1 space-y-0.5 text-sm text-slate-800">
                 {review.corrected.map((r) => (
                   <li key={r.rowIndex}>
-                    {person(r)}: {r.saved} → <strong>{r.status}</strong>
+                    {person(r)}: {r.saved} → <strong>{STATUS_TEXT[r.status]}</strong>
                   </li>
                 ))}
               </ul>

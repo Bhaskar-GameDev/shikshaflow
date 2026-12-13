@@ -31,7 +31,7 @@ class Session {
   history: AttendanceHistory = {};
   constructor(public workbook: Workbook, private keys: Keys = {}) {}
 
-  async say(transcript: string): Promise<TurnOutcome> {
+  async say(transcript: string, confidence: number | null = null): Promise<TurnOutcome> {
     const outcome = await runTurn({
       transcript,
       workbook: this.workbook,
@@ -39,7 +39,7 @@ class Session {
       history: this.history,
       staged: this.staged,
       signal: null,
-      confidence: null,
+      confidence,
       groqKey: this.keys.groqKey ?? '',
       groqModel: 'test-model',
       geminiKey: this.keys.geminiKey,
@@ -106,6 +106,66 @@ function mockGemini(replies: Array<Record<string, unknown> | Response>): { seen:
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe('a teacher checking and correcting the daily register by voice', () => {
+  it('keeps the preview through classroom noise, resolves by roll, and repairs a meal count before saving', async () => {
+    const s = new Session(demo6A(), { online: false });
+    const original = JSON.stringify(s.workbook);
+    await s.say('Ravi absent, MDM 43');
+    const held = s.staged;
+    expect(s.plan!.ambiguities).toHaveLength(1);
+    expect((await s.say('second one', 0.16)).kind).toBe('noise');
+    expect(s.staged).toBe(held);
+    await s.say('roll number two');
+    expect(s.plan!.stats.absentNames).toEqual(['Ravi Teja']);
+    expect(s.plan!.blockers).toBeGreaterThan(0);
+    await s.say('use thirty nine meals');
+    expect(s.plan!.stats.mdm).toBe(39);
+    expect(s.plan!.blockers).toBe(0);
+    expect(JSON.stringify(s.workbook)).toBe(original);
+    await s.say('confirm');
+    expect(statusOf(s.workbook, 'Ravi Teja')).toBe('Absent');
+    const meals = await s.say('How many meals today?');
+    expect(meals).toMatchObject({ kind: 'answer', answer: { text: '39 meals recorded.' } });
+    await s.say('undo');
+    expect(JSON.stringify(s.workbook)).toBe(original);
+  });
+
+  it('answers from saved data for the selected date, including partial marks and zero meals, without consuming a preview', async () => {
+    const s = new Session(smallClass());
+    s.date = YESTERDAY;
+    s.history = { [YESTERDAY]: { 'Ravi Kumar': 'Absent', 'Sita Devi': '', 'Arjun Reddy': 'Present' } };
+    s.workbook.sheets[1].rows.push({ Date: YESTERDAY, MDM_Count: 0, Class: '5C' });
+    await s.say('MDM 2');
+    const held = s.staged;
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    for (const [q, expected] of [
+      ['class summary', '1 present, 1 absent, 1 unmarked. 0 meals recorded.'],
+      ['kal kitne meals', '0 meals recorded.'],
+      ['ninna enta mandi present', '1 present, 1 absent, 1 unmarked.'],
+      ['who is still unmarked?', '1 unmarked: Sita Devi.'],
+      ['was Sita Devi present yesterday?', 'No attendance mark is saved for Sita Devi on this date.'],
+      ['was Ravi Kumar absent yesterday?', 'Ravi Kumar was marked absent.'],
+    ]) {
+      expect(await s.say(q)).toMatchObject({ kind: 'answer', source: 'local', answer: { date: YESTERDAY, text: expected } });
+      expect(s.staged).toBe(held);
+    }
+    expect(await s.say('class summary today')).toMatchObject({ kind: 'answer', answer: { text: 'Attendance has not been recorded. Meals have not been entered.' } });
+    expect(await s.say('how many meals last week')).toMatchObject({ kind: 'answer', answer: { status: 'needs-day' } });
+    expect(await s.say('class summary for Class 3B')).toMatchObject({ kind: 'kept' });
+    expect(s.staged).toBe(held);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['Sita absent on 31/02/2026', 'Ravi absent on 2027-01-01', 'MDM 33 tomorrow'])('asks for a valid register date for "%s" before staging', async (text) => {
+    const s = new Session(smallClass());
+    await s.say('MDM 2');
+    const held = s.staged;
+    expect(await s.say(text)).toMatchObject({ kind: 'kept', trace: expect.arrayContaining([expect.objectContaining({ id: 'date' })]) });
+    expect(s.staged).toBe(held);
+  });
+});
 
 describe('acceptance: correct a pending mark, then confirm and undo', () => {
   it('with the AI brain: the pending preview reaches the parser and "make that 16" revises the same entry', async () => {

@@ -1,7 +1,9 @@
 import type { SignalLevel } from '../voice/signal';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BarChart3, BookOpen, CalendarDays, Check, ChevronRight, ClipboardList, Cloud, Info, Keyboard, LoaderCircle, MessageSquareText, Mic, NotebookPen, Pencil, Play, Smartphone, Square, Table2, TriangleAlert, Undo2, UserCheck, UsersRound, Utensils, Volume2, VolumeX, Wifi, WifiOff, X, Zap } from 'lucide-react';
-import { detectCommand, matchName, rosterKey } from '../agent';
+import { assessSignal, detectCommand, matchName, rosterKey } from '../agent';
+import { rosterOf } from '../lib/studentHistory';
+import { canSpeak } from '../lib/speech';
 import { DEMO_NOISY_SIGNAL, DEMO_SCENARIOS, type DemoScenario } from '../data/demoScenarios';
 import { attendanceState, hasMealsTab, mealsRecorded } from '../lib/attendanceDraft';
 import { shortTime, toISODate } from '../lib/dates';
@@ -19,9 +21,6 @@ import { SetupWizard } from './SetupWizard';
 
 /** Register words Sarvam should also listen for, after the student names. */
 const KEYTERMS = ['MDM', 'mid-day meal', 'absent', 'present', 'UT1', 'UT2'];
-
-/** The one example shown next to the speak button. */
-const EXAMPLE = 'Ravi aur Sita absent, MDM 38';
 
 // Built once, and the answers kept: this is asked for on every re-render, toasts and sync ticks
 // included, and building a date formatter is the expensive part of it.
@@ -63,7 +62,7 @@ function parseReadingCommand(text: string, names: string[]): ReadingPreset | nul
   const roster = names.map((name, rowIndex) => ({ rowIndex, name, roll: '', key: rosterKey(name, '') }));
   const m = spoken ? matchName(spoken, roster) : null;
   return {
-    student: m?.kind === 'resolved' ? m.entry.name : (names[0] ?? ''),
+    student: m?.kind === 'resolved' ? m.entry.name : '',
     level: level === 1 || level === 3 ? level : 2,
   };
 }
@@ -80,8 +79,10 @@ export function VoiceHub({
   onOpenStudents,
   onBackToOverview,
   readingRequest,
+  covered,
 }: {
   store: ShikshaStore;
+  covered: boolean;
   onOpenManage: () => void;
   onOpenProfile: (name: string) => void;
   /** Opens the register, parent messages or reports; `tab` picks the marks or diary sheet. */
@@ -97,6 +98,9 @@ export function VoiceHub({
   const [mode, setMode] = useState<Mode>('home');
   /** The typing box: open by default with a keyboard (desktop dictation types into it), behind "Type instead" on phones. */
   const [typing, setTyping] = useState<boolean>(() => !(typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches));
+  const [listenForReply, setListenForReply] = useState(false);
+  const resumeMic = useRef<(() => void) | null>(null);
+  const interaction = useRef(0);
   const [mealsOpen, setMealsOpen] = useState(false);
   const [mealsText, setMealsText] = useState('');
   const [readingPreset, setReadingPreset] = useState<ReadingPreset | null>(null);
@@ -119,7 +123,9 @@ export function VoiceHub({
   /** Simulated level for the "Noisy class" demo button only. */
   const demoSignal = useRef<SignalLevel | null>(null);
 
-  const hasStudents = workbook.sheets[0]?.rows.length > 0;
+  const rosterNames = useMemo(() => rosterOf(workbook).map((s) => s.name), [workbook]);
+  const hasStudents = rosterNames.length > 0;
+  const example = hasStudents ? `${rosterNames[0]} absent, MDM ${rosterNames.length - 1}` : 'How many meals today?';
 
   const cancelAutoRun = (): void => {
     if (autoTimer.current !== null) window.clearTimeout(autoTimer.current);
@@ -130,28 +136,32 @@ export function VoiceHub({
   const submit = (text: string, conf: number | null, meta: HeardMeta | 'demo' | 'typed'): void => {
     cancelAutoRun();
     const said = text.trim();
-    if (!said || store.busy) return;
+    if (!said || store.busy || covered || mode !== 'home') return;
+    const turn = ++interaction.current;
     confidence.current = null;
+    setDemo(null);
     setTranscript('');
     setHeard({ text: said, meta });
-    const reading = parseReadingCommand(said, store.workbook.sheets[0]?.rows.map((r) => String(r.Student_Name ?? '').trim()).filter(Boolean) ?? []);
+    const signal = meta === 'typed' ? null : meta === 'demo' ? demoSignal.current : meta.signal ?? null;
+    demoSignal.current = null;
+    const reading = assessSignal(said, signal, conf).ok && parseReadingCommand(said, rosterNames);
     if (reading) {
       setReadingPreset(reading);
       setMode('reading');
       return;
     }
-    if (store.answerByVoice(said)) return;
-    // Only microphone input is gated for noise; typed text never is (SF-24).
-    const signal = meta === 'typed' ? null : meta === 'demo' ? demoSignal.current : meta.signal ?? null;
-    demoSignal.current = null;
-    void store.runAgent(said, { signal, confidence: conf });
+    void store.runAgent(said, {
+      signal, confidence: conf,
+      onPromptEnd: typeof meta === 'object' && listenForReply ? () => {
+        if (turn === interaction.current && !document.hidden) resumeMic.current?.();
+      } : undefined,
+    });
   };
   const submitRef = useRef(submit);
   submitRef.current = submit;
 
   // Sarvam listens for this class's student names first, then a few register words.
-  const rosterNames = workbook.sheets[0]?.rows.map((r) => String(r.Student_Name ?? '').trim()) ?? [];
-  const keyterms = useMemo(() => [...rosterNames, ...KEYTERMS], [rosterNames.join('|')]);
+  const keyterms = useMemo(() => [...rosterNames, ...KEYTERMS], [rosterNames]);
   const voice = useVoice({
     sarvamKey: effectiveSarvamKey(),
     online: store.online,
@@ -159,6 +169,24 @@ export function VoiceHub({
     keyterms,
     onText: (text, meta) => submitRef.current(text, meta.confidence, meta),
   });
+  resumeMic.current = listenForReply && !settings.muted && !covered && mode === 'home' && staged && !busy && voice.phase === 'idle' && voice.engine !== 'none' ? voice.toggle : null;
+
+  useEffect(() => {
+    const interrupt = (): void => {
+      ++interaction.current;
+      voice.cancel();
+      cancelAutoRun();
+      setDemo(null);
+    };
+    if (covered || mode !== 'home') interrupt();
+    const onVisibility = (): void => { if (document.hidden) interrupt(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      ++interaction.current;
+      resumeMic.current = null;
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [voice.cancel, covered, mode]);
 
   // Keep the command box focused so the Wispr Flow desktop hotkey types into it - never stealing
   // focus from another field, and never popping the keyboard on touch screens.
@@ -180,23 +208,26 @@ export function VoiceHub({
 
   /** Plays a scenario as if spoken: listening, words appearing, then the agent runs. */
   const playDemo = async (s: DemoScenario): Promise<void> => {
-    if (demo || busy) return;
+    if (demo || busy || voice.phase !== 'idle') return;
+    const turn = ++interaction.current;
     demoSignal.current = s.noisy ? DEMO_NOISY_SIGNAL : null;
     setHeard(null);
     setDemo({ id: s.id, phase: 'listening', shown: '' });
     await wait(900);
     const words = s.transcript.split(' ');
     for (let i = 1; i <= words.length; i++) {
+      if (turn !== interaction.current) return;
       setDemo({ id: s.id, phase: 'speaking', shown: words.slice(0, i).join(' ') });
       await wait(Math.max(45, 1400 / words.length));
     }
     await wait(350);
+    if (turn !== interaction.current) return;
     setDemo(null);
     submitRef.current(s.transcript, null, 'demo');
   };
 
   const run = (): void => submit(transcript, confidence.current, 'typed');
-  const lastCommit = undoStack[undoStack.length - 1];
+  const lastCommit = [...undoStack].reverse().find((entry) => !entry.classLabel || entry.classLabel === workbook.classLabel);
   const heardBadge = (() => {
     if (!heard) return null;
     const m = heard.meta;
@@ -210,7 +241,9 @@ export function VoiceHub({
   })();
 
   const extraBlockers = store.extraPlans.reduce((n, e) => n + e.plan.blockers, 0);
-  const extraChanges = store.extraPlans.some((e) => e.plan.mutations.length + e.plan.smsDrafts.length > 0);
+  const extraChanges = store.extraPlans.some(({ plan }) =>
+    plan.mutations.length || plan.smsDrafts.length || plan.structural?.length || plan.studentRemovals?.length,
+  );
 
   const todayIso = toISODate(new Date());
   const viewingPast = store.attendanceDate !== todayIso;
@@ -344,10 +377,13 @@ export function VoiceHub({
     [<Table2 key="i" size={18} aria-hidden />, 'Full register (Excel view)', 'Every sheet, cell by cell', () => onOpenPanel('sheet')],
   ];
 
-  const working = busy || voice.phase === 'transcribing';
+  const working = busy || voice.phase === 'transcribing' || voice.phase === 'requesting';
   /** Which brain answers right now: Gemini/Groq through the key routing, or this phone when offline/keyless. */
   const aiBrain = store.online ? (effectiveGeminiKey() ? 'Gemini' : effectiveGroqKey() ? 'Groq' : null) : null;
   const openTyping = (): void => {
+    ++interaction.current;
+    voice.cancel();
+    setDemo(null);
     setTyping(true);
     window.setTimeout(() => boxRef.current?.focus(), 0);
   };
@@ -462,10 +498,13 @@ export function VoiceHub({
             return (
               <button
                 type="button"
-                onClick={voice.toggle}
-                disabled={demo !== null || voice.engine === 'none' || working}
-                aria-pressed={listening}
-                aria-label={listening ? 'Tap when you finish' : 'Tap and speak'}
+                onClick={() => {
+                  if (voice.engine === 'none') openTyping();
+                  else { ++interaction.current; voice.toggle(); }
+                }}
+                disabled={demo !== null || working}
+                aria-pressed={voice.engine === 'none' ? undefined : listening}
+                aria-label={listening ? 'Tap when you finish' : voice.engine === 'none' ? 'Type an update' : 'Tap and speak'}
                 className={`relative grid h-28 w-28 shrink-0 place-items-center rounded-full transition-colors ${face}`}
               >
                 {listening && (
@@ -475,25 +514,35 @@ export function VoiceHub({
                   </>
                 )}
                 {working && !listening && <span className="absolute -inset-2.5 animate-spinSlow rounded-full border-4 border-dashed border-ink" aria-hidden />}
-                {listening ? <Square size={34} aria-hidden /> : <Mic size={48} strokeWidth={1.8} aria-hidden />}
+                {listening ? <Square size={34} aria-hidden /> : voice.engine === 'none' ? <Keyboard size={48} aria-hidden /> : <Mic size={48} strokeWidth={1.8} aria-hidden />}
               </button>
             );
           })()}
           <span className="text-lg font-bold" aria-live="polite">
-            {demo ? 'Playing a demo…' : voice.phase === 'listening' ? 'Tap when you finish' : working ? 'Understanding…' : 'Tap and speak'}
+            {demo ? 'Playing a demo…' : voice.phase === 'listening' ? 'Tap when you finish' : voice.phase === 'requesting' ? 'Waiting for microphone access…' : working ? 'Understanding…' : voice.engine === 'none' ? 'Type an update' : 'Tap and speak'}
           </span>
           <p className="-mt-1.5 text-center text-sm text-ink-mid">
             {voice.phase === 'listening'
               ? 'Speak now. It also stops by itself when you pause.'
               : working
-                ? 'This can take up to 10 seconds.'
-                : staged
+                ? 'Keep this class open while the update is prepared.'
+                : voice.engine === 'none'
+                  ? store.online ? 'Use the command box or your keyboard’s dictation.' : 'Offline. Type a command to update or check this register.'
+                  : staged
                   ? 'Check the preview below. You can also say “confirm”, “cancel”, or a correction.'
-                  : voice.engine === 'none'
-                    ? 'This browser cannot listen to speech. Type your update instead, or open ShikshaFlow in Chrome.'
-                    : `For example: “${EXAMPLE}”`}
+                  : `Try “${example}” or “Class summary”.`}
           </p>
-          {!typing && voice.phase !== 'listening' && !demo && (
+          {voice.engine !== 'none' && canSpeak() && !settings.muted && (
+            <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold text-ink">
+              <input type="checkbox" checked={listenForReply} className="h-4 w-4 accent-current" onChange={(e) => {
+                ++interaction.current;
+                setListenForReply(e.target.checked);
+                if (!e.target.checked) voice.cancel();
+              }} />
+              Listen for my reply after the preview
+            </label>
+          )}
+          {!typing && voice.engine !== 'none' && voice.phase !== 'listening' && !demo && (
             <button
               type="button"
               onClick={openTyping}
@@ -530,11 +579,8 @@ export function VoiceHub({
           <div className="mt-2 rounded-lg border-2 border-danger/40 bg-danger-soft p-3" role="alert">
             <p className="flex items-start gap-2 text-sm font-semibold text-red-900">
               <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
-              {voice.errorSource === 'speech'
-                ? 'Your words could not be turned into text. You can still do it another way.'
-                : 'The microphone didn’t work. You can still do it another way.'}
+              {voice.error}
             </p>
-            {voice.errorSource === 'speech' && <p className="mt-1 text-xs text-red-900">{voice.error}</p>}
             <div className="mt-2 flex flex-wrap gap-2">
               <button type="button" onClick={openTyping} className="btn-ghost min-h-11">
                 <Keyboard size={16} aria-hidden />
@@ -545,12 +591,6 @@ export function VoiceHub({
                 Take attendance
               </button>
             </div>
-            {voice.errorSource !== 'speech' && (
-              <details className="mt-2 text-xs text-red-900">
-                <summary className="cursor-pointer font-semibold">Details</summary>
-                <p className="mt-1">{voice.error}</p>
-              </details>
-            )}
           </div>
         )}
         {typing && (
@@ -563,6 +603,9 @@ export function VoiceHub({
               ref={boxRef}
               value={transcript}
               onChange={(e) => {
+                ++interaction.current;
+                setDemo(null);
+                voice.cancel();
                 const next = e.target.value;
                 const added = next.length - transcriptRef.current.length;
                 confidence.current = null;
@@ -579,7 +622,7 @@ export function VoiceHub({
                 }
               }}
               rows={2}
-              placeholder={EXAMPLE}
+              placeholder={example}
               className="mt-1 w-full rounded-lg border-2 border-slate-300 p-3 text-base leading-relaxed focus:border-ink"
             />
             <button type="button" onClick={run} disabled={working || transcript.trim() === ''} className="btn-primary mt-2 min-h-12 w-full">
@@ -667,7 +710,7 @@ export function VoiceHub({
           ))}
       </div>
 
-      {lastCommit && !staged && (
+      {lastCommit && !staged && !store.storageProblem && (
         <section className="flex items-center gap-2 rounded-xl border border-confirm/40 bg-confirm-soft px-3 py-2" aria-label="Last saved">
           <Check size={18} className="shrink-0 text-confirm-dark" aria-hidden />
           <p className="min-w-0 flex-1 text-sm text-slate-800">
@@ -763,7 +806,7 @@ export function VoiceHub({
                 <button
                   key={sc.id}
                   type="button"
-                  disabled={demo !== null || busy}
+                  disabled={demo !== null || busy || voice.phase !== 'idle'}
                   onClick={() => void playDemo(sc)}
                   className={`flex flex-col items-start rounded-xl border-2 px-3 py-2.5 text-left transition-colors disabled:opacity-60 ${
                     demo?.id === sc.id ? 'border-danger bg-danger-soft' : 'border-slate-200 bg-white hover:border-ink hover:bg-ink-soft/40'

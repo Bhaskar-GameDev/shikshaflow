@@ -45,8 +45,14 @@ export function rosterOf(wb: Workbook): RosterStudent[] {
 }
 
 /** The history of the students in the register today, by name. */
-export function historyByName(history: StoredHistory, wb: Workbook): AttendanceHistory {
+export function historyByName(history: StoredHistory, wb: Workbook, includeFormer = false): AttendanceHistory {
   const roster = rosterOf(wb);
+  if (includeFormer) {
+    for (const [key, student] of Object.entries(wb.left ?? {})) {
+      const name = roster.some((s) => s.name === student.name) ? `${student.name} (former student ${key})` : student.name;
+      roster.push({ key, name, roll: student.roll ?? null });
+    }
+  }
   const out: AttendanceHistory = {};
   for (const [date, day] of Object.entries(history)) {
     const named: Day = {};

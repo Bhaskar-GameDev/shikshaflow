@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+6import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { ArrowLeft, LogOut } from 'lucide-react';
 import { useAuth } from './auth/useAuth';
 import { StorageWarning } from './components/StorageWarning';
@@ -64,10 +64,11 @@ export default function App() {
   const [headteacherOpen, setHeadteacherOpen] = useState(false);
   /** Students modal: undefined = closed, null = the list, a name = that student's profile. */
   const [profile, setProfile] = useState<string | null | undefined>(undefined);
-  const [readingRequest, setReadingRequest] = useState<(ReadingPreset & { nonce: number }) | null>(null);
+  const [readingRequest, setReadingRequest] = useState<(ReadingPreset & { nonce: number; scope: string }) | null>(null);
+  const voiceScope = JSON.stringify([user?.id, store.workbook.classLabel, store.attendanceDate]);
 
   // Global keyboard shortcuts: Ctrl/Cmd+M opens Manage, Ctrl/Cmd+Z (outside text inputs) undoes last commit.
-  const { undoLast } = store;
+  const undoLast = store.undoToast ?? store.undoLast;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
@@ -142,6 +143,7 @@ export default function App() {
     setPanel(null);
     setHeadteacherOpen(false);
     setProfile(undefined);
+    setReadingRequest(null);
     setManageTab(null);
     setStaffOpen(false);
     setActivityOpen(false);
@@ -186,15 +188,17 @@ export default function App() {
       <StorageWarning problem={store.storageProblem} onBackup={store.exportXlsx} />
 
       <main className="min-h-0 flex-1 lg:grid lg:grid-cols-[minmax(420px,520px)_1fr]">
-        <section aria-label="Voice" className="scrollbar-thin h-full overflow-y-auto lg:border-r lg:border-slate-200">
+        <section aria-label="Voice" className="scrollbar-thin relative h-full overflow-y-auto lg:border-r lg:border-slate-200">
           <VoiceHub
+            key={voiceScope}
+            covered={menuOpen || !!manageTab || settingsOpen || !!pendingUpload || confirmReset || headteacherOpen || profile !== undefined || activityOpen || staffOpen || (!!panel && !isDesktop) || !!store.leavePrompt}
             store={store}
             onOpenManage={() => setManageTab('students')}
             onOpenProfile={(name) => setProfile(name)}
             onOpenPanel={openPanel}
             onOpenStudents={() => setProfile(null)}
             onBackToOverview={isHead ? () => setHeadteacherOpen(true) : null}
-            readingRequest={readingRequest}
+            readingRequest={readingRequest?.scope === voiceScope ? readingRequest : null}
           />
         </section>
         {isDesktop && (
@@ -244,7 +248,7 @@ export default function App() {
         open
         name={profile ?? null}
         onClose={() => setProfile(undefined)}
-        onReadingCheck={(student) => setReadingRequest({ student, level: 2, nonce: Date.now() })}
+        onReadingCheck={(student) => setReadingRequest({ student, level: 2, nonce: Date.now(), scope: voiceScope })}
       />}
 
       {settingsOpen && <SettingsModal open settings={store.settings} onSave={store.updateSettings} onClose={closeSettings} />}
@@ -310,7 +314,7 @@ export default function App() {
         onConfirm={store.confirmLeave}
       />
 
-      <ToastView toast={store.toast} onClose={() => store.setToast(null)} />
+      <ToastView toast={store.toast} onUndo={store.undoToast} onClose={() => store.setToast(null)} />
     </div>
   );
 }

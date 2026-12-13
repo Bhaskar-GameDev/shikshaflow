@@ -5,6 +5,8 @@ Excel workbook a school already uses. The teacher speaks in Hinglish, Tenglish o
 inspects the workbook, routes the update to the right tab, validates it, shows a cell-by-cell diff,
 and writes **only after the teacher confirms**.
 
+During roll call, a teacher can keep looking at the children, name the absentees and give the meal count in the same breath. ShikshaFlow checks the names against that class, reads the proposed totals aloud and waits for a decision. The teacher can later ask what was recorded.
+
 ## Start with Docker (one command, no keys needed)
 
 ```bash
@@ -16,8 +18,7 @@ Demo logins: Lakshmi Ma'am (teacher) PIN `1111` · Ramesh Sir (teacher) PIN `222
 
 - **No secret keys and no `.env` file are required.** Attendance, meals, typed commands, review / save / undo and
   Excel import / export all work without any key. Typed commands are understood on the device.
-- **Optional keys** (voice transcription and the AI brain): headteacher login → Settings. They stay on that phone.
-  Without a key the app says so ("No AI key is set…") and keeps working.
+- **Voice without keys.** A compatible browser supplies speech recognition. Optional Sarvam, Gemini and Groq services use keys configured on the school server.
 - The Docker image is a static build, so it runs in **phone-only mode**. For a school server with real accounts,
   one shared copy of every register and sync between phones, see [School server](#school-server-accounts-and-sync).
 
@@ -28,7 +29,7 @@ npm install
 npm run dev            # http://localhost:5173
 npm run build          # strict type-check + production build in dist/
 npm run build:single   # one self-contained dist-single/index.html (works from a pen drive, no server)
-npm test               # 394 tests (408 with TEST_DATABASE_URL): parser, guardrails, attendance, storage, server API, two-phone sync
+npm test               # parser, guardrails, attendance, storage, server API and two-phone sync
 ```
 
 No API key is needed. The on-device parser is deterministic TypeScript and needs no connection: typed commands,
@@ -68,9 +69,24 @@ The Excel library loads on demand, so the first screen is about half the size it
 
 ## Try it in 60 seconds
 
+Log in as **Lakshmi Ma'am** with PIN **1111** and open **Class 6A**. On a fresh demo, today's register has 40 unmarked students. In a browser with speech recognition and spoken replies enabled, tick **Listen for my reply after the preview** and tap **Tap and speak** once.
+
+| Say | What to check |
+| --- | --- |
+| “Ravi absent, MDM 43” | Two students share the name Ravi. The app asks which one. The saved tally is still blank. |
+| “Roll number two” | The preview identifies Ravi Teja. The app flags 43 meals for a class of 40 and reads the suggested correction. |
+| “Use 39 meals” | The preview contains 39 present, one absent and 39 meals. |
+| “Confirm” | The tally updates and the microphone stops. |
+| Tap the mic again and say “Class summary” | The app reads saved attendance and meals for the register date. Try “Was Ravi Teja absent today?” for an individual lookup. |
+| Tap the mic and say “Undo” | Attendance and meals return to their previous values. |
+
+For an off-script trial, ask for yesterday's figures while a new edit is waiting. The answer comes from the dated register and you can still confirm the pending edit. With microphone access denied, enter the same commands in the text box. With **Try it offline** enabled, typed commands, lookups, review and undo run locally.
+
+## Scripted demos
+
 Phone-only mode starts with two demo classes: **6A** (40 students) and **3B** (32), with two weeks of history
-(menu -> *Load demo classes* restores them and leaves your other classes alone). Log in as Lakshmi Ma'am (1111), open Class 6A, tap
-**Speak an update** and open **Demo and troubleshooting**. The scripted demos play the whole voice flow with no
+(menu -> *Load demo classes* restores them and leaves your other classes alone). In Class 6A, open
+**Demo and troubleshooting**. The scripted demos play the transcript through the agent with no
 mic and no key:
 
 1. **Hinglish** - two students absent, the meal count, and a parent message drafted in Hindi.
@@ -83,15 +99,9 @@ Nothing is written until you press **Save**. After a save, **Undo** (on the resu
 register back. *Try it offline (until reload)* in the same section switches the online services off for that
 sitting, to see what works with no signal; it is never saved, so a reload is always back online.
 
-The header's **min saved** counter is a conservative estimate per save (`src/lib/timeSaved.ts`).
-
 ## Voice engines
 
-The mic uses **Sarvam AI** when a Sarvam key is set and the phone is online (Settings in phone-only mode, the
-`SARVAM_API_KEY` server environment variable on a school server). Otherwise it uses **the browser's own speech
-recognition**. The badge under the mic names the engine in use, and the card shows e.g. "Transcribed by Sarvam AI ·
-0.6s". If the key is rejected (any 4xx) or Sarvam cannot be reached, the mic switches to the browser's recognition
-from then on and says so.
+The mic uses **Sarvam AI** when the school server has `SARVAM_API_KEY` and the phone is online. Otherwise it uses **the browser's own speech recognition** when available. Open **Demo and troubleshooting** to see which engine handled a recording. If Sarvam times out, rejects a request or cannot be reached, the next tap uses browser recognition when available. The teacher can also type the update.
 
 - **Sarvam AI (recommended)**: `saaras:v4`, `mode: translit` (`src/lib/sarvamTranscribe.ts`). It writes Hindi,
   Telugu and Hinglish in Roman script. Each request sends the class's student names (and a few register words such
@@ -134,7 +144,7 @@ The app opens on a **"Who is using the phone?"** screen: pick your profile, ente
 | Voice, reading check, profiles, needs attention | ✓ | ✓ |
 | Own students / subjects / tabs | ✓ | ✓ |
 | Headteacher view, Staff & PINs | | ✓ |
-| Create / rename / delete classes, upload, clear, demo data, API keys | | ✓ |
+| Create / rename / delete classes, upload, clear, demo data | | ✓ |
 
 These rules are checked inside the store, not only by hiding buttons: a refused action changes nothing
 and is written to the activity log as "Access refused". Logging in switches the store to the new person
@@ -150,7 +160,7 @@ accounts checked by the server (see [School server](#school-server-accounts-and-
 Menu -> **Activity log** records every action with who, when (to the second), class and the exact change:
 voice saves broken down per student ("Ravi Kumar: (empty) → Absent", with what was said), undos, manual
 cell edits and attendance taps, mark-all-present, rows and students added or removed, SMS queued / sent /
-deleted, reading checks, class and staff changes, uploads, exports, API-key changes (never the key itself),
+deleted, reading checks, class and staff changes, uploads, exports,
 logins, logouts, wrong PINs and lockouts.
 
 - Filter by class, person or type; **Marked absent** answers "who marked Ravi absent?" in one tap.
@@ -171,8 +181,10 @@ logins, logouts, wrong PINs and lockouts.
   and below-pass marks (`src/lib/insights.ts`).
 - **Headteacher view** (menu): every class on one screen - today's attendance, meals logged, classes whose
   roll call is missing, and the children who need follow-up - with a spoken school summary (`src/lib/school.ts`).
-- **Multi-grade**: "6A mein Ravi absent, 3B mein Aarav absent" plans each class against its own register,
-  saves both with one Confirm, and Undo reverts both (`src/agent/multiClass.ts`).
+- **Multi-grade**: “6A mein Ravi absent, 3B mein Aarav absent” prepares one review for both classes.
+  Say “confirm” to save the group on this phone. If a register changes during review, repeat the command
+  to get a fresh preview. Say “undo” from the class that showed the preview to revert both updates while
+  the saved registers still match. Each class uploads to the school server separately.
 
 ## Hands-free with a dictation app
 
@@ -225,15 +237,14 @@ api/router.ts   Vercel function entry point
 
 ## Optional Groq mode
 
-Settings -> paste a Groq API key. Transcripts are then parsed by `llama-3.3-70b-versatile` using the
+Set `GROQ_API_KEY` on the school server to enable Groq. Transcripts are then parsed by `llama-3.3-70b-versatile` using the
 active workbook's tab/column schema. Groq's token-level `json_schema` mode is not offered for this
 model, so the app uses JSON Object Mode and re-validates the reply strictly on the client; any
 network error or off-schema reply falls back to the local parser. The model only extracts meaning -
 name matching, guardrails and the diff are always deterministic. What is sent: the transcript itself
 (so any names, marks or phone numbers the teacher *said* are sent), the tab/column names, and, for a
 follow-up reply, the change waiting to be confirmed (names and values included). The class list and
-the phone numbers and marks already saved in the register are not sent. The key is kept in this browser's
-`localStorage`, which is fine for a demo but not for a shared computer.
+the phone numbers and marks already saved in the register are not sent. The key stays on the server.
 
 ## Recommended keys: Sarvam for voice, Gemini for the brain
 
@@ -242,8 +253,7 @@ SARVAM_API_KEY=...   # speech to text (Hindi / Telugu / Hinglish in Roman script
 GEMINI_API_KEY=...   # understands the command (src/agent/geminiParser.ts)
 ```
 
-On a school server these are server environment variables (never sent to phones). In phone-only mode, type them
-into Settings (headteacher login). Command parsing order: Gemini -> Groq -> on-device
+Set these environment variables on the school server. Command parsing order: Gemini -> Groq -> on-device
 parser. The AI only extracts meaning into a strict JSON shape that is re-validated and then checked against the
 transcript (`src/agent/verify.ts`); name matching, guardrails and the diff stay deterministic. What the AI
 service receives is the same as in Groq mode above: the words spoken (including any name, mark or phone number the
@@ -284,9 +294,6 @@ class, the register date, a short summary of the pending preview and any open qu
 - "Who was absent yesterday?" is answered from the attendance saved on this phone and changes nothing.
 - If the AI fails mid-correction the preview is kept and a recovery message is shown. The card's
   "How this was handled" list shows which parser handled the turn (Gemini, Groq or on-device) and what failed.
-
-The Sarvam voice key works the same way: `SARVAM_API_KEY` on the school server, or Settings in phone-only mode. A
-key saved in Settings overrides the server's. See [Voice engines](#voice-engines).
 
 ## Data on this phone: backup, import and two tabs
 

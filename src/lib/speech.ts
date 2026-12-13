@@ -58,21 +58,21 @@ function whenVoicesLoaded(run: () => void): void {
 }
 
 /** Speaks in the teacher's language, or the English fallback when the device has no such voice. */
-export function speak(input: string | Spoken, muted: boolean): void {
+export function speak(input: string | Spoken, muted: boolean, onEnd?: () => void): void {
   if (muted || !canSpeak() || !input) return;
   const spoken: Spoken = typeof input === 'string' ? { text: input, lang: 'en', fallback: input } : input;
   const turn = ++speakTurn;
   try {
     window.speechSynthesis.cancel();
     whenVoicesLoaded(() => {
-      if (turn === speakTurn) speakNow(spoken);
+      if (turn === speakTurn) speakNow(spoken, () => { if (turn === speakTurn) onEnd?.(); });
     });
   } catch {
     /* speech is a convenience; never let it break the flow */
   }
 }
 
-function speakNow(spoken: Spoken): void {
+function speakNow(spoken: Spoken, onEnd: () => void): void {
   try {
     const synth = window.speechSynthesis;
     let lang = spoken.lang;
@@ -84,6 +84,7 @@ function speakNow(spoken: Spoken): void {
       text = spoken.fallback;
     }
     const utterance = new SpeechSynthesisUtterance(text);
+    utterance.onend = onEnd;
     utterance.lang = VOICE_LANG[lang];
     utterance.rate = lang === 'en' ? 1.02 : 0.95;
     if (voice) utterance.voice = voice;

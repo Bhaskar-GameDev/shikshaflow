@@ -91,6 +91,28 @@ describe('manual attendance is a draft until saved', () => {
     expect(statuses(applyPlan(wb, plan, 'c', NOW).workbook)).toEqual(['', '', '', '', 'Absent']);
   });
 
+  it.each([['Present', 'Absent'], ['P', 'A']])('clears saved %s and %s marks in review, save and undo', (p, a) => {
+    const wb = register('6A', [p, a]);
+    let draft = setDraftMark(wb, emptyDraft('6A', TODAY), 0, '');
+    draft = setDraftMark(wb, draft, 1, '');
+    const review = reviewDraft(wb, draft);
+    expect(review.corrected.map((r) => r.status)).toEqual(['', '']);
+    expect(review.unmarked).toHaveLength(5);
+    const saved = applyPlan(wb, draftPlan(wb, draft, NOW)!, 'clear', NOW);
+    expect(saved.workbook.sheets[0].rows.slice(0, 2).map((r) => r.Status)).toEqual(['', '']);
+    expect(attendanceState(saved.workbook)).toMatchObject({ present: 0, absent: 0, unmarked: 5 });
+    expect(applyUndo(saved.workbook, saved.undo).workbook).toEqual(wb);
+  });
+
+  it('clearing an unsaved mark on a previously blank row cancels just that change', () => {
+    const wb = register();
+    let draft = setDraftMark(wb, emptyDraft('6A', TODAY), 0, 'Present');
+    draft = setDraftMark(wb, draft, 1, 'Absent');
+    draft = setDraftMark(wb, draft, 0, '');
+    expect(reviewDraft(wb, draft).changes.map((r) => r.rowIndex)).toEqual([1]);
+    expect(draftRows(wb, draft)[0]).toMatchObject({ status: '', changed: false });
+  });
+
   it('a draft for another class or date is never used', () => {
     const wb = register();
     const draft = setDraftMark(wb, emptyDraft('6A', TODAY), 0, 'Absent');

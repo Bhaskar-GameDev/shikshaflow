@@ -82,7 +82,8 @@ export type TurnKind = 'new' | 'add' | 'correct' | 'clarify' | 'answer';
 
 /** A read-only question about the register. Nothing is staged or written for it. */
 export interface RegisterQuery {
-  type: 'absentees';
+  type: 'absentees' | 'summary' | 'meals' | 'present-count' | 'unmarked' | 'student-status';
+  student?: string;
   /** "today", "yesterday", "day-before-yesterday", or an explicit YYYY-MM-DD. */
   day: string;
 }

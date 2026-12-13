@@ -43,6 +43,16 @@ describe('resolveSpokenReply', () => {
     expect(resolveSpokenReply('chhodo', ravi)).toMatchObject({ choice: SKIP });
   });
 
+  it('uses a spoken roll number independently of candidate order, including leading zeroes', () => {
+    const options = planWith(['Ravi Teja (Roll 17)', 'Ravi Kumar (Roll 02)']);
+    expect(resolveSpokenReply('roll number seventeen', options)).toMatchObject({ choice: 'k0' });
+    expect(resolveSpokenReply('roll 2', options)).toMatchObject({ choice: 'k1' });
+    expect(resolveSpokenReply('roll 1', options)).toBeNull();
+    expect(resolveSpokenReply('option 2', options)).toMatchObject({ choice: 'k1' });
+    expect(resolveSpokenReply('second period is science', options)).toBeNull();
+    expect(resolveSpokenReply('MDM two', options)).toBeNull();
+  });
+
   it('does not treat a new command or an unclear reply as an answer', () => {
     expect(resolveSpokenReply('Sita absent, 11 present, MDM 10', ravi)).toBeNull();
     expect(resolveSpokenReply('Ravi', ravi)).toBeNull();

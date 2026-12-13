@@ -146,7 +146,7 @@ const CANCEL_RE = /^(?:cancel|radd|discard|nahi|no|vaddu|rehne do|chhodo)(?:\s+(
 export function detectCommand(transcript: string): AgentCommand | null {
   const text = romanize(transcript)
     .toLowerCase()
-    .replace(/[^a-z\s]/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!text || text.split(' ').length > 6) return null;

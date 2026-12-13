@@ -60,6 +60,7 @@ export interface SpeechRecognitionState {
   error: string | null;
   toggle: () => void;
   stop: () => void;
+  cancel: () => void;
 }
 
 /**
@@ -80,9 +81,7 @@ export function useSpeechRecognition(
   onFinalRef.current = onFinal;
   const supported = getConstructor() !== null;
 
-  const stop = useCallback(() => {
-    recRef.current?.stop();
-  }, []);
+  const stop = useCallback(() => { recRef.current?.stop(); }, []);
 
   const start = useCallback(() => {
     const Ctor = getConstructor();
@@ -94,28 +93,40 @@ export function useSpeechRecognition(
     rec.continuous = continuous;
     rec.interimResults = true;
     rec.maxAlternatives = 1;
-    const collected: string[] = [];
+    let collected = '';
+    let confidence = 0;
+    let failed = false;
     rec.onresult = (e) => {
-      let live = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) {
+      if (recRef.current !== rec || failed) return;
+      const final: string[] = [];
+      const live: string[] = [];
+      const confidences: number[] = [];
+      // results is the complete session, including segments the browser delivered earlier.
+      for (let i = 0; i < e.results.length; i++) {
         const result = e.results[i];
         const alt = result[0];
         if (!alt) continue;
         if (result.isFinal) {
-          if (continuous) collected.push(alt.transcript.trim());
-          else onFinalRef.current(alt.transcript.trim(), alt.confidence || 0);
-        } else live += alt.transcript;
+          final.push(alt.transcript.trim());
+          if (alt.confidence > 0) confidences.push(alt.confidence);
+        } else live.push(alt.transcript.trim());
       }
-      setInterim(continuous ? [...collected, live].join(' ').trim() : live);
+      collected = final.join(' ').trim();
+      confidence = confidences.length ? Math.min(...confidences) : 0;
+      setInterim([...final, ...live].join(' ').trim());
     };
     rec.onerror = (e) => {
+      if (recRef.current !== rec) return;
+      failed = true;
       if (e.error !== 'aborted') setError(ERROR_TEXT[e.error] ?? `Speech recognition error: ${e.error}`);
     };
     rec.onend = () => {
-      if (continuous && collected.length > 0) onFinalRef.current(collected.join(' '), 0);
+      if (recRef.current !== rec) return;
       setListening(false);
       setInterim('');
       recRef.current = null;
+      if (!failed && collected) onFinalRef.current(collected, confidence);
+      else if (!failed) setError(ERROR_TEXT['no-speech']);
     };
     recRef.current = rec;
     try {
@@ -132,12 +143,15 @@ export function useSpeechRecognition(
     else start();
   }, [start, stop]);
 
-  useEffect(
-    () => () => {
-      recRef.current?.abort();
-    },
-    [],
-  );
+  const cancel = useCallback(() => {
+    const rec = recRef.current;
+    recRef.current = null;
+    rec?.abort();
+    setListening(false);
+    setInterim('');
+    setError(null);
+  }, []);
+  useEffect(() => cancel, [cancel]);
 
-  return { supported, listening, interim, error, toggle, stop };
+  return { supported, listening, interim, error, toggle, stop, cancel };
 }

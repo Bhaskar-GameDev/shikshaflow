@@ -53,10 +53,14 @@ export function saveActiveClassLabel(label: string): void {
 /** The revision of each class register this tab last read or wrote. */
 const seenRev = new Map<string, number>();
 
+export function rememberClassRevision(workbook: Workbook): void {
+  seenRev.set(workbook.classLabel, workbook.rev ?? 0);
+}
+
 export function loadClassWorkbook(label: string): Workbook | null {
   const v = read(classWorkbookKey(label));
   if (!isWorkbook(v)) return null;
-  seenRev.set(label, typeof v.rev === 'number' ? v.rev : 0);
+  rememberClassRevision(v);
   return v;
 }
 
@@ -132,7 +136,10 @@ export function attHistoryKey(label: string): string {
 
 /** A class's dated attendance, keyed by Student_ID (see lib/studentHistory.ts). */
 export function loadAttendanceHistory(label: string): StoredHistory {
-  const v = read(attHistoryKey(label));
+  return parseAttendanceHistory(read(attHistoryKey(label)));
+}
+
+export function parseAttendanceHistory(v: unknown): StoredHistory {
   const out = {} as Record<string, Record<string, 'Present' | 'Absent' | ''>> as StoredHistory;
   if (!isRecord(v)) return out;
   for (const [date, day] of Object.entries(v)) {
@@ -175,7 +182,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-function isWorkbook(v: unknown): v is Workbook {
+export function isWorkbook(v: unknown): v is Workbook {
   if (!isRecord(v) || typeof v.fileName !== 'string' || typeof v.classLabel !== 'string') return false;
   if (!Array.isArray(v.sheets) || v.sheets.length === 0) return false;
   return v.sheets.every(

@@ -1,11 +1,11 @@
-import { detectSpokenDay } from './normalize';
+import { detectSpokenDay, extractClass } from './normalize';
 import type { Workbook } from '../types';
 import { normName } from './fuzzy';
 import { parseLocalTurn, parseWithdrawal } from './followUp';
 import { parseWithGemini } from './geminiParser';
 import { parseWithGroq, type ParserTurnContext } from './groqParser';
 import { detectCommand, type ParserContext } from './localParser';
-import { detectRegisterQuery } from './query';
+import { changeDate, detectRegisterQuery } from './query';
 import { assessSignal } from './noise';
 import type { SignalLevel } from '../voice/signal';
 import { buildRoster } from './planner';
@@ -48,6 +48,7 @@ export interface PipelineInput {
 
 export type PipelineResult =
   | { kind: 'noise'; trace: TraceStep[] }
+  | { kind: 'guidance'; message: string; trace: TraceStep[] }
   | { kind: 'command'; command: AgentCommand; trace: TraceStep[] }
   | { kind: 'empty'; trace: TraceStep[]; source: ParserSource; notice: string | null }
   /** A read-only question; nothing is staged. */
@@ -96,13 +97,24 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   }
 
   // Read-only questions are answered from data on this phone; they never reach a provider.
-  const localQuery = detectRegisterQuery(transcript, input.now ?? new Date());
+  const localQuery = detectRegisterQuery(transcript, input.now ?? new Date(), input.context?.date);
   if (localQuery) {
-    trace.push({ id: 'parse', label: 'Question · answered on this phone', detail: 'Read-only lookup in saved attendance - nothing is staged', status: 'ok' });
+    const asked = extractClass(transcript).value;
+    if (asked && asked !== input.workbook.classLabel.toUpperCase()) {
+      const question = `Open Class ${asked} to ask about its register. Class ${input.workbook.classLabel} is open.`;
+      trace.push({ id: 'parse', label: 'Check the class', detail: question, status: 'warn' });
+      return { kind: 'guidance', message: question, trace };
+    }
+    trace.push({ id: 'parse', label: 'Question · answered on this phone', detail: 'Read from the dated register on this phone', status: 'ok' });
     return { kind: 'query', query: localQuery, source: 'local', trace };
   }
 
   // 2. Schema inspection
+  const { problem } = changeDate(transcript, input.now ?? new Date());
+  if (problem) {
+    trace.push({ id: 'date', label: 'Check the register date', detail: problem, status: 'warn' });
+    return { kind: 'guidance', message: problem, trace };
+  }
   const schema = inspectWorkbook(input.workbook);
   const known = schema.sheets.filter((s) => s.role !== 'unknown');
   trace.push({

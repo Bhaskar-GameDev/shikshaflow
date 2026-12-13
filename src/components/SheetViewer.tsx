@@ -1,4 +1,5 @@
 import { STUDENT_ID_COL } from '../lib/students';
+import { classifyStatus, type DayStatus } from '../lib/dayAttendance';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, CalendarDays, CheckCheck, Download, Eye, MessageSquareText, Pencil, Plus, Search, Table2, Trash2, Utensils, X } from 'lucide-react';
 import { ROLE_LABEL, coreColumns, inspectWorkbook, type Mutation } from '../agent';
@@ -29,13 +30,15 @@ function ValueView({ value }: { value: CellValue }) {
 
 interface GridProps {
   sheet: SheetData;
+  statusColumn?: string;
+  nameColumn?: string;
   staged: Mutation[];
   highlight: ShikshaStore['highlight'];
   visibleIndices: number[];
   /** Date-kept tab shown latest-day-first: new (ghost) rows then belong on top too. */
   newestFirst: boolean;
   onUpdateCell: (rowIndex: number, column: string, value: string) => void;
-  onToggleAttendance: (rowIndex: number, status: 'Present' | 'Absent') => void;
+  onToggleAttendance: (rowIndex: number, status: DayStatus) => void;
   onDeleteRow: (rowIndex: number) => void;
   onAddColumn: (name: string) => void;
   onRenameColumn: (oldCol: string, newCol: string) => void;
@@ -51,6 +54,8 @@ interface GridProps {
  */
 const SheetGrid = memo(function SheetGrid({
   sheet,
+  statusColumn,
+  nameColumn,
   staged,
   highlight,
   visibleIndices,
@@ -125,6 +130,9 @@ const SheetGrid = memo(function SheetGrid({
         const pending = stagedByCell.get(`${rowIndex}|${column}`);
         const flash = highlight?.keys[cellKey(sheet.name, rowIndex, column)];
         const value = isGhost ? null : (sheet.rows[rowIndex][column] ?? null);
+        const attendanceCell = column === statusColumn && !isGhost;
+        const status = attendanceCell ? classifyStatus(value) : '';
+        const student = attendanceCell ? String(sheet.rows[rowIndex][nameColumn ?? 'Student_Name'] || `row ${rowIndex + 1}`) : '';
         const isFirst = !firstAssigned && (!!pending || !!flash);
         if (isFirst) firstAssigned = true;
         const isEditingHere = !isGhost && !pending && editing?.row === rowIndex && editing?.col === column;
@@ -185,15 +193,15 @@ const SheetGrid = memo(function SheetGrid({
                   <ValueView value={pending.newValue} />
                 </span>
               </span>
-            ) : sheet.name === 'Attendance' && column === 'Status' && !isGhost ? (
+            ) : attendanceCell ? (
               <div className="inline-flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                 <button
                   type="button"
                   onClick={() => onToggleAttendance(rowIndex, 'Present')}
-                  aria-pressed={/^(present|p)$/i.test(String(value ?? ''))}
-                  aria-label={`Mark ${String(sheet.rows[rowIndex].Student_Name ?? `row ${rowIndex + 1}`)} Present`}
+                  aria-pressed={status === 'Present'}
+                  aria-label={`Mark ${student} Present`}
                   className={`tap-pad rounded-full px-2.5 py-0.5 text-xs font-bold transition-colors ${
-                    /^(present|p)$/i.test(String(value ?? ''))
+                    status === 'Present'
                       ? 'bg-confirm text-white shadow-sm'
                       : 'bg-slate-100 text-slate-600 hover:bg-confirm-soft hover:text-confirm-dark'
                   }`}
@@ -204,10 +212,10 @@ const SheetGrid = memo(function SheetGrid({
                 <button
                   type="button"
                   onClick={() => onToggleAttendance(rowIndex, 'Absent')}
-                  aria-pressed={/^(absent|a)$/i.test(String(value ?? ''))}
-                  aria-label={`Mark ${String(sheet.rows[rowIndex].Student_Name ?? `row ${rowIndex + 1}`)} Absent`}
+                  aria-pressed={status === 'Absent'}
+                  aria-label={`Mark ${student} Absent`}
                   className={`tap-pad rounded-full px-2.5 py-0.5 text-xs font-bold transition-colors ${
-                    /^(absent|a)$/i.test(String(value ?? ''))
+                    status === 'Absent'
                       ? 'bg-danger text-white shadow-sm'
                       : 'bg-slate-100 text-slate-600 hover:bg-danger-soft hover:text-danger-dark'
                   }`}
@@ -215,6 +223,16 @@ const SheetGrid = memo(function SheetGrid({
                 >
                   Absent
                 </button>
+                {status !== '' && (
+                  <button
+                    type="button"
+                    className="min-h-11 px-1 text-xs font-semibold text-slate-600 underline hover:text-ink lg:min-h-0"
+                    aria-label={`Clear mark for ${student}`}
+                    onClick={() => onToggleAttendance(rowIndex, '')}
+                  >
+                    Clear mark
+                  </button>
+                )}
               </div>
             ) : (
               <ValueView value={value} />
@@ -365,6 +383,8 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
   const schema = useMemo(() => inspectWorkbook(workbook), [workbook]);
   const tabNames = [...workbook.sheets.map((s) => s.name), SMS_TAB, REPORTS_TAB];
   const active = tabNames.includes(store.activeTab) ? store.activeTab : tabNames[0];
+  const attendanceCols = schema.attendance?.name === active ? schema.attendance.cols : undefined;
+  const statusColumn = attendanceCols?.status;
   const stored = workbook.sheets.find((s) => s.name === active);
   // The permanent Student_ID is bookkeeping, not something a teacher edits: keep it off the grid.
   // useMemo keeps the grid's `sheet` prop identity stable across unrelated re-renders (memo above).
@@ -428,11 +448,9 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
     const q = searchQuery.trim().toLowerCase();
     const out: number[] = [];
     sheet.rows.forEach((row, idx) => {
-      if (sheet.name === 'Attendance' && statusFilter !== 'all') {
-        const st = String(row.Status ?? '').trim();
-        if (statusFilter === 'present' && !/^(present|p)$/i.test(st)) return;
-        if (statusFilter === 'absent' && !/^(absent|a)$/i.test(st)) return;
-        if (statusFilter === 'unmarked' && st !== '') return;
+      if (statusColumn && statusFilter !== 'all') {
+        const status = classifyStatus(row[statusColumn]).toLowerCase() || 'unmarked';
+        if (statusFilter !== status) return;
       }
       if (q) {
         const matches = sheet.columns.some((col) => String(row[col] ?? '').toLowerCase().includes(q));
@@ -458,7 +476,7 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
       }
     }
     return { visibleIndices: out, newestFirst: false };
-  }, [sheet, searchQuery, statusFilter, dateCol]);
+  }, [sheet, searchQuery, statusFilter, dateCol, statusColumn]);
 
   const stagedCount = (name: string): number => {
     if (!plan) return 0;
@@ -526,13 +544,14 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
                   />
                 </label>
               )}
-              {sheet.name === 'Attendance' && sheet.rows.length > 0 && (() => {
-                const present = sheet.rows.filter((r) => /^(present|p)$/i.test(String(r.Status ?? ''))).length;
-                const absent = sheet.rows.filter((r) => /^(absent|a)$/i.test(String(r.Status ?? ''))).length;
+              {statusColumn && sheet.rows.length > 0 && (() => {
+                const present = sheet.rows.filter((r) => classifyStatus(r[statusColumn]) === 'Present').length;
+                const absent = sheet.rows.filter((r) => classifyStatus(r[statusColumn]) === 'Absent').length;
                 return (
                   <span className="inline-flex items-center gap-1.5">
                     <span className="rounded-full bg-confirm-soft px-2 py-0.5 font-bold text-confirm-dark">{present} Present</span>
                     <span className="rounded-full bg-danger-soft px-2 py-0.5 font-bold text-danger-dark">{absent} Absent</span>
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 font-bold text-slate-600">{sheet.rows.length - present - absent} Unmarked</span>
                   </span>
                 );
               })()}
@@ -600,7 +619,7 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
                   </button>
                 )}
               </div>
-              {sheet.name === 'Attendance' && (
+              {statusColumn && (
                 <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter by status">
                   {(['all', 'present', 'absent', 'unmarked'] as const).map((f) => (
                     <button
@@ -623,6 +642,8 @@ export function SheetViewer({ store, onRequestReset }: { store: ShikshaStore; on
           )}
           <SheetGrid
             sheet={sheet}
+            statusColumn={statusColumn}
+            nameColumn={attendanceCols?.name}
             staged={stagedHere}
             highlight={highlight}
             visibleIndices={visibleIndices}

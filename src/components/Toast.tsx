@@ -1,7 +1,7 @@
 import { CircleCheck, Info, TriangleAlert, X } from 'lucide-react';
 import type { Toast } from '../store/useShikshaStore';
 
-export function ToastView({ toast, onClose }: { toast: Toast | null; onClose: () => void }) {
+export function ToastView({ toast, onUndo, onClose }: { toast: Toast | null; onUndo?: () => void; onClose: () => void }) {
   if (!toast) return null;
   const tone =
     toast.tone === 'ok' ? 'bg-confirm text-white' : toast.tone === 'warn' ? 'bg-warn text-white' : 'bg-slate-800 text-white';
@@ -18,6 +18,11 @@ export function ToastView({ toast, onClose }: { toast: Toast | null; onClose: ()
       >
         <Icon size={18} className="shrink-0" aria-hidden />
         <span className="py-2">{toast.text}</span>
+        {onUndo && (
+          <button type="button" className="min-h-11 px-2 font-bold underline" onClick={() => { onUndo(); onClose(); }}>
+            Undo
+          </button>
+        )}
         <button
           type="button"
           onClick={onClose}

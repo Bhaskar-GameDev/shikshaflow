@@ -12,6 +12,60 @@ export type WriteFailure = { key: string; reason: 'full' | 'blocked' };
 const failureListeners = new Set<(f: WriteFailure) => void>();
 const successListeners = new Set<(key: string) => void>();
 
+export interface StorageChange {
+  key: string;
+  before: string | null;
+  after: string | null;
+}
+
+export type BatchResult = { kind: 'saved' } | { kind: 'conflict' | 'failed' | 'partial'; key: string };
+
+/** A confirmed group may span several existing storage keys. Publish success to sync only
+ * after all writes finish. On failure, restore only values still owned by this operation. */
+export function writeBatch(changes: StorageChange[]): BatchResult {
+  const written: StorageChange[] = [];
+  let key = '';
+  let failure: BatchResult;
+  try {
+    const store = window.localStorage;
+    for (const c of changes) {
+      key = c.key;
+      if (store.getItem(key) !== c.before) return { kind: 'conflict', key };
+    }
+    for (const c of changes) {
+      key = c.key;
+      if (store.getItem(key) !== c.before) break;
+      if (c.before !== c.after) {
+        if (c.after === null) store.removeItem(key);
+        else store.setItem(key, c.after);
+        written.push(c);
+      }
+      key = '';
+    }
+    if (!key) failure = { kind: 'saved' };
+    else failure = { kind: 'conflict', key };
+  } catch (err) {
+    failureListeners.forEach((l) => l({ key, reason: isQuotaError(err) ? 'full' : 'blocked' }));
+    failure = { kind: 'failed', key };
+  }
+  if (failure.kind === 'saved') {
+    for (const c of written) successListeners.forEach((l) => l(c.key));
+    return failure;
+  }
+  for (const c of written.reverse()) {
+    try {
+      const store = window.localStorage;
+      if (store.getItem(c.key) !== c.after) {
+        failure = { kind: 'partial', key: c.key };
+      } else if (c.before === null) store.removeItem(c.key);
+      else store.setItem(c.key, c.before);
+    } catch {
+      failure = { kind: 'partial', key: c.key };
+    }
+  }
+  return failure;
+}
+
 export function onWriteFailure(cb: (f: WriteFailure) => void): () => void {
   failureListeners.add(cb);
   return () => failureListeners.delete(cb);

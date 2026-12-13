@@ -1,4 +1,5 @@
 import type { Plan } from '../agent';
+import { spokenFixes } from '../agent/voiceReply';
 import type { Lang } from '../types';
 
 /**
@@ -17,9 +18,9 @@ const PHRASES: Record<Key, Record<Lang, string>> = {
   },
   saved: { en: 'Saved. Register updated.', hi: 'सेव हो गया। रजिस्टर अपडेट हो गया।', te: 'సేవ్ అయింది. రిజిస్టర్ అప్‌డేట్ అయింది.' },
   savedOffline: {
-    en: 'Saved offline. It will sync when you are back online.',
-    hi: 'ऑफ़लाइन सेव हो गया। इंटरनेट आने पर सिंक हो जाएगा।',
-    te: 'ఆఫ్‌లైన్‌లో సేవ్ అయింది. ఇంటర్నెట్ వచ్చాక సింక్ అవుతుంది.',
+    en: 'Saved on this phone.',
+    hi: 'इस फ़ोन पर सेव हो गया।',
+    te: 'ఈ ఫోన్‌లో సేవ్ అయింది.',
   },
   undone: { en: 'Last change undone.', hi: 'पिछला बदलाव वापस ले लिया।', te: 'చివరి మార్పు వెనక్కి తీసుకున్నాను.' },
   noisy: {
@@ -51,8 +52,16 @@ const strip = (label: string): string => label.replace(/\s*\(.*\)$/, '');
 
 /** The read-back after staging a command, in the teacher's language. */
 export function spokenPlan(plan: Plan, lang: Lang): Spoken {
-  const en = plan.spokenSummary;
-  if (lang === 'en') return { text: en, lang, fallback: en };
+  const warning = plan.warnings.find((w) => w.blocking) ?? plan.warnings.find((w) => spokenFixes(w).length > 0);
+  const fix = warning && !plan.ambiguities.length ? spokenFixes(warning)[0] : undefined;
+  const correction = fix && warning ? `${warning.title}. Say “${fix.words}” to correct the preview.` : '';
+  const { stats } = plan;
+  const daily = [
+    stats.attendance ? `${stats.present} present, ${stats.absent} absent${stats.absentNames.length ? ', including ' + stats.absentNames.slice(0, 4).join(', ') : ''}.` : '',
+    stats.mdm !== null ? `${stats.mdm} meals.` : '',
+  ].filter(Boolean).join(' ');
+  const en = correction || [!plan.blockers ? daily : '', plan.spokenSummary].filter(Boolean).join(' ');
+  if (lang === 'en' || correction) return { text: en, lang: 'en', fallback: en };
   const hi = lang === 'hi';
   const a = plan.ambiguities[0];
   if (a) {
@@ -71,7 +80,6 @@ export function spokenPlan(plan: Plan, lang: Lang): Spoken {
   if (blocking) {
     return { text: hi ? 'एक नंबर ठीक नहीं है, कृपया कार्ड देखिए।' : 'ఒక నంబర్ సరిగా లేదు, దయచేసి కార్డ్ చూడండి.', lang, fallback: en };
   }
-  const { stats } = plan;
   const parts: string[] = [];
   if (stats.attendance) {
     const names = stats.absentNames.slice(0, 4).join(', ');

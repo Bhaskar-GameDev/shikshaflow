@@ -26,11 +26,13 @@ export interface Recording {
 
 export interface RecorderState {
   recording: boolean;
+  requesting: boolean;
   /** Live input level 0..1, for the mic animation. */
   level: number;
   error: string | null;
   start: () => Promise<void>;
   stop: () => void;
+  cancel: () => void;
 }
 
 /**
@@ -40,16 +42,21 @@ export interface RecorderState {
 export function useRecorder(onDone: (rec: Recording) => void, longForm = false): RecorderState {
   const limits = longForm ? LONG : SHORT;
   const [recording, setRecording] = useState(false);
+  const [requesting, setRequesting] = useState(false);
   const [level, setLevel] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
-  const session = useRef<{ stop: () => void } | null>(null);
+  const session = useRef<{ stop: (discard?: boolean) => void } | null>(null);
+  const permissionRequest = useRef<symbol | null>(null);
 
   const stop = useCallback(() => session.current?.stop(), []);
 
   const start = useCallback(async () => {
-    if (session.current) return;
+    if (session.current || permissionRequest.current) return;
+    const request = Symbol();
+    permissionRequest.current = request;
+    setRequesting(true);
     setError(null);
     let stream: MediaStream;
     try {
@@ -57,32 +64,53 @@ export function useRecorder(onDone: (rec: Recording) => void, longForm = false):
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
     } catch (err) {
+      if (permissionRequest.current !== request) return;
+      permissionRequest.current = null;
+      setRequesting(false);
       const denied = err instanceof DOMException && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
       setError(denied ? 'Microphone permission was denied. Allow the mic or use a demo button.' : 'No microphone was found.');
       return;
     }
+    if (permissionRequest.current !== request) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    permissionRequest.current = null;
+    setRequesting(false);
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new Ctx();
-    const source = ctx.createMediaStreamSource(stream);
-    // ScriptProcessor is deprecated but universal and needs no separate worklet file.
-    const node = ctx.createScriptProcessor(4096, 1, 1);
+    let context: AudioContext | undefined;
+    let source: MediaStreamAudioSourceNode;
+    let node: ScriptProcessorNode;
+    try {
+      context = new Ctx();
+      source = context.createMediaStreamSource(stream);
+      node = context.createScriptProcessor(4096, 1, 1);
+      source.connect(node);
+      node.connect(context.destination);
+    } catch {
+      stream.getTracks().forEach((track) => track.stop());
+      void context?.close().catch(() => {});
+      setError('This browser could not record audio. Type your update or use keyboard dictation.');
+      return;
+    }
+    const ctx = context;
     const chunks: Float32Array[] = [];
     const startedAt = performance.now();
     let lastSpeech = 0;
     let heardSpeech = false;
     let done = false;
 
-    const finish = (): void => {
+    const finish = (discard = false): void => {
       if (done) return;
       done = true;
       node.disconnect();
       source.disconnect();
       stream.getTracks().forEach((t) => t.stop());
-      void ctx.close();
+      void ctx.close().catch(() => {});
       session.current = null;
       setRecording(false);
       setLevel(0);
-      onDoneRef.current({ chunks, sampleRate: ctx.sampleRate, heardSpeech, signal: measureSignal(chunks, ctx.sampleRate) });
+      if (!discard) onDoneRef.current({ chunks, sampleRate: ctx.sampleRate, heardSpeech, signal: measureSignal(chunks, ctx.sampleRate) });
     };
 
     node.onaudioprocess = (e) => {
@@ -100,13 +128,17 @@ export function useRecorder(onDone: (rec: Recording) => void, longForm = false):
         finish();
       }
     };
-    source.connect(node);
-    node.connect(ctx.destination);
     session.current = { stop: finish };
     setRecording(true);
   }, [limits]);
 
-  useEffect(() => () => session.current?.stop(), []);
+  const cancel = useCallback(() => {
+    permissionRequest.current = null;
+    setRequesting(false);
+    setError(null);
+    session.current?.stop(true);
+  }, []);
+  useEffect(() => cancel, [cancel]);
 
-  return { recording, level, error, start, stop };
+  return { recording, requesting, level, error, start, stop, cancel };
 }

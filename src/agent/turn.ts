@@ -14,9 +14,10 @@ import {
 import type { ParserTurnContext } from './groqParser';
 import { runPipeline } from './pipeline';
 import { applyFix, buildPlan } from './planner';
-import { answerRegisterQuery, type QueryAnswer } from './query';
+import { answerRegisterQuery, detectRegisterQuery, type QueryAnswer } from './query';
 import type { AgentCommand, ParsedIntent, ParserSource, Plan, StagedState, TraceStep } from './types';
 import { resolveSpokenReply } from './voiceReply';
+import { assessSignal } from './noise';
 
 /**
  * One turn of the conversation. This is the hand-off the app was missing: the transcript is
@@ -115,7 +116,7 @@ export async function runTurn(input: TurnInput): Promise<TurnOutcome> {
   };
 
   // 0. A short reply to the open question is answered on the spot, without re-parsing a command.
-  if (pending && pendingPlan) {
+  if (pending && pendingPlan && assessSignal(transcript, input.signal, input.confidence).ok && !detectRegisterQuery(transcript, now)) {
     const answered = answerOpenQuestion(pending, pendingPlan, transcript);
     if (answered) {
       return stage(answered, 'answer', [{ id: 'parse', label: 'Reply to the open question', detail: `“${transcript}” answered it on this phone`, status: 'ok' }]);
@@ -137,9 +138,10 @@ export async function runTurn(input: TurnInput): Promise<TurnOutcome> {
   });
 
   if (result.kind === 'noise') return { kind: 'noise', trace: result.trace };
+  if (result.kind === 'guidance') return { kind: 'kept', reason: 'no-target', title: 'Check the register', message: result.message, trace: result.trace };
   if (result.kind === 'command') return { kind: 'command', command: result.command, trace: result.trace };
   if (result.kind === 'query') {
-    return { kind: 'answer', answer: answerRegisterQuery(result.query, input.history, classLabel, now), source: result.source, trace: result.trace };
+    return { kind: 'answer', answer: answerRegisterQuery(result.query, input.history, input.workbook, now), source: result.source, trace: result.trace };
   }
   if (result.kind === 'clarify') {
     return {
