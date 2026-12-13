@@ -1,6 +1,7 @@
 import { normName, scoreName } from './fuzzy';
 import type { ParserContext } from './localParser';
 import { parseLocal } from './localParser';
+import { spokenFixes } from './voiceReply';
 import { romanize } from './translit';
 import { isEmptyIntent, type ParsedIntent, type PendingQuestion, type Plan, type StagedState } from './types';
 
@@ -53,7 +54,10 @@ export function openQuestionText(staged: StagedState, plan: Plan): string | null
     return opts ? `${staged.question.prompt} Options: ${opts}` : staged.question.prompt;
   }
   const a = plan.ambiguities[0];
-  if (!a) return null;
+  if (!a) {
+    const options = plan.warnings.flatMap(spokenFixes).map((f) => f.words);
+    return options.length ? `Suggested corrections: ${options.join(' | ')}. Which correction should be applied?` : null;
+  }
   return `Which "${a.spoken}"? Options: ${a.candidates.map((c) => c.label).join(' | ')}`;
 }
 

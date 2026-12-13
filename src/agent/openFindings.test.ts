@@ -1,3 +1,4 @@
+import { fixturePipeline } from '../test/fixturePipeline';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultWorkbook } from '../data/defaultWorkbook';
 import { DEMO_CLASSES, buildDemoHistory, buildDemoWorkbook } from '../data/demoClasses';
@@ -44,7 +45,7 @@ class Session {
     const outcome = await runTurn({
       transcript, workbook: this.d.wb, date: TODAY, history: this.d.history, staged: this.staged, signal: null, confidence: null,
       groqKey: '', groqModel: 'test-model', geminiKey: this.keys.geminiKey ?? '', online: true, smsLang: 'auto', now: NOW,
-    });
+    }, fixturePipeline);
     this.staged = nextStaged(this.staged, outcome);
     return outcome;
   }
@@ -299,13 +300,10 @@ describe('SF-44: parser odds and ends', () => {
     expect(parseLocal('Ravi Kumar ko register se hatao', { rosterNames: DEMO_CLASSES[0].names, nameTokens: new Set(), subjectHints: [] }).removeStudents?.length).toBe(1);
   });
 
-  it('a slow AI brain is given up on and the phone answers', async () => {
+  it('a slow AI brain times out without staging an update', async () => {
     mockGemini({ absentees: ['Ravi Kumar'] }, 400);
     const d = demo6A();
     const r = await runPipeline({ transcript: 'Ravi Kumar absent', workbook: d.wb, signal: null, confidence: null, groqKey: '', groqModel: 'm', geminiKey: 'k', online: true, now: NOW, aiBudgetMs: 50 });
-    expect(r.kind).toBe('staged');
-    if (r.kind !== 'staged') return;
-    expect(r.source).toBe('local');
-    expect(r.notice).toContain('took too long');
+    expect(r).toMatchObject({ kind: 'unavailable', notice: expect.stringContaining('took too long') });
   });
 });

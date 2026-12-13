@@ -30,6 +30,15 @@ describe('storage migrations (SF-10, SF-16)', () => {
     expect(JSON.parse(storage.getItem(m.SCHEMA_VERSION_KEY)!)).toBe(m.currentSchemaVersion());
   });
 
+  it('keeps an interrupted first launch eligible to seed on reload', async () => {
+    const m = await fresh();
+    m.runMigrations();
+    m.runMigrations();
+    expect(m.readJson(m.KEYS.demoPending)).toBe(true);
+    m.clearAll();
+    expect(m.readJson(m.KEYS.demoPending)).toBeNull();
+  });
+
   it('existing data without a version is migrated, not treated as a new device', async () => {
     const m = await fresh();
     storage.setItem('shikshaflow.workbook.v1', JSON.stringify(legacyWorkbook));

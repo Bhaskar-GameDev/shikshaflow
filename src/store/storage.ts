@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS, type StoredHistory, type Settings, type SmsItem, type
 export const SCHEMA_VERSION_KEY = 'shikshaflow.schemaVersion';
 
 export const KEYS = {
+  demoPending: 'shikshaflow.demoPending.v1',
   workbook: 'shikshaflow.workbook.v1',
   sms: 'shikshaflow.smsQueue.v1',
   undo: 'shikshaflow.undoStack.v1',

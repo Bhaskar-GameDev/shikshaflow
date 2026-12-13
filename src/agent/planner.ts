@@ -14,6 +14,7 @@ import {
   type StagedState,
   type StudentRemoval,
   type StructuralChange,
+  type UnchangedCell,
 } from './types';
 
 /**
@@ -157,8 +158,14 @@ export function buildPlan(
   const cls = workbook.classLabel;
 
   const mutations = new Map<string, Mutation>();
+  const unchanged = new Map<string, UnchangedCell>();
   const ambiguities: Ambiguity[] = [];
   const warnings: PlanWarning[] = [];
+
+  const recordUnchanged = (sheet: string, label: string, column: string, value: CellValue): void => {
+    const key = `${sheet}|${label}|${column}`;
+    if (!unchanged.has(key)) unchanged.set(key, { sheet, rowLabel: label, column, value });
+  };
 
   const sheetByName = (name: string | undefined): SheetData | undefined =>
     name ? workbook.sheets.find((s) => s.name === name) : undefined;
@@ -204,7 +211,10 @@ export function buildPlan(
   ): boolean => {
     const isNewRow = rowIndex >= sheet.rows.length;
     const oldValue: CellValue = isNewRow ? null : (sheet.rows[rowIndex][column] ?? null);
-    if (isNewRow ? newValue === null || newValue === '' : sameValue(oldValue, newValue)) return false;
+    if (isNewRow ? newValue === null || newValue === '' : sameValue(oldValue, newValue)) {
+      if (!isNewRow && !extra.derived) recordUnchanged(sheet.name, label, column, oldValue);
+      return false;
+    }
     const id = cellKey(sheet.name, rowIndex, column);
     mutations.set(id, {
       id,
@@ -328,6 +338,7 @@ export function buildPlan(
   const before = new Map(presence);
   const rowNotes = new Map<number, string>();
   const namedAbsent: RosterEntry[] = [];
+  const namedRows = new Set<number>();
   let pendingAbsent = 0;
 
   const wantsAttendance = intent.absentees.length > 0 || intent.presentNames.length > 0 || intent.allPresent;
@@ -339,6 +350,7 @@ export function buildPlan(
       const r = resolve(spoken, attRoster, 'Attendance → Absent');
       if (r.status === 'resolved') {
         presence.set(r.entry.rowIndex, 'A');
+        namedRows.add(r.entry.rowIndex);
         if (!namedAbsent.some((e) => e.key === r.entry.key)) namedAbsent.push(r.entry);
         if (r.note) rowNotes.set(r.entry.rowIndex, r.note);
         if (before.get(r.entry.rowIndex) === 'A') {
@@ -352,6 +364,7 @@ export function buildPlan(
       const r = resolve(spoken, attRoster, 'Attendance → Present');
       if (r.status === 'resolved') {
         presence.set(r.entry.rowIndex, 'P');
+        namedRows.add(r.entry.rowIndex);
         if (r.note) rowNotes.set(r.entry.rowIndex, r.note);
       }
     }
@@ -376,8 +389,8 @@ export function buildPlan(
     }
     // A complete roll call ("2 absent + 10 present = 12") resets everyone else to Present.
     if (isAdmin && intent.presentCount !== null && rosterSize > 0 && intent.presentCount + named === rosterSize) {
-      const namedRows = new Set(namedAbsent.map((e) => e.rowIndex));
-      for (const e of attRoster) if (!namedRows.has(e.rowIndex)) presence.set(e.rowIndex, 'P');
+      const absentRows = new Set(namedAbsent.map((e) => e.rowIndex));
+      for (const e of attRoster) if (!absentRows.has(e.rowIndex)) presence.set(e.rowIndex, 'P');
     }
   }
 
@@ -388,8 +401,15 @@ export function buildPlan(
     const vocab = statusVocabulary(attSheet, statusCol);
     for (const e of attRoster) {
       const next = presence.get(e.rowIndex);
-      if (!next || next === '?' || next === before.get(e.rowIndex)) continue;
+      if (!next || next === '?') continue;
       const label = rowLabel(e);
+      if (next === before.get(e.rowIndex)) {
+        if (namedRows.has(e.rowIndex) || intent.allPresent) {
+          const current = attSheet.rows[e.rowIndex][statusCol];
+          recordUnchanged(attSheet.name, label, statusCol, current === null || current === undefined || current === '' ? vocab[next] : current);
+        }
+        continue;
+      }
       const changed = stage(attSheet, e.rowIndex, label, statusCol, vocab[next], { note: rowNotes.get(e.rowIndex) });
       if (changed && att.cols.updated) stage(attSheet, e.rowIndex, label, att.cols.updated, stamp, { derived: true });
     }
@@ -888,10 +908,8 @@ export function buildPlan(
 
         if (entry) {
           const label = rowLabel(entry);
-          if (target.phone && att.cols.phone) {
-            stage(attSheet, entry.rowIndex, label, att.cols.phone, target.phone);
-          }
-          if (attSheet.columns.includes('Last_Updated')) {
+          const phoneChanged = !!(target.phone && att.cols.phone && stage(attSheet, entry.rowIndex, label, att.cols.phone, target.phone));
+          if (phoneChanged && attSheet.columns.includes('Last_Updated')) {
             stage(attSheet, entry.rowIndex, label, 'Last_Updated', stamp, { derived: true });
           }
         }
@@ -1181,6 +1199,7 @@ export function buildPlan(
   return {
     stats,
     mutations: list,
+    unchanged: unchanged.size > 0 ? [...unchanged.values()] : undefined,
     structural: structural.length > 0 ? structural : undefined,
     studentRemovals: studentRemovals.length > 0 ? studentRemovals : undefined,
     ambiguities,

@@ -1,3 +1,4 @@
+import { DEMO_CLASSES, buildDemoRegister } from '../src/data/demoClasses.js';
 import { randomUUID } from 'node:crypto';
 import { LOCK_MS, MAX_FAILED, checkServerPin, hashServerPin, isValidServerPin, issueToken, mayOpenClass, newStaffId, readToken, toPublic } from './auth.js';
 import { clampAudit, verifyChain } from './chain.js';
@@ -117,6 +118,14 @@ export function createApp({ store, env, fetch: doFetch = fetch, now = Date.now }
     if (!store || !configured) throw new HttpError(503, 'The school server is not set up (DATABASE_URL and SESSION_SECRET).');
     initDone ??= (async () => {
       await store.init();
+      if (env.SHIKSHAFLOW_DEMO_SEED === '1') {
+        const existing = new Set((await store.listClasses()).map((c) => c.label));
+        for (const { label, names } of DEMO_CLASSES) {
+          if (existing.has(label)) continue;
+          const { workbook, history, reading } = buildDemoRegister(label, names);
+          await store.putClass(label, { workbook: { ...workbook, reading }, fileName: workbook.fileName, history }, 0, 'Demo');
+        }
+      }
       if (env.SHIKSHAFLOW_DEMO_SEED === '1' && (await store.listStaff()).length === 0) {
         for (const { pin, ...s } of DEMO_STAFF) {
           await store.saveStaff({ ...s, pinHash: await hashServerPin(pin, secret), failedCount: 0, lockedUntil: 0, tokenVersion: 1 });

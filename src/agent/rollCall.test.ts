@@ -1,3 +1,4 @@
+import { fixturePipeline } from '../test/fixturePipeline';
 import { describe, expect, it } from 'vitest';
 import { runTurn, type TurnOutcome as TurnResult } from './turn';
 import { applyPlan } from './commit';
@@ -42,7 +43,7 @@ async function say(transcript: string, label: '6A' | '3B' = '6A', wb?: Workbook)
     online: true,
     smsLang: 'auto',
     now: NOW,
-  });
+  }, fixturePipeline);
 }
 
 const statusWrites = (r: TurnResult, value: RegExp): string[] =>

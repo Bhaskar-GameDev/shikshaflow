@@ -1,30 +1,31 @@
 import { detectSpokenDay, extractClass } from './normalize';
 import type { Workbook } from '../types';
 import { normName } from './fuzzy';
-import { parseLocalTurn, parseWithdrawal } from './followUp';
 import { parseWithGemini } from './geminiParser';
 import { parseWithGroq, type ParserTurnContext } from './groqParser';
 import { detectCommand, type ParserContext } from './localParser';
-import { changeDate, detectRegisterQuery } from './query';
+import { changeDate } from './query';
 import { assessSignal } from './noise';
 import type { SignalLevel } from '../voice/signal';
 import { buildRoster } from './planner';
 import { inspectWorkbook, normHeader, type WorkbookSchema } from './schema';
-import { checkAgainstTranscript } from './verify';
+import { checkAgainstTranscript, groundAttendanceRolls } from './verify';
 import { isEmptyIntent, type AgentCommand, type ParsedIntent, type ParserSource, type Plan, type RegisterQuery, type TraceStep } from './types';
 
 /**
  * The agent pipeline, in order:
  *   1. Noise gate         - reject garbled audio before it can be misread
  *   2. Schema inspection  - learn the tabs/columns of whatever workbook is open
- *   3. Parse              - Gemini, then Groq, then the on-device parser; every attempt is traced
+ *   3. Parse              - Gemini, then Groq; every attempt is traced
  *   4. Route + validate   - planner.ts (fuzzy names, ambiguity, range, maths)
  *   5. Stage              - pending diff card; the workbook is untouched
  *   6. Commit / undo      - commit.ts, only on an explicit teacher action
- * Steps 1-3 live here and are async only because of the optional Groq call.
+ * Steps 1-3 live here.
  */
 
 export interface PipelineInput {
+  /** Entire utterance when this request handles one class in a multi-class update. */
+  originalTranscript?: string;
   transcript: string;
   workbook: Workbook;
   /** How far the voice rose above the background; null for typed text or when no audio level exists. */
@@ -55,7 +56,7 @@ export type PipelineResult =
   | { kind: 'query'; query: RegisterQuery; source: ParserSource; trace: TraceStep[] }
   /** The parser understood a supported action but needs one more detail. */
   | { kind: 'clarify'; question: string; source: ParserSource; notice: string | null; trace: TraceStep[] }
-  /** A preview is pending, the AI failed, and the on-device parser can't tell if this is a follow-up. */
+  /** No configured provider could interpret the input. */
   | { kind: 'unavailable'; notice: string; trace: TraceStep[] }
   | { kind: 'staged'; intent: ParsedIntent; source: ParserSource; notice: string | null; trace: TraceStep[] };
 
@@ -74,74 +75,26 @@ export function buildParserContext(workbook: Workbook, schema: WorkbookSchema): 
 }
 
 /**
- * The most time the AI brains may take together before the on-device parser answers instead.
+ * The most time the AI brains may take together before reporting a timeout.
  * Each provider has its own timeouts and retries, and stacked up they could keep a teacher
  * waiting about 49 seconds for one command (SF-44).
  */
 export const AI_BUDGET_MS = 20000;
 
-export async function runPipeline(input: PipelineInput): Promise<PipelineResult> {
-  const trace: TraceStep[] = [];
-  const transcript = input.transcript.trim();
+type IntentParser = (input: PipelineInput, schema: WorkbookSchema, trace: TraceStep[]) => Promise<{
+  intent: ParsedIntent | null; source: ParserSource; notice: string | null;
+}>;
 
-  // 1. Noise gate
-  const signal = assessSignal(transcript, input.signal, input.confidence);
-  trace.push({ id: 'noise', label: 'Noise gate', detail: signal.detail, status: signal.ok ? 'ok' : 'fail' });
-  if (!signal.ok) return { kind: 'noise', trace };
-
-  // Spoken control words ("Confirm", "Undo") short-circuit the parser.
-  const command = detectCommand(transcript);
-  if (command) {
-    trace.push({ id: 'parse', label: 'Voice command', detail: `“${command}”`, status: 'ok' });
-    return { kind: 'command', command, trace };
-  }
-
-  // Read-only questions are answered from data on this phone; they never reach a provider.
-  const localQuery = detectRegisterQuery(transcript, input.now ?? new Date(), input.context?.date);
-  if (localQuery) {
-    const asked = extractClass(transcript).value;
-    if (asked && asked !== input.workbook.classLabel.toUpperCase()) {
-      const question = `Open Class ${asked} to ask about its register. Class ${input.workbook.classLabel} is open.`;
-      trace.push({ id: 'parse', label: 'Check the class', detail: question, status: 'warn' });
-      return { kind: 'guidance', message: question, trace };
-    }
-    trace.push({ id: 'parse', label: 'Question · answered on this phone', detail: 'Read from the dated register on this phone', status: 'ok' });
-    return { kind: 'query', query: localQuery, source: 'local', trace };
-  }
-
-  // 2. Schema inspection
-  const { problem } = changeDate(transcript, input.now ?? new Date());
-  if (problem) {
-    trace.push({ id: 'date', label: 'Check the register date', detail: problem, status: 'warn' });
-    return { kind: 'guidance', message: problem, trace };
-  }
-  const schema = inspectWorkbook(input.workbook);
-  const known = schema.sheets.filter((s) => s.role !== 'unknown');
-  trace.push({
-    id: 'schema',
-    label: 'Inspect workbook',
-    detail: `${schema.sheets.length} tabs · ${known.map((s) => `${s.name} = ${s.role}`).join(', ') || 'no recognised tabs'}`,
-    status: known.length > 0 ? 'ok' : 'warn',
-  });
-
-  // 3. Parse: Gemini -> Groq -> on-device, each attempt recorded in the trace.
+const parseWithProviders: IntentParser = async (input, schema, trace) => {
+  // 3. Parse: Gemini -> Groq, each attempt recorded in the trace.
   let intent: ParsedIntent | null = null;
-  let source: ParserSource = 'local';
+  let source: 'gemini' | 'groq' = 'gemini';
   let notice: string | null = null;
   const geminiKey = (input.geminiKey ?? '').trim();
   const key = input.groqKey.trim();
-  const hasPending = (input.context?.pending?.length ?? 0) > 0;
   const problems: string[] = [];
-  let aiFailed = false;
-  const parserContext = buildParserContext(input.workbook, schema);
-  // "Sita nahi, Pooja" against a waiting preview is a fixed shape that names a student already in
-  // it, so it is read on this phone whichever brain is set up.
-  const swap = hasPending && input.pendingIntent ? parseWithdrawal(transcript, parserContext, input.pendingIntent) : null;
-  if (swap) {
-    intent = swap;
-  } else if ((geminiKey || key) && !input.online) {
-    notice = 'Offline - used the on-device parser.';
-    aiFailed = true;
+  if (!input.online) {
+    notice = 'Reconnect to send your update to the AI brain.';
     trace.push({ id: 'provider-offline', label: 'AI brain', detail: 'Skipped: this phone is offline', status: 'warn' });
   } else {
     const deadline = Date.now() + (input.aiBudgetMs ?? AI_BUDGET_MS);
@@ -160,7 +113,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
         let answered = '';
         intent = await within(() =>
           parseWithGemini({
-            transcript,
+            transcript: input.originalTranscript ?? input.transcript,
             schema,
             classLabel: input.workbook.classLabel,
             apiKey: geminiKey,
@@ -180,7 +133,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
       try {
         intent = await within(() =>
           parseWithGroq({
-            transcript,
+            transcript: input.originalTranscript ?? input.transcript,
             schema,
             classLabel: input.workbook.classLabel,
             apiKey: key,
@@ -197,35 +150,72 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
       }
     }
     if (problems.length > 0) {
-      notice = `${problems.join('; ')}${intent ? '' : ' - used the offline parser instead.'}`;
-      aiFailed = !intent;
+      notice = problems.join('; ');
     }
   }
-  if (!intent) {
-    const local = parseLocalTurn(transcript, parserContext, hasPending, input.pendingIntent ?? null);
-    // With a preview pending and the AI down, only a clear follow-up ("sorry, make that 16",
-    // "also ...") may touch it. Anything else is left for the teacher to repeat: an unrelated
-    // on-device parse must never silently replace the preview.
-    if (aiFailed && hasPending && (local.turn ?? 'new') === 'new') {
-      trace.push({ id: 'parse', label: 'On-device parser', detail: 'Not used: it cannot tell whether this changes the pending preview', status: 'warn' });
-      return { kind: 'unavailable', notice: notice ?? 'The AI brain could not be reached.', trace };
-    }
-    intent = local;
+  return { intent, source, notice };
+};
+
+export async function runPipeline(input: PipelineInput, parse: IntentParser = parseWithProviders): Promise<PipelineResult> {
+  const trace: TraceStep[] = [];
+  const transcript = input.transcript.trim();
+
+  // 1. Noise gate
+  const signal = assessSignal(transcript, input.signal, input.confidence);
+  trace.push({ id: 'noise', label: 'Noise gate', detail: signal.detail, status: signal.ok ? 'ok' : 'fail' });
+  if (!signal.ok) return { kind: 'noise', trace };
+
+  // Spoken control words ("Confirm", "Undo") short-circuit the parser.
+  const command = detectCommand(transcript);
+  if (command) {
+    trace.push({ id: 'parse', label: 'Voice command', detail: `“${command}”`, status: 'ok' });
+    return { kind: 'command', command, trace };
   }
 
+  // 2. Schema inspection
+  const schema = inspectWorkbook(input.workbook);
+  const known = schema.sheets.filter((s) => s.role !== 'unknown');
+  trace.push({
+    id: 'schema',
+    label: 'Inspect workbook',
+    detail: `${schema.sheets.length} tabs · ${known.map((s) => `${s.name} = ${s.role}`).join(', ') || 'no recognised tabs'}`,
+    status: known.length > 0 ? 'ok' : 'warn',
+  });
+
+  const parsed = await parse(input, schema, trace);
+  let { intent } = parsed;
+  const { source, notice } = parsed;
+  if (!intent) {
+    const message = notice ?? 'Configure Gemini or Groq on the school server to use AI commands.';
+    trace.push({ id: 'parse', label: 'AI brain unavailable', detail: message, status: 'fail' });
+    return { kind: 'unavailable', notice: message, trace };
+  }
+
+  const { problem } = changeDate(transcript, input.now ?? new Date());
+  if (problem) {
+    trace.push({ id: 'date', label: 'Check the register date', detail: problem, status: 'warn' });
+    return { kind: 'guidance', message: problem, trace };
+  }
   // An AI answer is checked against the words actually said; anything it added on its own is
   // held for a deliberate yes (SF-21). The on-device parser only ever uses words from the transcript.
   if (source !== 'local' && intent.turn !== 'answer' && intent.turn !== 'clarify') {
+    intent = groundAttendanceRolls(intent, transcript);
     const followUp = intent.turn === 'add' || intent.turn === 'correct' || (intent.reviseValue ?? null) !== null;
-    const check = checkAgainstTranscript(intent, transcript, followUp ? (input.context?.pending ?? []) : [], parserContext.nameTokens);
+    const check = checkAgainstTranscript(intent, transcript, followUp ? (input.context?.pending ?? []) : [], buildParserContext(input.workbook, schema).nameTokens);
     if (check.unverified.length > 0) {
       intent = { ...intent, unverified: check.unverified };
       trace.push({ id: 'verify', label: 'Check against what was said', detail: `Not found in your words: ${check.unverified.join(' · ')}`, status: 'warn' });
     }
   }
 
-  const handledBy = source === 'gemini' ? 'Gemini' : source === 'groq' ? `Groq ${input.groqModel}` : 'the on-device parser';
+  const handledBy = source === 'gemini' ? 'Gemini' : `Groq ${input.groqModel}`;
   if (intent.query) {
+    const asked = (intent.classLabel?.trim() || extractClass(transcript).value)?.toUpperCase();
+    if (asked && asked !== input.workbook.classLabel.toUpperCase()) {
+      const question = `Open Class ${asked} to ask about its register. Class ${input.workbook.classLabel} is open.`;
+      trace.push({ id: 'parse', label: 'Check the class', detail: question, status: 'warn' });
+      return { kind: 'guidance', message: question, trace };
+    }
     trace.push({ id: 'parse', label: `Question · understood by ${handledBy}`, detail: 'Read-only lookup in saved attendance - nothing is staged', status: 'ok' });
     return { kind: 'query', query: intent.query, source, trace };
   }

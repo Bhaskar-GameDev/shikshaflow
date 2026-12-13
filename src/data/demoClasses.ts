@@ -1,7 +1,7 @@
-import { previousSchoolDays, toISODate } from '../lib/dates';
+import { previousSchoolDays, toISODate } from '../lib/dates.js';
 import type { ReadingCheck } from '../lib/reading';
 import type { AttendanceHistory, Row, Workbook } from '../types';
-import { createDefaultWorkbook } from './defaultWorkbook';
+import { createDefaultWorkbook } from './defaultWorkbook.js';
 
 /**
  * Ready-to-demo classes. Only "Ravi" is deliberately ambiguous (Ravi Kumar / Ravi Teja);
@@ -131,4 +131,23 @@ export function buildDemoReading(label: string, now: Date): ReadingCheck[] {
     check('Chandu Naik', d3, 'l1-cat', 1, 21, 0.52),
     check('Sita Devi', d3, 'l3-river', 3, 78, 0.95),
   ];
+}
+
+/** The same sample term and student identities on every device and demo reset. */
+export function buildDemoRegister(label: string, names: string[]) {
+  const term = new Date(2026, 10, 28);
+  const workbook = buildDemoWorkbook(label, names, term);
+  const attendance = workbook.sheets[0];
+  attendance.columns.push('Student_ID');
+  const ids = new Map<string, string>();
+  for (const row of attendance.rows) {
+    const id = `DEMO-${label}-${row.Roll_No}`;
+    row.Student_ID = id;
+    ids.set(String(row.Student_Name), id);
+  }
+  const history: AttendanceHistory = {};
+  for (const [date, day] of Object.entries(buildDemoHistory(label, names, term))) {
+    history[date] = Object.fromEntries(Object.entries(day).map(([name, status]) => [ids.get(name)!, status]));
+  }
+  return { workbook, history, reading: buildDemoReading(label, term) };
 }

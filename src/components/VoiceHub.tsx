@@ -433,10 +433,10 @@ export function VoiceHub({
             className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[13px] font-semibold ${
               aiBrain ? 'bg-ink-soft text-ink' : 'bg-ink-deep text-white'
             }`}
-            title={aiBrain ? `Commands are understood by ${aiBrain} through the school server` : 'Commands are understood on this phone'}
+            title={aiBrain ? `Commands are understood by ${aiBrain} through the school server` : 'AI commands require a connection to a configured school server'}
           >
             {aiBrain ? <Cloud size={14} aria-hidden /> : <Smartphone size={14} aria-hidden />}
-            {aiBrain ? `AI brain: ${aiBrain}` : 'On this phone'}
+            {aiBrain ? `AI brain: ${aiBrain}` : 'AI unavailable'}
           </span>
         </div>
         {viewingPast && (
@@ -527,7 +527,7 @@ export function VoiceHub({
               : working
                 ? 'Keep this class open while the update is prepared.'
                 : voice.engine === 'none'
-                  ? store.online ? 'Use the command box or your keyboard’s dictation.' : 'Offline. Type a command to update or check this register.'
+                  ? store.online ? 'Use the command box or your keyboard’s dictation.' : 'Reconnect to send an AI command. You can enter attendance manually while offline.'
                   : staged
                   ? 'Check the preview below. You can also say “confirm”, “cancel”, or a correction.'
                   : `Try “${example}” or “Class summary”.`}

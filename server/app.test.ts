@@ -70,6 +70,19 @@ function suite(name: string, makeStore: () => Promise<Store>) {
       ctx = { app, store, upstream };
     });
 
+    it('restores a missing demo class on restart and keeps edits to the other class', async () => {
+      await call(ctx, 'GET', 'health');
+      const original = await ctx.store.getClass('3B');
+      expect(original).toBeTruthy();
+      await ctx.store.deleteClass('3B');
+      const edit = workbook('6A', ['Edited student']);
+      await ctx.store.putClass('6A', { workbook: edit, history: {}, fileName: edit.fileName }, 1, 'Teacher');
+      ctx.app = createApp({ store: ctx.store, env: { SESSION_SECRET: SECRET, SHIKSHAFLOW_DEMO_SEED: '1' } });
+      await call(ctx, 'GET', 'health');
+      expect(await ctx.store.getClass('6A')).toMatchObject({ workbook: edit, rev: 2 });
+      expect(await ctx.store.getClass('3B')).toMatchObject({ workbook: original!.workbook, history: original!.history });
+    });
+
     it('reports health without a session and never exposes keys', async () => {
       const r = await call(ctx, 'GET', 'health');
       expect(r.status).toBe(200);
@@ -110,10 +123,11 @@ function suite(name: string, makeStore: () => Promise<Store>) {
     });
 
     it('scopes classes to the teacher and refuses (and logs) other classes', async () => {
-      const head = await loginAs(ctx, 'u-rao', '9999');
-      expect((await call(ctx, 'PUT', 'classes/3B', { workbook: workbook('3B', ['Asha', 'Ravi']), history: {}, baseRev: 0 }, head)).status).toBe(200);
-      expect((await call(ctx, 'PUT', 'classes/6A', { workbook: workbook('6A', ['Meena']), history: {}, baseRev: 0 }, head)).status).toBe(200);
       const ramesh = await loginAs(ctx, 'u-ramesh', '2222');
+      const seeded = await ctx.store.getClass('3B');
+      expect(seeded?.workbook).toMatchObject({ sheets: expect.arrayContaining([
+        expect.objectContaining({ name: 'Attendance', rows: expect.arrayContaining([expect.objectContaining({ Student_ID: 'DEMO-3B-01' })]) }),
+      ]) });
       const list = await call(ctx, 'GET', 'classes', undefined, ramesh);
       expect((list.data.classes as { label: string }[]).map((c) => c.label)).toEqual(['3B']);
       expect((await call(ctx, 'GET', 'classes/6A', undefined, ramesh)).status).toBe(403);
@@ -128,8 +142,6 @@ function suite(name: string, makeStore: () => Promise<Store>) {
     });
 
     it('saves with a revision check: the second device gets 409 and the current copy', async () => {
-      const head = await loginAs(ctx, 'u-rao', '9999');
-      await call(ctx, 'PUT', 'classes/3B', { workbook: workbook('3B', ['Asha', 'Ravi']), history: {}, baseRev: 0 }, head);
       const phoneA = await loginAs(ctx, 'u-lakshmi', '1111');
       const phoneB = await loginAs(ctx, 'u-ramesh', '2222');
       const a = await call(ctx, 'PUT', 'classes/3B', { workbook: workbook('3B', ['Asha', 'Ravi'], ['Present', 'Absent']), history: { '2026-12-01': { Asha: 'Present', Ravi: 'Absent' } }, baseRev: 1 }, phoneA);
@@ -146,7 +158,6 @@ function suite(name: string, makeStore: () => Promise<Store>) {
 
     it('lets only one of two simultaneous saves win', async () => {
       const head = await loginAs(ctx, 'u-rao', '9999');
-      await call(ctx, 'PUT', 'classes/3B', { workbook: workbook('3B', ['Asha']), history: {}, baseRev: 0 }, head);
       const results = await Promise.all(
         Array.from({ length: 6 }, (_, i) => call(ctx, 'PUT', 'classes/3B', { workbook: workbook('3B', [`Asha${i}`]), history: {}, baseRev: 1 }, head)),
       );
@@ -163,7 +174,6 @@ function suite(name: string, makeStore: () => Promise<Store>) {
 
     it('renames a class and moves teacher assignments with it', async () => {
       const head = await loginAs(ctx, 'u-rao', '9999');
-      await call(ctx, 'PUT', 'classes/3B', { workbook: workbook('3B', ['Asha']), history: {}, baseRev: 0 }, head);
       expect((await call(ctx, 'POST', 'classes/3B/rename', { to: '3C' }, head)).status).toBe(200);
       const ramesh = await loginAs(ctx, 'u-ramesh', '2222');
       expect((await call(ctx, 'GET', 'auth/me', undefined, ramesh)).data.user).toMatchObject({ classes: ['3C'] });

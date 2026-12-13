@@ -111,14 +111,33 @@ describe('pipeline parser order', () => {
     expect(r.kind === 'staged' && r.source).toBe('gemini');
   });
 
-  it('falls back to the on-device parser when Gemini fails, and says why', async () => {
+  it('sends the entire multi-class input and identifies the class for this request', async () => {
+    const originalTranscript = '6A mein Sita absent, 3B mein Aarav present';
+    const segment = '6A mein Sita absent';
+    const request = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      expect(body.contents[0].parts[0].text).toContain(originalTranscript);
+      expect(body.systemInstruction.parts[0].text).toContain(segment);
+      return geminiReply({ ...intentJson, mdmCount: null });
+    });
+    vi.stubGlobal('fetch', request);
+    expect(await runPipeline({
+      ...input, transcript: segment, originalTranscript, geminiKey: 'k',
+      context: { date: '2026-11-28', today: '2026-11-28', pending: null, question: null, classSegment: segment },
+    })).toMatchObject({ kind: 'staged', source: 'gemini' });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a provider failure without staging a local interpretation', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 403 })));
-    const r = await runPipeline({ ...input, geminiKey: 'k' });
-    expect(r.kind).toBe('staged');
-    if (r.kind === 'staged') {
-      expect(r.source).toBe('local');
-      expect(r.notice).toContain('Gemini API key rejected (403)');
-      expect(r.intent.absentees.length).toBe(1);
-    }
+    expect(await runPipeline({ ...input, geminiKey: 'k' })).toMatchObject({ kind: 'unavailable', notice: expect.stringContaining('key rejected') });
+  });
+
+  it('requires a configured, reachable provider even for a familiar command', async () => {
+    const request = vi.fn();
+    vi.stubGlobal('fetch', request);
+    expect(await runPipeline(input)).toMatchObject({ kind: 'unavailable', notice: expect.stringContaining('Configure') });
+    expect(await runPipeline({ ...input, geminiKey: 'k', online: false })).toMatchObject({ kind: 'unavailable', notice: expect.stringContaining('Reconnect') });
+    expect(request).not.toHaveBeenCalled();
   });
 });

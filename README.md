@@ -32,9 +32,8 @@ npm run build:single   # one self-contained dist-single/index.html (works from a
 npm test               # parser, guardrails, attendance, storage, server API and two-phone sync
 ```
 
-No API key is needed. The on-device parser is deterministic TypeScript and needs no connection: typed commands,
-taps, review / save / undo and Excel import / export all work offline. Speech is the part that needs a network
-(see [Voice engines](#voice-engines)); offline, type the update or use a dictation keyboard.
+Typed and spoken register commands require a connection to a school server configured with Gemini or Groq.
+Manual attendance, review, save, undo and Excel import/export work offline.
 
 ## School server: accounts and sync
 
@@ -80,7 +79,7 @@ Log in as **Lakshmi Ma'am** with PIN **1111** and open **Class 6A**. On a fresh 
 | Tap the mic again and say “Class summary” | The app reads saved attendance and meals for the register date. Try “Was Ravi Teja absent today?” for an individual lookup. |
 | Tap the mic and say “Undo” | Attendance and meals return to their previous values. |
 
-For an off-script trial, ask for yesterday's figures while a new edit is waiting. The answer comes from the dated register and you can still confirm the pending edit. With microphone access denied, enter the same commands in the text box. With **Try it offline** enabled, typed commands, lookups, review and undo run locally.
+For an off-script trial, ask for yesterday's figures while a new edit is waiting. The answer comes from the dated register and you can still confirm the pending edit. With microphone access denied, enter the same commands in the text box. With **Try it offline** enabled, manual attendance, review and undo run locally.
 
 ## Scripted demos
 
@@ -240,7 +239,7 @@ api/router.ts   Vercel function entry point
 Set `GROQ_API_KEY` on the school server to enable Groq. Transcripts are then parsed by `llama-3.3-70b-versatile` using the
 active workbook's tab/column schema. Groq's token-level `json_schema` mode is not offered for this
 model, so the app uses JSON Object Mode and re-validates the reply strictly on the client; any
-network error or off-schema reply falls back to the local parser. The model only extracts meaning -
+network error or off-schema reply is reported if no provider can handle the command. The model only extracts meaning -
 name matching, guardrails and the diff are always deterministic. What is sent: the transcript itself
 (so any names, marks or phone numbers the teacher *said* are sent), the tab/column names, and, for a
 follow-up reply, the change waiting to be confirmed (names and values included). The class list and
@@ -253,8 +252,7 @@ SARVAM_API_KEY=...   # speech to text (Hindi / Telugu / Hinglish in Roman script
 GEMINI_API_KEY=...   # understands the command (src/agent/geminiParser.ts)
 ```
 
-Set these environment variables on the school server. Command parsing order: Gemini -> Groq -> on-device
-parser. The AI only extracts meaning into a strict JSON shape that is re-validated and then checked against the
+Set these environment variables on the school server. Command parsing order: Gemini -> Groq. The AI only extracts meaning into a strict JSON shape that is re-validated and then checked against the
 transcript (`src/agent/verify.ts`); name matching, guardrails and the diff stay deterministic. What the AI
 service receives is the same as in Groq mode above: the words spoken (including any name, mark or phone number the
 teacher said aloud), the tab and column names, and the pending change on a follow-up. The class list and the phone
@@ -293,7 +291,7 @@ class, the register date, a short summary of the pending preview and any open qu
 - "Ravi Teja" answers "Which Ravi?" without repeating the command.
 - "Who was absent yesterday?" is answered from the attendance saved on this phone and changes nothing.
 - If the AI fails mid-correction the preview is kept and a recovery message is shown. The card's
-  "How this was handled" list shows which parser handled the turn (Gemini, Groq or on-device) and what failed.
+  "How this was handled" list shows which parser handled the turn (Gemini or Groq) and what failed.
 
 ## Data on this phone: backup, import and two tabs
 
@@ -347,11 +345,7 @@ class, the register date, a short summary of the pending preview and any open qu
   `nginx.conf`; `vite preview` serves the same ones.
 - `xlsx` comes from SheetJS's own CDN (0.20.3, `https://cdn.sheetjs.com`): the npm package stopped at
   0.18.5, which has known advisories for parsing untrusted files. `npm install` needs that host.
-- Browser speech recognition (Chrome/Edge) needs internet. Offline, type or use the keyboard's own dictation;
-  the agent itself needs no connection.
-- The on-device parser reads Roman-script Hinglish / Tenglish and romanised Devanagari / Telugu
-  (`src/agent/translit.ts`). It knows the register vocabulary (attendance, meals, marks, diary, SMS), not free
-  conversation; anything else needs an AI key.
+- Browser speech recognition and AI command interpretation require internet access.
 - A month-named tab ("Attendance_Dec") is preferred over other months' tabs when a workbook has several of the
   same kind (`src/agent/schema.ts`).
 

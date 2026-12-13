@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowRight, Check, ChevronDown, CircleHelp, Pencil, Columns3, Info, MessageSquareText, Phone, Sparkles, TriangleAlert, UserCheck, UserMinus, UserX, Utensils, X } from 'lucide-react';
-import { SKIP, type Ambiguity, type Mutation, type Plan, type PlanFix, type PlanWarning, type SmsDraft, type SmsEdit, type StagedState, type TraceStep } from '../agent';
+import { SKIP, describeUnchanged, type Ambiguity, type Mutation, type Plan, type PlanFix, type PlanWarning, type SmsDraft, type SmsEdit, type StagedState, type TraceStep } from '../agent';
 import { LANG_LABEL, type CellValue, type Lang } from '../types';
 
 interface DiffCardProps {
@@ -378,6 +378,16 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
   const blocked = totalBlockers > 0;
   const attention = plan.warnings.filter((w) => w.tone !== 'info');
   const infos = plan.warnings.filter((w) => w.tone === 'info' && !(w.id === 'fresh-day' && plan.stats.attendance));
+  const aiUnavailable = staged.source === 'local' && !!staged.notice;
+  const sourceLabel =
+    staged.source === 'gemini'
+      ? 'Gemini'
+      : staged.source === 'groq'
+        ? 'Groq'
+        : aiUnavailable
+          ? 'On this phone · AI unavailable'
+          : 'On this phone';
+  const unchangedNote = describeUnchanged(plan);
 
   return (
     <section
@@ -385,9 +395,21 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
       aria-label="Pending diff confirmation"
     >
       {/* Dashed border and this strip read as pencil: nothing is in ink yet. */}
-      <header className={`flex items-center gap-2 px-3.5 py-2.5 ${viewingPast ? 'bg-warn text-ink-deep' : 'bg-ink-soft text-ink'}`}>
+      <header className={`flex flex-wrap items-center gap-2 px-3.5 py-2.5 ${viewingPast ? 'bg-warn text-ink-deep' : 'bg-ink-soft text-ink'}`}>
         <Pencil size={18} className="shrink-0" aria-hidden />
         <h3 className="text-base font-bold leading-tight">Not saved yet</h3>
+        <span
+          className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+            aiUnavailable
+              ? 'bg-warn-soft text-warn-dark ring-1 ring-inset ring-warn'
+              : viewingPast
+                ? 'bg-white/75 text-ink-deep'
+                : 'bg-white text-ink'
+          }`}
+          title={staged.notice ?? undefined}
+        >
+          {sourceLabel}
+        </span>
         <span className="ml-auto shrink-0 text-sm font-semibold">
           {blocked ? `${totalBlockers} to check` : `${cells} cell${cells === 1 ? '' : 's'}`}
         </span>
@@ -542,7 +564,9 @@ export function DiffCard({ staged, plan, onFix, onSmsEdit, onConfirm, onDiscard,
         </details>
 
         {nothing && !blocked && (
-          <p className="rounded-lg bg-slate-100 p-3 text-sm text-slate-600">Nothing to write to the sheet for this command.</p>
+          <p className="rounded-lg bg-slate-100 p-3 text-sm text-slate-600">
+            {unchangedNote ? `${unchangedNote} Nothing to write to the sheet for this command.` : 'Nothing to write to the sheet for this command.'}
+          </p>
         )}
       </div>
 

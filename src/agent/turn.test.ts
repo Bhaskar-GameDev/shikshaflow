@@ -1,3 +1,4 @@
+import { fixturePipeline } from '../test/fixturePipeline';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultWorkbook } from '../data/defaultWorkbook';
 import { buildDemoWorkbook, DEMO_CLASSES } from '../data/demoClasses';
@@ -5,7 +6,6 @@ import type { AttendanceHistory, UndoRecord, Workbook } from '../types';
 import { applyPlan, applyUndo } from './commit';
 import { buildSystemPrompt, coerceIntent, userMessage } from './groqParser';
 import { splitByClass } from './multiClass';
-import { runPipeline } from './pipeline';
 import { buildPlan } from './planner';
 import { nextStaged, runTurn, type TurnOutcome } from './turn';
 import type { Plan, StagedState } from './types';
@@ -46,7 +46,7 @@ class Session {
       online: this.keys.online ?? true,
       smsLang: 'auto',
       now: NOW,
-    });
+    }, fixturePipeline);
     this.last = outcome;
     if (outcome.kind === 'command') {
       if (outcome.command === 'confirm') this.confirm();
@@ -108,6 +108,22 @@ function mockGemini(replies: Array<Record<string, unknown> | Response>): { seen:
 afterEach(() => vi.unstubAllGlobals());
 
 describe('a teacher checking and correcting the daily register by voice', () => {
+  it.each(['', 'Present'])('applies the spoken roll-40 exception on a register initially marked "%s"', async (initial) => {
+    const { seen } = mockGemini([{ allPresent: true }]);
+    const wb = demo6A();
+    for (const row of wb.sheets[0].rows) row.Status = initial;
+    const s = new Session(wb, { geminiKey: 'k' });
+    const command = 'All are present except roll number forty.';
+    const out = await s.say(command);
+    expect(seen[0].user).toContain(command);
+    expect(out.kind).toBe('staged');
+    expect(s.plan?.stats).toMatchObject({ present: 39, absent: 1, absentNames: ['Prakash Goud'] });
+    expect(s.plan?.blockers).toBe(0);
+    s.confirm();
+    expect(statusOf(s.workbook, 'Prakash Goud')).toBe('Absent');
+    expect(s.workbook.sheets[0].rows.filter((row) => row.Status === 'Present')).toHaveLength(39);
+  });
+
   it('keeps the preview through classroom noise, resolves by roll, and repairs a meal count before saving', async () => {
     const s = new Session(demo6A(), { online: false });
     const original = JSON.stringify(s.workbook);
@@ -205,7 +221,7 @@ describe('acceptance: correct a pending mark, then confirm and undo', () => {
     expect(JSON.stringify(s.workbook)).toBe(before);
   });
 
-  it('on the phone alone (no AI key): the same two turns work through the on-device parser', async () => {
+  it('two deterministic parser fixtures can be staged, confirmed and undone', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     const s = new Session(demo6A());
@@ -255,7 +271,10 @@ describe('follow-up turns', () => {
   });
 
   it('"Mark Ravi absent" asks which Ravi, and the reply "Ravi Teja" resolves it without repeating the command', async () => {
-    const { fetchMock } = mockGemini([{ turn: 'new', absentees: ['Ravi'] }]);
+    const { seen, fetchMock } = mockGemini([
+      { turn: 'new', absentees: ['Ravi'] },
+      { turn: 'answer', answer: 'Ravi Teja' },
+    ]);
     const s = new Session(demo6A(), { geminiKey: 'k' });
     await s.say('Mark Ravi absent');
     expect(s.plan!.ambiguities.map((a) => a.candidates.map((c) => c.label))).toEqual([['Ravi Kumar (Roll 01)', 'Ravi Teja (Roll 02)']]);
@@ -265,7 +284,8 @@ describe('follow-up turns', () => {
     expect(s.staged!.id).toBe(id);
     expect(s.plan!.ambiguities).toEqual([]);
     expect(s.plan!.stats.absentNames).toEqual(['Ravi Teja']);
-    expect(fetchMock).toHaveBeenCalledTimes(1); // the reply was not sent off as a new command
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(seen[1].system).toContain('OPEN question shown to the teacher: Which "Ravi"?');
   });
 
   it('"Also mark Sita absent" adds to the preview and keeps what was there', async () => {
@@ -368,17 +388,16 @@ describe('provider failures', () => {
     expect(s.staged).toBe(held);
   });
 
-  it('a rejected key during a clear "make that 16" still applies it on the phone, and says the AI failed', async () => {
+  it('a rejected key during a clear "make that 16" keeps the pending preview', async () => {
     mockGemini([
       { turn: 'new', marks: { subject: 'Maths', test: 'UT2', entries: [{ name: 'Ravi Kumar', value: 18 }] } },
       new Response(JSON.stringify({ error: { message: 'API key not valid.' } }), { status: 400 }),
     ]);
     const s = new Session(demo6A(), { geminiKey: 'k' });
     await s.say('Give Ravi Kumar 18 in Maths UT2');
-    await s.say('Sorry, make that 16');
-    expect(s.staged!.intent.marks!.entries).toEqual([{ name: 'Ravi Kumar', value: 16 }]);
-    expect(s.staged!.source).toBe('local');
-    expect(s.staged!.notice).toContain('Gemini API key rejected');
+    const held = s.staged;
+    expect(await s.say('Sorry, make that 16')).toMatchObject({ kind: 'kept', message: expect.stringContaining('key rejected') });
+    expect(s.staged).toBe(held);
   });
 
   it('Gemini fails, Groq answers: the trace shows both and the result is credited to Groq', async () => {
@@ -397,12 +416,11 @@ describe('provider failures', () => {
     expect(out.trace.find((t) => t.id === 'parse')!.label).toContain('Groq');
   });
 
-  it('with nothing pending, a provider failure falls back to the on-device parser as before', async () => {
+  it('with nothing pending, a provider failure leaves the register untouched', async () => {
     mockGemini([new Response('{}', { status: 403 })]);
     const s = new Session(smallClass(), { geminiKey: 'k' });
-    await s.say('Sita Devi absent');
-    expect(s.staged!.source).toBe('local');
-    expect(s.plan!.stats.absentNames).toEqual(['Sita Devi']);
+    expect(await s.say('Sita Devi absent')).toMatchObject({ kind: 'kept', reason: 'provider-failed' });
+    expect(s.staged).toBeNull();
   });
 });
 
@@ -413,7 +431,10 @@ describe('read-only question: who was absent yesterday?', () => {
   };
 
   it('answers from saved attendance with the resolved date, and leaves the pending edit alone', async () => {
-    const { fetchMock } = mockGemini([{ turn: 'new', marks: { subject: 'Maths', test: 'UT2', entries: [{ name: 'Ravi Kumar', value: 18 }] } }]);
+    const { fetchMock } = mockGemini([
+      { turn: 'new', marks: { subject: 'Maths', test: 'UT2', entries: [{ name: 'Ravi Kumar', value: 18 }] } },
+      { query: { type: 'absentees', day: 'yesterday' } },
+    ]);
     const s = new Session(smallClass(), { geminiKey: 'k' });
     s.history = history;
     await s.say('Give Ravi Kumar 18 in Maths UT2');
@@ -425,11 +446,11 @@ describe('read-only question: who was absent yesterday?', () => {
       expect(out.answer.date).toBe(YESTERDAY);
       expect(out.answer.title).toBe('Absent on 29-11-2026 (yesterday): 2');
       expect(out.answer.absent).toEqual(['Ravi Kumar', 'Arjun Reddy']);
-      expect(out.source).toBe('local');
+      expect(out.source).toBe('gemini');
     }
     expect(s.staged).toBe(held); // pending edit intact
     expect(JSON.stringify(s.workbook)).toBe(wb);
-    expect(fetchMock).toHaveBeenCalledTimes(1); // the question never went to a provider
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('tells a day with nobody absent apart from a day with no record', async () => {
@@ -527,7 +548,7 @@ describe('existing behaviour is unchanged', () => {
     const segments = splitByClass('6A mein Ravi Kumar absent, 3B mein Aarav absent', ['6A', '3B']);
     expect(segments.map((x) => x.label)).toEqual(['6A', '3B']);
     const wb3B = buildDemoWorkbook('3B', DEMO_CLASSES[1].names, NOW);
-    const r = await runPipeline({ transcript: segments[1].text, workbook: wb3B, signal: null, confidence: null, groqKey: '', groqModel: 'm', online: true });
+    const r = await fixturePipeline({ transcript: segments[1].text, workbook: wb3B, signal: null, confidence: null, groqKey: '', groqModel: 'm', online: true });
     expect(r.kind === 'staged' && r.intent.absentees).toEqual(['aarav']);
   });
 });

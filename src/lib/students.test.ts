@@ -1,3 +1,4 @@
+import { fixturePipeline } from '../test/fixturePipeline';
 import { describe, expect, it } from 'vitest';
 import { DEMO_CLASSES, buildDemoWorkbook } from '../data/demoClasses';
 import { coreColumns } from '../agent/schema';
@@ -57,7 +58,7 @@ describe('student identity (SF-17)', () => {
       online: true,
       smsLang: 'auto',
       now: NOW,
-    });
+    }, fixturePipeline);
     expect(r.kind).toBe('staged');
     if (r.kind !== 'staged') return;
     expect(r.plan.mutations.filter((m) => m.column === 'Student_Name')).toEqual([]);

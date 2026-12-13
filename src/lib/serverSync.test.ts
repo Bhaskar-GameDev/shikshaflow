@@ -122,10 +122,7 @@ describe('sync with the school server', () => {
   });
 
   it('uploads, downloads, survives offline, resolves a two-phone conflict and uploads the log', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
-    store = createMemoryStore();
-    (globalThis as { fetch: typeof fetch }).fetch = serverFetch();
-    (globalThis as { document?: unknown }).document = { addEventListener: () => undefined, removeEventListener: () => undefined, visibilityState: 'visible' };
+    await start();
 
     // Phone A: the headteacher creates Class 6A on the phone; it reaches the server.
     const A = await makePhone('A');
@@ -230,15 +227,18 @@ describe('sync with the school server', () => {
     B.sync.stopSync();
   });
 
-  const start = (): void => {
+  const start = async (): Promise<void> => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     store = createMemoryStore();
     (globalThis as { fetch: typeof fetch }).fetch = serverFetch();
+    // These sync scenarios start with demo staff and supply their own class registers.
+    await fetch('/api/health');
+    for (const c of await store.listClasses()) await store.deleteClass(c.label);
     (globalThis as { document?: unknown }).document = { addEventListener: () => undefined, removeEventListener: () => undefined, visibilityState: 'visible' };
   };
 
   it('a student renamed on one phone keeps a day another phone recorded before it saw the rename', async () => {
-    start();
+    await start();
     const A = await makePhone('A');
     await login(A, 'u-rao', '9999', 'headteacher');
     use(A);
@@ -271,7 +271,7 @@ describe('sync with the school server', () => {
   });
 
   it('a class last saved by an older version is put on student IDs, and two phones end up with the same ones', async () => {
-    start();
+    await start();
     await store.putClass('6A', { workbook: oldRegister('6A'), history: { '2026-12-01': { Asha: 'Absent', Ravi: 'Present', Gita: 'Absent' } }, fileName: '6A.xlsx' }, 0, 'Rao Sir');
 
     // Both phones download the old copy before either can upload, so each gives the students IDs of its own.

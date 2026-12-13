@@ -7,12 +7,12 @@ import {
   applyUndo,
   buildPlan,
   describePlan,
+  describeUnchanged,
   detectCommand,
   splitByClass,
   detectLanguage,
   inspectWorkbook,
   coreColumns,
-  resolveSpokenReply,
   runPipeline,
   type Plan,
   type PlanFix,
@@ -24,7 +24,7 @@ import { applyRevision } from '../agent/followUp';
 import { answerRegisterQuery, spokenChangeDay, type QueryAnswer } from '../agent/query';
 import { nextStaged, runTurn } from '../agent/turn';
 import { createDefaultWorkbook } from '../data/defaultWorkbook';
-import { DEMO_CLASSES, buildDemoHistory, buildDemoReading, buildDemoWorkbook } from '../data/demoClasses';
+import { DEMO_CLASSES, buildDemoRegister } from '../data/demoClasses';
 import type { ReadingCheck } from '../lib/reading';
 import { smsNotSent, smsOpened, smsSent } from '../lib/smsQueue';
 import { estimateSavedSeconds } from '../lib/timeSaved';
@@ -82,15 +82,15 @@ import {
   loadAttendanceHistory,
   saveAttendanceHistory,
   loadReadingChecks,
+  readingKey,
   saveReadingChecks,
 } from './storage';
-import { isFirstLaunch } from './migrations';
 import type { SignalLevel } from '../voice/signal';
 import { serverInfo, serverMode } from '../lib/schoolServer';
 import { classDeleted, classRenamed, onPushed, onRemoteChange, onSyncNotice, useServerSync } from '../lib/serverSync';
 import { ensureStudentIds, renameInReadingChecks, renameInWorkbook, type Rename } from '../lib/students';
 import { adoptStudentIds, asStored, historyByName, historyToIds, rosterOf, trackLeft, withLeft, type RosterStudent } from '../lib/studentHistory';
-import { onWriteFailure, onWriteSuccess, type BatchResult, type StorageChange, type WriteFailure } from '../lib/persist';
+import { readJson, writeBatch, onWriteFailure, onWriteSuccess, type BatchResult, type StorageChange, type WriteFailure } from '../lib/persist';
 import { readRegisterSnapshot, registerStamp, saveRegisterBatch, type RegisterSnapshot } from './registerBatch';
 
 export interface Banner {
@@ -172,25 +172,29 @@ function loadClassForDay(label: string, date: string): Workbook | null {
   return hydrateDay(wb, loadAttendanceHistory(label), date);
 }
 
-/** Writes the ready-made demo classes (6A, 3B) to storage and makes 6A active. */
-/**
- * Writes the demo classes. Classes with other names (`keep`) stay in the class list untouched;
- * a class that has a demo class's name is replaced by the demo one.
- */
-function seedDemoClasses(keep: ClassMeta[] = []): ClassMeta[] {
-  const now = new Date();
-  const demoLabels = new Set(DEMO_CLASSES.map((c) => c.label));
-  const demo = DEMO_CLASSES.map(({ label, names }) => {
-    const wb = ensureStudentIds(buildDemoWorkbook(label, names, now));
-    saveClassWorkbook(label, wb, { force: true });
-    saveAttendanceHistory(label, historyToIds(buildDemoHistory(label, names, now), wb).history);
-    saveReadingChecks(label, buildDemoReading(label, now));
-    return { label, fileName: wb.fileName, createdAt: now.toISOString() };
+/** Publish the registers and their index together so a failed seed can be retried. */
+function seedDemoClasses(keep: ClassMeta[] = []): ClassMeta[] | null {
+  const changes: StorageChange[] = [];
+  const stage = (key: string, value: unknown) => changes.push({
+    key, before: window.localStorage.getItem(key), after: JSON.stringify(value),
   });
-  const metas = [...demo, ...keep.filter((c) => !demoLabels.has(c.label))];
-  saveClassList(metas);
-  saveActiveClassLabel(metas[0].label);
-  return metas;
+  try {
+    const demo = DEMO_CLASSES.map(({ label, names }) => {
+      const { workbook, history, reading } = buildDemoRegister(label, names);
+      const rev = (loadClassWorkbook(label)?.rev ?? 0) + 1;
+      stage(classWorkbookKey(label), { ...workbook, rev });
+      stage(attHistoryKey(label), history);
+      stage(readingKey(label), reading);
+      return { label, fileName: workbook.fileName, createdAt: '2026-11-28T00:00:00.000Z' };
+    });
+    const metas = [...demo, ...keep.filter((c) => !demo.some((d) => d.label === c.label))];
+    stage(KEYS.classList, metas);
+    stage(KEYS.activeClass, metas[0].label);
+    stage(KEYS.demoPending, false);
+    return writeBatch(changes).kind === 'saved' ? metas : null;
+  } catch {
+    return null;
+  }
 }
 const SYNC_LOG_LIMIT = 60;
 
@@ -243,11 +247,12 @@ export function useShikshaStore() {
     // First launch on this device: open straight into a ready demo class instead of an empty wizard.
     // After "Clear register" the device is not new, so it stays empty until someone loads data.
     // Against a real school server the classes come from the server, never from demo data.
-    return isFirstLaunch() && (!serverMode() || serverInfo()?.demo) ? seedDemoClasses() : [];
+    return !serverMode() && readJson(KEYS.demoPending) === true ? seedDemoClasses() ?? loadClassList() : [];
   });
 
   const [activeClassLabel, setActiveClassLabel] = useState<string>(() => {
-    return loadActiveClassLabel() ?? classList[0]?.label ?? '';
+    const saved = loadActiveClassLabel();
+    return classList.find((c) => c.label === saved)?.label ?? classList[0]?.label ?? '';
   });
 
   const [workbook, setWorkbook] = useState<Workbook>(() => {
@@ -638,6 +643,7 @@ export function useShikshaStore() {
         const next = list[0]?.label ?? '';
         replaceWorkbook(next ? loadClassForDay(next, toISODate(new Date())) ?? createDefaultWorkbook(next) : createDefaultWorkbook(''));
         setDayHistory(next ? loadAttendanceHistory(next) : asStored({}));
+        setReading({ label: next, checks: next ? loadReadingChecks(next) : [] });
         setActiveClassLabel(next);
         saveActiveClassLabel(next);
         if (next) showToast(`Class ${active} is no longer on the school server for you. Showing Class ${next}.`, 'info');
@@ -645,6 +651,7 @@ export function useShikshaStore() {
         const next = list[0].label;
         replaceWorkbook(loadClassForDay(next, toISODate(new Date())) ?? createDefaultWorkbook(next));
         setDayHistory(loadAttendanceHistory(next));
+        setReading({ label: next, checks: loadReadingChecks(next) });
         setActiveClassLabel(next);
         saveActiveClassLabel(next);
       } else if (reloadOpenClass()) {
@@ -738,7 +745,13 @@ export function useShikshaStore() {
     const targets = [{ workbook, staged, plan }, ...extraPlans];
     const changed = targets.filter((item) => planHasWrites(item.plan));
     if (changed.length === 0) {
+      const detail = describeUnchanged(plan);
+      const message = detail
+        ? `${detail} Nothing to write to the register.`
+        : 'Nothing to write to the register for this command.';
       discardStaged(false);
+      setBanner({ tone: 'info', title: 'Nothing to save', text: message });
+      say(message, onPromptEnd);
       return;
     }
     const now = new Date();
@@ -758,6 +771,10 @@ export function useShikshaStore() {
         return;
       }
       const applied = applyPlan(saved.workbook, target.plan, commitId, now);
+      if (applied.undo.cells.length < target.plan.mutations.length) {
+        reportRegisterConflict(label);
+        return;
+      }
       const roles = inspectWorkbook(saved.workbook);
       prepared.push({
         ...target, label, saved, applied, roles,
@@ -923,7 +940,6 @@ export function useShikshaStore() {
       say(phrase('noisy', voiceLang.current));
       return;
     }
-    if (answerByVoice(transcript, opts.onPromptEnd)) return;
     const turn = Symbol();
     activeTurn.current = turn;
     setBusy(true);
@@ -932,7 +948,7 @@ export function useShikshaStore() {
     try {
       const segments = detectCommand(transcript) ? [] : splitByClass(transcript, visibleClasses.map((c) => c.label));
       if (segments.length >= 2) {
-        await stageMultiClass(segments, opts, turn);
+        await stageMultiClass(segments, transcript, opts, turn);
         return;
       }
       // Today is the register's default day; a day named in the command wins ("kal Ravi absent
@@ -955,6 +971,7 @@ export function useShikshaStore() {
         date: moveTo ?? attendanceDate,
         history: historyByName(recorded, turnWorkbook, true),
         staged: turnStaged,
+        extraQuestion: extraPlans.find((e) => e.plan.ambiguities.length > 0),
         signal: opts.signal,
         confidence: opts.confidence ?? null,
         groqKey: effectiveGroqKey(),
@@ -975,6 +992,15 @@ export function useShikshaStore() {
         else if (result.command === 'undo') undoLast();
         else if (turnStaged) discardStaged();
         else showToast('Nothing to cancel.', 'info');
+        return;
+      }
+      if (result.kind === 'extra-answer') {
+        const extra = extraPlans.find((e) => e.label === result.label);
+        if (!extra) return;
+        setExtraStages((list) => list.map((e) => e.label === extra.label ? { ...e, staged: result.staged } : e));
+        setLastTrace(result.trace);
+        const revised = buildPlan(result.staged, extra.workbook, { now: stagedAt, smsLang: settings.smsLang });
+        say(spokenPlan(revised, result.staged.intent.language), opts.onPromptEnd);
         return;
       }
       if (result.kind === 'answer') {
@@ -1004,32 +1030,32 @@ export function useShikshaStore() {
       if (result.kind === 'empty') {
         if (!turnStaged) setPipelineTrace(result.trace);
         setLastTrace(result.trace);
-        // Say why the AI brain did not handle it: without it, only the built-in phrases are understood.
-        const aiKey = effectiveGeminiKey() || effectiveGroqKey();
-        const providerFailed = result.source === 'local' && !!result.notice && !!aiKey;
-        const why =
-          result.source !== 'local'
-            ? `Understood by ${result.source === 'gemini' ? 'Gemini' : 'Groq'}, but it found no register change in that.`
-            : result.notice
-              ? aiKey
-                ? `The AI brain was not used: ${result.notice}`
-                : result.notice
-              : aiKey
-                ? 'The AI brain was not used.'
-                : 'This phone understands attendance, meals, marks and diary updates.';
         setBanner({
-          tone: result.source === 'local' && (result.notice || !aiKey) ? 'amber' : 'info',
-          title: providerFailed ? 'The AI brain is unavailable right now' : 'Samajh nahi aaya - could not find an update in that',
-          text: `${why}${turnStaged ? ' Your preview is unchanged.' : ''} Try “Ravi Kumar absent, MDM 11” or “Maths marks: Sita 18”.`,
+          tone: 'info',
+          title: 'Could not find a register update',
+          text: result.notice ?? 'Try "Ravi Kumar absent, MDM 11" or "Maths marks: Sita 18".',
         });
         say(phrase('notUnderstood', voiceLang.current));
         return;
       }
-      if (result.kind === 'uptodate') {
+      if (result.kind === 'reverted') {
+        // A group still needs its main card to confirm edits to the other classes.
+        setStaged(extraStages.length ? result.staged : null);
         setPipelineTrace(result.trace);
-        setStaged(nextStaged(turnStaged, result));
-        setBanner({ tone: 'info', title: 'Already up to date', text: 'The sheet already matches what you said. Nothing to change.' });
-        say(phrase('upToDate', voiceLang.current));
+        setLastTrace(result.trace);
+        const message = extraStages.length
+          ? `${result.detail} The other classes are still in the preview.`
+          : `${result.detail} The pending change has been removed.`;
+        setBanner({ tone: 'info', title: 'Preview corrected', text: message });
+        say(message);
+        return;
+      }
+      if (result.kind === 'uptodate') {
+        if (!turnStaged) setPipelineTrace(result.trace);
+        setLastTrace(result.trace);
+        const message = turnStaged ? `${result.detail} Your other preview is still pending.` : result.detail;
+        setBanner({ tone: 'info', title: 'Saved value matches', text: message });
+        say(message);
         return;
       }
 
@@ -1050,7 +1076,7 @@ export function useShikshaStore() {
   };
 
   /** Multi-grade: plans each class's part of the command against that class's own register. */
-  const stageMultiClass = async (segments: { label: string; text: string }[], opts: RunOptions, turn: symbol): Promise<void> => {
+  const stageMultiClass = async (segments: { label: string; text: string }[], originalTranscript: string, opts: RunOptions, turn: symbol): Promise<void> => {
     const staged: { label: string; staged: StagedState; workbook: Workbook }[] = [];
     // A question about two classes ("6A aur 3B mein kal kaun absent tha?") is answered for each;
     // it used to be dropped (SF-41).
@@ -1070,6 +1096,7 @@ export function useShikshaStore() {
       }
       const result = await runPipeline({
         transcript: seg.text,
+        originalTranscript,
         workbook: wb,
         signal: opts.signal,
         confidence: opts.confidence ?? null,
@@ -1077,7 +1104,7 @@ export function useShikshaStore() {
         geminiKey: effectiveGeminiKey(),
         groqModel: settings.groqModel || DEFAULT_GROQ_MODEL,
         online,
-        context: { date: attendanceDate, today: toISODate(new Date()), pending: null, question: null },
+        context: { date: attendanceDate, today: toISODate(new Date()), pending: null, question: null, classSegment: seg.text },
       });
       if (activeTurn.current !== turn) return;
       if (result.kind === 'noise') {
@@ -1091,7 +1118,7 @@ export function useShikshaStore() {
         continue;
       }
       if (result.kind !== 'staged') {
-        const message = result.kind === 'guidance' ? result.message : `Please repeat the update for Class ${seg.label}, or give one class at a time.`;
+        const message = result.kind === 'unavailable' ? result.notice : result.kind === 'guidance' ? result.message : `Please repeat the update for Class ${seg.label}, or give one class at a time.`;
         setBanner({ tone: 'amber', title: 'Could not plan every class', text: message });
         say(message);
         return;
@@ -1165,23 +1192,6 @@ export function useShikshaStore() {
   const applyPlanFix = useCallback((fix: PlanFix) => {
     setStaged((s) => (s ? applyFix(s, fix) : s));
   }, []);
-
-  /**
-   * Hands-free answer to the card's open question ("pehla wala", "Ravi Kumar", "skip").
-   * Returns false when the text is not an answer, so the caller can treat it as a new command.
-   */
-  const answerByVoice = (text: string, onEnd?: () => void): boolean => {
-    // The open class's own question is answered inside runTurn (same path as every other turn).
-    // This only covers the other classes of a multi-class preview.
-    if (!staged || !plan || plan.ambiguities.length > 0 || staged.question) return false;
-    const extra = extraPlans.find((e) => e.plan.ambiguities.length > 0);
-    const extraFix = extra ? resolveSpokenReply(text, extra.plan) : null;
-    if (!extra || !extraFix) return false;
-    applyExtraFix(extra.label, extraFix);
-    const revised = buildPlan(applyFix(extra.staged, extraFix), extra.workbook, { now: stagedAt, smsLang: settings.smsLang });
-    say(spokenPlan(revised, extra.staged.intent.language), onEnd);
-    return true;
-  };
 
   /** Tapped answer to a "which value?" question; null leaves the preview as it is. */
   const answerQuestion = useCallback((optionId: string | null) => {
@@ -1328,6 +1338,10 @@ export function useShikshaStore() {
     }
     // The school's other classes stay; only a class with a demo class's name is replaced (the menu asks first).
     const metas = seedDemoClasses(loadClassList());
+    if (!metas) {
+      showToast('Demo classes could not be saved. Check browser storage and try again.', 'warn');
+      return;
+    }
     const first = metas[0].label;
     setClassList(metas);
     setActiveClassLabel(first);

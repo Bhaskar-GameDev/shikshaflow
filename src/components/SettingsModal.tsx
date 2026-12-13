@@ -75,11 +75,11 @@ export function SettingsModal({ open, settings, onSave, onClose }: SettingsModal
           >
             {usingAi ? <Sparkles size={20} className="mt-0.5 shrink-0 text-ink" aria-hidden /> : <Cpu size={20} className="mt-0.5 shrink-0 text-confirm-dark" aria-hidden />}
             <div className="text-sm">
-              <p className="font-bold text-slate-900">{usingGemini ? 'AI brain: Google Gemini' : usingGroq ? 'AI brain: Groq' : 'On-device mode'}</p>
+              <p className="font-bold text-slate-900">{usingGemini ? 'AI brain: Google Gemini' : usingGroq ? 'AI brain: Groq' : 'AI unavailable'}</p>
               <p className="text-slate-700">
                 {usingAi
-                  ? `Commands are understood by ${usingGemini ? 'Gemini' : 'Groq'} through the school server. If it is unreachable or answers off-schema, the on-device parser takes over automatically.`
-                  : 'Typed commands are understood on this phone, with no internet needed. AI and speech keys are managed on the school server, not on this device.'}
+                  ? `Commands are understood by ${usingGemini ? 'Gemini' : 'Groq'} through the school server. Review the preview before saving.`
+                  : 'Configure Gemini or Groq on the school server to interpret typed and spoken commands.'}
               </p>
             </div>
           </div>
@@ -101,7 +101,7 @@ export function SettingsModal({ open, settings, onSave, onClose }: SettingsModal
               ))}
             </select>
             <p className="mt-1 text-xs text-slate-500">
-              Only for the built-in mic button. Sarvam always writes Roman script, which the on-device parser reads. Without
+              Only for the built-in mic button. Sarvam transcribes speech into Roman script. Without
               Sarvam, English (India) works best for Hinglish / Tenglish.
             </p>
           </div>

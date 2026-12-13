@@ -2,7 +2,7 @@ import { aiRoute } from '../lib/schoolServer';
 import type { Lang } from '../types';
 import { detectLanguage } from './localParser';
 import type { WorkbookSchema } from './schema';
-import { emptyIntent, isEmptyIntent, type MarkEntry, type ParsedIntent, type RegisterEdit } from './types';
+import { emptyIntent, isEmptyIntent, type MarkEntry, type ParsedIntent, type RegisterEdit, type RegisterQuery } from './types';
 
 /**
  * Optional LLM mode. When the teacher saves a Groq API key in Settings, the
@@ -14,7 +14,7 @@ import { emptyIntent, isEmptyIntent, type MarkEntry, type ParsedIntent, type Reg
  * here before the deterministic planner (fuzzy match, guardrails, diff) runs.
  * Groq's token-level `json_schema` mode is not offered for
  * llama-3.3-70b-versatile, so this uses JSON Object Mode plus a strict
- * client-side validator; any deviation falls back to the local parser.
+ * client-side validator; invalid replies are reported to the pipeline.
  */
 
 const ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
@@ -123,7 +123,8 @@ export const INTENT_JSON_SCHEMA = {
       required: ['type', 'day'],
       description: 'A read-only question about the register instead of a change. All change fields stay empty.',
       properties: {
-        type: { enum: ['absentees'] },
+        type: { enum: ['absentees', 'summary', 'meals', 'present-count', 'unmarked', 'student-status'] },
+        student: { type: ['string', 'null'], description: 'Name as spoken for student-status' },
         day: { type: 'string', description: '"today", "yesterday", "day-before-yesterday", an explicit YYYY-MM-DD, or "" if no day was said' },
       },
     },
@@ -159,6 +160,7 @@ export interface ParserTurnContext {
   pending: string[] | null;
   /** The question the preview is waiting on, with its options; null when there is none. */
   question: string | null;
+  classSegment?: string;
 }
 
 /** How the transcript is labelled for the model. There is one transcript: speech-to-text output, never a translation. */
@@ -200,9 +202,12 @@ export function buildSystemPrompt(schema: WorkbookSchema, classLabel: string, ct
     `Active workbook: Class ${classLabel || 'unknown'}. Tabs and columns:`,
     JSON.stringify(tabs),
     '',
+    ...(ctx?.classSegment ? [`This message covers multiple classes. Extract only the part for Class ${classLabel}: ${JSON.stringify(ctx.classSegment)}.`] : []),
     'Rules:',
     '- Respond with ONE JSON object and nothing else. It must validate against the JSON Schema below. Include every required key.',
     '- Copy student names exactly as spoken. Never add a surname, never correct spelling, never choose between two students.',
+    '- A student identified by roll number is written as "roll#N" in absentees or presentNames. Convert number words to digits. A roll number is an identifier, never a head count.',
+    '- "All are present except roll number forty" means allPresent true and absentees ["roll#40"]. Apply the exceptions after marking the class present. Leave both count fields null unless the teacher also gave a head count.',
     '- Copy numbers exactly as spoken, even if they look wrong (a mark of 25 out of 20 stays 25). Validation happens later.',
     '- Use "marks" only for test/exam marks, "diary" only for a teaching diary entry (period, topic, notes). Otherwise both are null.',
     '- In a marks command "absent" means the student missed the test: value "AB". Do not put that student in "absentees".',
@@ -215,12 +220,12 @@ export function buildSystemPrompt(schema: WorkbookSchema, classLabel: string, ct
     '- Prefer the dedicated fields (absentees, marks, diary, mdmCount, addStudents...) when they fit; use edits only for what they cannot express. Never invent a tab or column that the teacher did not mention.',
     '- The teacher may call a tab by what it is for: "marks register" / "attendance sheet" / "meal log" mean the marks / attendance / mdm tab in the list above. In edits, use that real tab name, never the spoken description.',
     '- Vocabulary: absent = nahi aaya / raledu / gair haazir; present = upasthit / vacharu; MDM = mid-day meal / khana / bhojanam; aur / mariyu = and.',
-    '- The transcript is the teacher\'s own words in Roman script (English, Hinglish or Telugu-English). It is never a translation. Read the meaning, not the keywords:',
+    '- The transcript is the teacher\'s own words (English, Hinglish or Telugu-English). It is never a translation. Read the meaning, not the keywords:',
     '  "Ravi didn\'t come today" = "Ravi aaj nahi aaya" = "Ravi ivala raledu" -> absentees ["Ravi"]. All three are the same change.',
     '  "Ravi is present, not absent" / "Ravi absent nahi hai, aaya hai" -> presentNames ["Ravi"], absentees []. A negated word does not count.',
     '  "Give Ravi 18 in Maths UT2 — sorry, 16" / "Ravi ko 18... nahi nahi 16" -> one mark entry with value 16. When the teacher corrects themselves, keep only the final value.',
     '  "Sita aur Arjun nahi aaye, baaki sab present" -> absentees ["Sita","Arjun"] only; "the rest present" is implied and allPresent stays false.',
-    '- Never fill in a missing detail. No student named -> do not pick one. No subject or test said -> leave it null. No mark said -> no entry. No day said for a question -> day "". If the command cannot be carried out without the missing detail, use turn = "clarify" and ask for exactly that detail.',
+    '- Never fill in a missing detail. No student named -> do not pick one. No subject or test said -> leave it null. No mark said -> no entry. For a summary, count, meals, unmarked or student-status question without a date, use the selected register date. For an undated absentee list or an unclear date, use day "". If the command cannot be carried out without the missing detail, use turn = "clarify" and ask for exactly that detail.',
     '- A question such as "Who was absent yesterday?" / "kal kaun absent tha?" / "ninna evaru raledu?" is NOT a change: set query {"type":"absentees","day":"yesterday"} and leave every change field empty.',
     ...contextLines(ctx),
     '',
@@ -356,12 +361,15 @@ export function coerceIntent(raw: unknown, fallbackLang: Lang): ParsedIntent {
   if (intent.turn === 'clarify' && !intent.clarification) fail('clarification', 'a question when turn is "clarify"');
   if (o.query !== null && o.query !== undefined) {
     const q = asObject(o.query, 'query');
-    if (q.type !== 'absentees') fail('query.type', '"absentees"');
+    const types = INTENT_JSON_SCHEMA.properties.query.properties.type.enum;
+    if (!types.some((t) => t === q.type)) fail('query.type', 'a supported register question');
     const day = typeof q.day === 'string' ? q.day.trim().toLowerCase() : fail('query.day', 'a string');
     if (day !== '' && day !== 'today' && day !== 'yesterday' && day !== 'day-before-yesterday' && !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
       fail('query.day', '"today", "yesterday", "day-before-yesterday", YYYY-MM-DD or ""');
     }
-    intent.query = { type: 'absentees', day };
+    const student = asNullableText(q.student, 'query.student');
+    if (q.type === 'student-status' && !student) fail('query.student', 'the student name');
+    intent.query = { type: q.type as RegisterQuery['type'], day, ...(student ? { student } : {}) };
   }
 
   if (Array.isArray(o.edits)) {

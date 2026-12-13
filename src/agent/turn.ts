@@ -15,9 +15,8 @@ import type { ParserTurnContext } from './groqParser';
 import { runPipeline } from './pipeline';
 import { applyFix, buildPlan } from './planner';
 import { answerRegisterQuery, detectRegisterQuery, type QueryAnswer } from './query';
-import type { AgentCommand, ParsedIntent, ParserSource, Plan, StagedState, TraceStep } from './types';
+import type { AgentCommand, ParsedIntent, ParserSource, Plan, StagedState, TraceStep, UnchangedCell } from './types';
 import { resolveSpokenReply } from './voiceReply';
-import { assessSignal } from './noise';
 
 /**
  * One turn of the conversation. This is the hand-off the app was missing: the transcript is
@@ -45,9 +44,11 @@ export interface TurnInput {
   online: boolean;
   smsLang: SmsLangSetting;
   now?: Date;
+  extraQuestion?: { label: string; staged: StagedState; plan: Plan };
 }
 
 export type TurnOutcome =
+  | { kind: 'extra-answer'; label: string; staged: StagedState; trace: TraceStep[] }
   | { kind: 'noise'; trace: TraceStep[] }
   | { kind: 'command'; command: AgentCommand; trace: TraceStep[] }
   /** Read-only answer. Any pending edit is untouched. */
@@ -59,16 +60,26 @@ export type TurnOutcome =
   /** Nothing could be applied; the pending preview is kept exactly as it is. */
   | { kind: 'kept'; reason: 'provider-failed' | 'conflict' | 'no-target'; title: string; message: string; trace: TraceStep[] }
   | { kind: 'empty'; source: ParserSource; notice: string | null; trace: TraceStep[] }
-  | { kind: 'uptodate'; trace: TraceStep[] };
+  | { kind: 'reverted'; staged: StagedState; detail: string; trace: TraceStep[] }
+  | { kind: 'uptodate'; detail: string; trace: TraceStep[] };
 
-function hasChanges(plan: Plan): boolean {
+export function describeUnchanged(plan: Plan): string | null {
+  const list = plan.unchanged ?? [];
+  if (list.length === 0) return null;
+  const format = (c: UnchangedCell): string => {
+    const val = c.value === null || c.value === '' ? 'empty' : String(c.value);
+    return `${c.rowLabel}: ${c.column.replace(/_/g, ' ')} is already ${val}.`;
+  };
+  if (list.length <= 3) return list.map(format).join(' ');
+  return `${list.slice(0, 3).map(format).join(' ')} (${list.length - 3} more already match.)`;
+}
+
+function hasWrites(plan: Plan): boolean {
   return (
     plan.mutations.length > 0 ||
     (plan.structural?.length ?? 0) > 0 ||
     plan.smsDrafts.length > 0 ||
-    (plan.studentRemovals?.length ?? 0) > 0 ||
-    plan.blockers > 0 ||
-    plan.warnings.length > 0
+    (plan.studentRemovals?.length ?? 0) > 0
   );
 }
 
@@ -100,7 +111,7 @@ export function buildTurnContext(staged: StagedState | null, plan: Plan | null, 
   };
 }
 
-export async function runTurn(input: TurnInput): Promise<TurnOutcome> {
+export async function runTurn(input: TurnInput, parse = runPipeline): Promise<TurnOutcome> {
   const now = input.now ?? new Date();
   const at = atDate(input.date, now);
   const transcript = input.transcript.trim();
@@ -109,21 +120,29 @@ export async function runTurn(input: TurnInput): Promise<TurnOutcome> {
   const pending = pendingInScope(input.staged, classLabel, input.date);
   const pendingPlan = pending ? buildPlan(pending, input.workbook, planOpts) : null;
 
-  const stage = (staged: StagedState, mode: 'new' | 'add' | 'correct' | 'answer', trace: TraceStep[]): TurnOutcome => {
-    const plan = buildPlan(staged, input.workbook, planOpts);
-    if (!hasChanges(plan)) return { kind: 'uptodate', trace };
-    return { kind: 'staged', staged, plan, at, mode, trace };
+  const stage = (next: StagedState, mode: 'new' | 'add' | 'correct' | 'answer', trace: TraceStep[]): TurnOutcome => {
+    const plan = buildPlan(next, input.workbook, planOpts);
+    if (!hasWrites(plan) && !plan.blockers) {
+      const detail = describeUnchanged(plan);
+      const onlyInfo = plan.warnings.every((w) => w.tone === 'info');
+      if (mode !== 'new' && pendingPlan && onlyInfo && detail && hasWrites(pendingPlan)) {
+        return { kind: 'reverted', staged: next, detail, trace };
+      }
+      if (!plan.warnings.length) {
+        if (detail) return { kind: 'uptodate', detail, trace };
+        return {
+          kind: 'kept', reason: 'no-target', title: 'Which register entry should change?',
+          message: 'Please give the student or row, the field to update, and its new value.', trace,
+        };
+      }
+    }
+    return { kind: 'staged', staged: next, plan, at, mode, trace };
   };
 
-  // 0. A short reply to the open question is answered on the spot, without re-parsing a command.
-  if (pending && pendingPlan && assessSignal(transcript, input.signal, input.confidence).ok && !detectRegisterQuery(transcript, now)) {
-    const answered = answerOpenQuestion(pending, pendingPlan, transcript);
-    if (answered) {
-      return stage(answered, 'answer', [{ id: 'parse', label: 'Reply to the open question', detail: `“${transcript}” answered it on this phone`, status: 'ok' }]);
-    }
-  }
-
-  const result = await runPipeline({
+  const context = buildTurnContext(pending, pendingPlan, input.date, now);
+  const extra = pending && !context.question ? input.extraQuestion : undefined;
+  if (extra) context.question = openQuestionText(extra.staged, extra.plan);
+  const result = await parse({
     transcript,
     workbook: input.workbook,
     signal: input.signal,
@@ -132,7 +151,7 @@ export async function runTurn(input: TurnInput): Promise<TurnOutcome> {
     groqModel: input.groqModel,
     geminiKey: input.geminiKey,
     online: input.online,
-    context: buildTurnContext(pending, pendingPlan, input.date, now),
+    context,
     pendingIntent: pending?.intent ?? null,
     now,
   });
@@ -152,16 +171,29 @@ export async function runTurn(input: TurnInput): Promise<TurnOutcome> {
       trace: result.trace,
     };
   }
+  const replyFallback = (trace: TraceStep[]): TurnOutcome | null => {
+    if (!pending || !pendingPlan || detectRegisterQuery(transcript, now)) return null;
+    const answered = answerOpenQuestion(pending, pendingPlan, transcript);
+    if (!answered) return null;
+    return stage(answered, 'answer', [
+      ...trace,
+      { id: 'reply', label: 'Reply to the open question', detail: `“${transcript}” answered it on this phone`, status: 'ok' },
+    ]);
+  };
   if (result.kind === 'unavailable') {
     return {
       kind: 'kept',
       reason: 'provider-failed',
-      title: 'Your preview is unchanged',
-      message: `The AI brain could not be used (${result.notice.replace(/ - used the offline parser instead\.$/, '')}), so I can't tell whether that changes the preview. Say it again in a moment, tap the value to fix it by hand, or say “confirm” or “cancel” first.`,
+      title: 'AI brain unavailable',
+      message: result.notice,
       trace: result.trace,
     };
   }
-  if (result.kind === 'empty') return { kind: 'empty', source: result.source, notice: result.notice, trace: result.trace };
+  if (result.kind === 'empty') {
+    const fallback = result.source === 'local' && replyFallback(result.trace);
+    if (fallback) return fallback;
+    return { kind: 'empty', source: result.source, notice: result.notice, trace: result.trace };
+  }
 
   const intent = result.intent;
   const turn = intent.turn ?? 'new';
@@ -177,7 +209,16 @@ export async function runTurn(input: TurnInput): Promise<TurnOutcome> {
   });
 
   if (turn === 'answer') {
-    const answered = pending && pendingPlan ? answerOpenQuestion(pending, pendingPlan, intent.answer ?? transcript) : null;
+    if (extra) {
+      const answered = answerOpenQuestion(extra.staged, extra.plan, intent.answer || transcript);
+      if (answered) return { kind: 'extra-answer', label: extra.label, staged: { ...answered, ...base }, trace: result.trace };
+      return { kind: 'question', staged: pending, prompt: context.question ?? 'Please repeat your choice.', options: [], trace: result.trace };
+    }
+    const answered =
+      pending && pendingPlan
+        ? (intent.answer ? answerOpenQuestion(pending, pendingPlan, intent.answer) : null) ??
+          answerOpenQuestion(pending, pendingPlan, transcript)
+        : null;
     if (answered) return stage({ ...answered, ...base }, 'answer', result.trace);
     if (pending && pendingPlan) {
       const prompt = openQuestionText(pending, pendingPlan) ?? 'Please say that again.';
@@ -207,6 +248,12 @@ export async function runTurn(input: TurnInput): Promise<TurnOutcome> {
     return stage(followUp(merged.intent), turn, result.trace);
   }
 
+  // On-device fallback for a spoken reply ("use 39 meals") that the local parser read as a fresh command.
+  if (result.source === 'local' && turn === 'new' && pending && pendingPlan && !detectRegisterQuery(transcript, now)) {
+    const answered = answerOpenQuestion(pending, pendingPlan, transcript);
+    if (answered) return stage({ ...answered, ...base }, 'answer', result.trace);
+  }
+
   // A fresh command (also "add" / "correct" with nothing pending: there is nothing to revise).
   const fresh: StagedState = {
     id: uid('stage'),
@@ -226,8 +273,8 @@ export async function runTurn(input: TurnInput): Promise<TurnOutcome> {
  * attached to the preview change it; a failure, a lookup or an unclear transcript never do.
  */
 export function nextStaged(current: StagedState | null, outcome: TurnOutcome): StagedState | null {
+  if (outcome.kind === 'reverted') return null;
   if (outcome.kind === 'staged') return outcome.staged;
   if (outcome.kind === 'question') return outcome.staged ?? current;
-  if (outcome.kind === 'uptodate') return null;
   return current;
 }

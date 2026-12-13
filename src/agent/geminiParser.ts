@@ -7,8 +7,7 @@ import type { ParsedIntent } from './types';
 /**
  * Google Gemini as the command "brain". Same contract as the Groq parser: Gemini only extracts
  * meaning from the transcript into one JSON object, which is strictly re-validated by
- * `coerceIntent`; name matching, guardrails and the diff stay deterministic. Any failure falls
- * back to the on-device parser in the pipeline.
+ * `coerceIntent`; name matching, guardrails and the diff stay deterministic. Provider failures are reported to the pipeline.
  */
 export const GEMINI = {
   url: (model: string) => `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,

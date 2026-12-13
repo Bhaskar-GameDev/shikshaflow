@@ -71,6 +71,7 @@ export function runMigrations(): MigrationResult {
   const target = currentSchemaVersion();
   if (typeof stored !== 'number') {
     if (!hasAppData()) {
+      writeJson(KEYS.demoPending, true);
       firstLaunch = true;
       writeJson(SCHEMA_VERSION_KEY, target);
       return { from: target, to: target, applied: [], firstLaunch: true };

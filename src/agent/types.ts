@@ -279,8 +279,17 @@ export interface StagedState {
   acknowledged?: string[];
 }
 
+export interface UnchangedCell {
+  sheet: string;
+  rowLabel: string;
+  column: string;
+  value: CellValue;
+}
+
 export interface Plan {
   mutations: Mutation[];
+  /** Cells the command asked for that already match the register. */
+  unchanged?: UnchangedCell[];
   /** Column / tab changes, applied before the cell mutations. */
   structural?: StructuralChange[];
   studentRemovals?: StudentRemoval[];

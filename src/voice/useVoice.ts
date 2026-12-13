@@ -13,6 +13,8 @@ import type { SignalLevel } from './signal';
  * - Otherwise the browser's built-in speech recognition, so the mic still works with no key.
  */
 
+export const SARVAM_RETRY_MS = 60_000;
+
 export type VoiceEngine = 'sarvam' | 'browser' | 'none';
 export type VoicePhase = 'idle' | 'requesting' | 'listening' | 'transcribing';
 
@@ -60,10 +62,17 @@ export function useVoice(opts: {
   const upload = useRef<AbortController | null>(null);
   useEffect(() => () => upload.current?.abort(), []);
   /**
-   * A Sarvam key that was rejected or could not reach Sarvam. It is skipped and the mic falls
-   * back to the phone's own speech, instead of failing (and paying) on every tap. A new key is tried.
+   * A Sarvam key that was rejected or could not reach Sarvam. It is skipped for SARVAM_RETRY_MS
+   * and the mic falls back to the phone's own speech, then retried automatically. A new key is
+   * tried immediately.
    */
-  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ key: string; at: number } | null>(null);
+  useEffect(() => {
+    if (!failed) return undefined;
+    const left = Math.max(0, SARVAM_RETRY_MS - (Date.now() - failed.at));
+    const timer = window.setTimeout(() => setFailed((cur) => (cur === failed ? null : cur)), left);
+    return () => window.clearTimeout(timer);
+  }, [failed]);
   // Any 4xx is the service refusing this key or this request shape.
   const isHardFailure = (msg: string): boolean => /rejected|\b[45]\d\d\b|rate limit|timed out|Could not reach|unreachable/i.test(msg);
   /**
@@ -128,7 +137,7 @@ export function useVoice(opts: {
         if (controller.signal.aborted) return;
         const msg = err instanceof Error ? err.message : 'Sarvam failed';
         if (isHardFailure(msg)) {
-          setFailedKey(began.key);
+          setFailed({ key: began.key, at: Date.now() });
           setSpeechError(browser.supported ? `${msg} Tap the mic again to use this phone’s speech recognition.` : `${msg} Type your update or use keyboard dictation.`);
         } else setSpeechError(msg);
       })
@@ -147,7 +156,8 @@ export function useVoice(opts: {
   );
 
   // No audio leaves the phone while the app is offline.
-  const engine: VoiceEngine = !cloud ? 'none' : sarvamKey !== '' && sarvamKey !== failedKey ? 'sarvam' : browser.supported ? 'browser' : 'none';
+  const sarvamBlocked = failed !== null && failed.key === sarvamKey && Date.now() - failed.at < SARVAM_RETRY_MS;
+  const engine: VoiceEngine = !cloud ? 'none' : sarvamKey !== '' && !sarvamBlocked ? 'sarvam' : browser.supported ? 'browser' : 'none';
   const recorded = engine === 'sarvam';
 
   const toggle = useCallback(() => {

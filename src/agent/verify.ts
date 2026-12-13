@@ -25,6 +25,25 @@ function plain(text: string, nameTokens: ReadonlySet<string>): string {
   return canonicalize(romanize(text), nameTokens);
 }
 
+/** Ground roll references in the AI attendance result before resolving them against the roster. */
+export function groundAttendanceRolls(intent: ParsedIntent, transcript: string): ParsedIntent {
+  const reference = (value: string): string => {
+    const match = /^roll\s*(?:number|no\.?)?\s*#?\s*(\d+)$/.exec(canonicalize(value).trim());
+    return match ? `roll#${Number(match[1])}` : value;
+  };
+  const absentees = intent.absentees.map(reference);
+  const presentNames = intent.presentNames.map(reference);
+  // An all-present interpretation can lose the exception, particularly on a register
+  // already marked present. Only ground a complete, unambiguous roll-only statement.
+  const text = canonicalize(transcript).trim();
+  const except = /^(?:all|everyone|everybody)(?:\s+(?:students|are|is))*\s+present\s*,?\s*except\s+roll\s*(?:numbers?|nos?\.?)?\s*#?\s*(\d+(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+)(?:roll\s*(?:number|no\.?)?\s*#?\s*)?\d+)*)[.!]*$/.exec(text);
+  if (except && !intent.query && intent.turn !== 'answer' && intent.turn !== 'clarify') {
+    const rolls = except[1].match(/\d+/g)!.map((n) => `roll#${Number(n)}`);
+    return { ...intent, allPresent: true, absentees: [...new Set(rolls)], presentNames: [], absentCount: null, presentCount: null };
+  }
+  return { ...intent, absentees, presentNames };
+}
+
 export interface TranscriptCheck {
   /** Plain-English lines, one per part of the AI's answer that was not found in what was said. */
   unverified: string[];
